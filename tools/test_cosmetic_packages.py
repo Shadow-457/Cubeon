@@ -141,6 +141,19 @@ class Packages(unittest.TestCase):
         self.assertEqual(json.loads(selection.read_bytes())["back"], wing["id"])
         self.assertIn("file/cubeon-store", options.read_text())
 
+    def test_owner_preview_pitch_changes_only_the_thumbnail(self):
+        recipe = self.folder / "auras/butterfly.json"
+        metadata = dict(id="test-pitch-aura", name="Butterfly Aura", based_on="aura_butterfly")
+        recipe.write_text(json.dumps(metadata))
+        default = publisher.prepare_model(recipe, "aura")
+        recipe.write_text(json.dumps(dict(metadata, preview_pitch=44)))
+        custom = publisher.prepare_model(recipe, "aura")
+        self.assertEqual(default[:7], custom[:7])
+        self.assertNotEqual(default[7], custom[7])
+        recipe.write_text(json.dumps(dict(metadata, preview_pitch=90)))
+        with self.assertRaisesRegex(ValueError, "Preview pitch"):
+            publisher.prepare_model(recipe, "aura")
+
     def test_butterfly_aura_reuses_bundled_art_and_roundtrips_to_aura_slot(self):
         recipe = self.folder / 'auras/butterfly.json'
         recipe.write_text(json.dumps(dict(id='test-butterfly-aura', name='Butterfly Aura', based_on='aura_butterfly')))

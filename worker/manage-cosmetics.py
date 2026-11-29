@@ -153,6 +153,9 @@ def prepare_model(path, kind):
         raise ValueError(f"Invalid cosmetic id in {path.name}.")
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or not isinstance(description, str) or len(description) > 400:
         raise ValueError(f"Invalid name or description in {path.name}.")
+    preview_pitch = value.get("preview_pitch", 12)
+    if type(preview_pitch) not in (int, float) or not -75 <= preview_pitch <= 75:
+        raise ValueError(f"Preview pitch must be between -75 and 75 degrees in {path.name}.")
     template = cosmetics.get(value.get("based_on"))
     item = copy.deepcopy(value.get("model", template))
     if not isinstance(item, dict):
@@ -200,7 +203,7 @@ def prepare_model(path, kind):
     with tempfile.TemporaryDirectory() as temporary:
         for filename, data in cosmetic_packages.validate(package).items():
             (Path(temporary) / filename).write_bytes(data)
-        preview = cosmetics.render_thumbnail(item, temporary, size=(80, 128), simplify=True)
+        preview = cosmetics.render_thumbnail(item, temporary, size=(80, 128), pitch=preview_pitch, simplify=True)
     buffer = io.BytesIO()
     preview.save(buffer, "PNG", optimize=True)
     if len(buffer.getvalue()) > 24576:

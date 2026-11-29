@@ -240,6 +240,9 @@ The publisher embeds textures and geometry into a data-only package; it never
 uploads executable scripts. Models allow up to 2,048 boxes, 16 feather guides,
 2,048-pixel PNG textures and **2 MB** per complete package. Arbitrary OBJ,
 Blockbench project files and executable mods must be converted to this format.
+Use optional `preview_pitch` in the owner recipe to angle the Store thumbnail.
+It accepts degrees from −75 to 75 and defaults to 12. It affects only the
+published thumbnail.
 
 Run the same publishing script. Cubeon verifies checksums, validates the package,
 and stores each revision in its own local directory. Downloaded models join the
