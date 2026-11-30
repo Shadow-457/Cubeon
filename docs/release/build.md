@@ -135,6 +135,7 @@ packaged launcher reaches its first desktop frame and stays open for 15 seconds
 through direct executable startup and 45 seconds through each Finder/LaunchServices
 startup before uploading. It launches Finder first, then the executable, then
 Finder again, retaining saved window state between launches.
+DMG creation retries `hdiutil verify` when DiskImages briefly holds the new image.
 The smoke check follows the actual Cubeon and native Flet processes; macOS's
 `open -W` helper can exit while the application is still starting or running.
 Flet retains its supported LaunchServices startup on macOS. CI follows its

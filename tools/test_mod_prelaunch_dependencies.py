@@ -34,7 +34,7 @@ def jar(identity, version, depends=None, nested=None, breaks=None):
 
 def launch_gate(fixture, loader="fabric"):
     # Execute the actual guarded staging/spawn block with no Java process.
-    source = Path(__file__).resolve().parents[1].joinpath("cubeon/launch.py").read_text()
+    source = Path(__file__).resolve().parents[1].joinpath("cubeon/launch.py").read_text(encoding="utf-8")
     gate = next(node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.With)
                 and any(isinstance(item.context_expr, ast.Name)
                         and item.context_expr.id == "_spawn_lock" for item in node.items)
@@ -43,7 +43,7 @@ def launch_gate(fixture, loader="fabric"):
     module = ast.Module(body=[gate], type_ignores=[])
     from threading import Lock
     from types import SimpleNamespace
-    from cubeon.launch import _game_spawn_command
+    from cubeon.launch import _check_game_available, _game_spawn_command
     events = []
     def spawn(*args, **kwargs):
         events.append("spawn")
@@ -53,7 +53,7 @@ def launch_gate(fixture, loader="fabric"):
                  configured_java="configured-java", java_major_version=lambda executable:21,
                  popen_kwargs={}, session_id="test", username="test", stage_java=True, _active_logs=set(),
                  _prune_game_logs=lambda: None, subprocess=SimpleNamespace(Popen=spawn, DEVNULL=-1, STDOUT=-2),
-                 _game_spawn_command=_game_spawn_command,
+                 _check_game_available=_check_game_available, _game_spawn_command=_game_spawn_command,
                  watchdog=SimpleNamespace(register=lambda *a, **kw:None, stale_session=lambda:None),
                  sync_mods_to_game=lambda *a:events.append("sync"), __name__="cubeon.launch", __package__="cubeon")
     return module, scope, events
@@ -508,7 +508,7 @@ class FPSFirstStartupTests(unittest.TestCase):
         self.root_downloads = []
 
     def prepare(self, optional_mods=()):
-        source = Path(__file__).resolve().parents[1].joinpath("cubeon/launch.py").read_text()
+        source = Path(__file__).resolve().parents[1].joinpath("cubeon/launch.py").read_text(encoding="utf-8")
         launch = next(node for node in ast.parse(source).body
                       if isinstance(node, ast.FunctionDef) and node.name == "launch_game")
         block = next(node for node in launch.body if isinstance(node, ast.If)

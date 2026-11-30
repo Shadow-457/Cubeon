@@ -292,12 +292,18 @@ class SettingsPolish(unittest.TestCase):
         slider=next(c for c in self.controls if isinstance(c,ft.Slider))
         finished=slider.on_change_end.__defaults__[0]
         values=scope(finished)
-        cfg=values['cfg'];old=values['_ram_saved']['value']
+        cfg=values['cfg']
+        self.assertTrue(values['_ram_saved']['version'])
+        old=int(slider.value)
+        default=cfg['ram_mb']
+        previous=dict(cfg['instance_ram'])
         slider.value=old-256 if old>slider.min else old+256
         slider.on_change(None)
-        with patch.object(self.core,'save_config',side_effect=OSError('fixture')):
+        with patch.object(self.core,'save_config',side_effect=OSError('fixture')) as save:
             slider.on_change_end(None)
-        self.assertEqual(cfg['ram_mb'],old)
+        save.assert_called_once()
+        self.assertEqual(cfg['instance_ram'],previous)
+        self.assertEqual(cfg['ram_mb'],default)
         self.assertEqual(slider.value,old)
 
     def test_backup_preferences_roll_back_and_retention_enter_saves_once(self):

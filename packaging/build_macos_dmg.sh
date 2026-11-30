@@ -13,5 +13,18 @@ ditto "$APP_BUNDLE" "$STAGING/Cubeon.app"
 ln -s /Applications "$STAGING/Applications"
 mkdir -p "$(dirname "$OUTPUT")"
 hdiutil create -volname Cubeon -srcfolder "$STAGING" -ov -format UDZO "$OUTPUT"
-hdiutil verify "$OUTPUT"
+# DiskImages can hold a just-created image briefly on a hosted runner.
+for attempt in 1 2 3 4; do
+  if verify_log="$(LC_ALL=C hdiutil verify "$OUTPUT" 2>&1)"; then
+    printf '%s\n' "$verify_log"
+    break
+  else
+    verify_status=$?
+  fi
+  printf '%s\n' "$verify_log" >&2
+  if [[ "$verify_log" != *"Resource temporarily unavailable"* || "$attempt" -eq 4 ]]; then
+    exit "$verify_status"
+  fi
+  sleep "$attempt"
+done
 echo "Built $OUTPUT"
