@@ -54,6 +54,18 @@ LOGO_ASSETS = {
     "assets/cubeon-client/textures/font/cubeon_client.png": Path(ROOT, "assets/icon_16.png"),
     "assets/cubeon-client/textures/gui/startup-logo.png": Path(ROOT, "assets/icon_32.png"),
 }
+STARTUP_LOGO_PIXELS = "assets/cubeon-client/textures/gui/startup-logo.argb"
+
+
+def startup_logo_pixels():
+    """Pack the original icon as 32 × 32 big-endian ARGB pixels for Java."""
+    from PIL import Image
+
+    with Image.open(Path(ROOT, "assets/icon_32.png")) as image:
+        if image.size != (32, 32):
+            raise ValueError("The startup logo must be 32 × 32 pixels")
+        rgba = image.convert("RGBA").tobytes()
+    return b"".join(bytes((rgba[index + 3],)) + rgba[index:index + 3] for index in range(0, len(rgba), 4))
 
 # What a healthy jar must contain. The two resources are the whole reason the mod
 # loads at all, the mixins are the one thing most likely to be missing if a
@@ -206,7 +218,8 @@ REQUIRED_ENTRIES += ("com/cubeon/client/ui/StartupUi.class",
                      "com/cubeon/client/MenuKeyMigration.class",
                      "com/cubeon/client/mixin/GuiScaleDefaultMixin.class",
                      "com/cubeon/client/mixin/StartupLoadingMixin.class",
-                     "assets/cubeon-client/textures/gui/startup-logo.png")
+                     "assets/cubeon-client/textures/gui/startup-logo.png",
+                     STARTUP_LOGO_PIXELS)
 
 REMOVED_FEATURE_MARKERS = (b"/motionblur", b"motionblurmixin", b"motionblurstrength",
                            b"temporalmotionblur", b"temporalblurstrength", b"motion_plus", b"temporalblur.class",
@@ -309,6 +322,10 @@ def build_with_gradle(bracket, jar_name, gradle, jvm_home):
 def verify(jar_path, bracket=None, *, allow_retained_release=False):
     """Checks a built jar is one Fabric will actually load. Returns an error."""
     required = list(REQUIRED_ENTRIES)
+    if allow_retained_release:
+        # Older shipped classes can still read the PNG. Verify the packed
+        # resource below whenever it is present or the class needs it.
+        required.remove(STARTUP_LOGO_PIXELS)
     overlays = set(bracket.get("overlays", [])) if bracket else set()
     # Shipping may deliberately retain an earlier verified binary while an
     # experimental overlay stays in source. Only its exact recorded bytes may
@@ -455,6 +472,11 @@ def verify(jar_path, bracket=None, *, allow_retained_release=False):
             source = LOGO_ASSETS.get(entry, Path(MOD_DIR, "src/main/resources", entry))
             if jar.read(entry) != source.read_bytes():
                 return "Cubeon logo resource is stale: " + entry
+        if STARTUP_LOGO_PIXELS in jar.namelist():
+            if jar.read(STARTUP_LOGO_PIXELS) != startup_logo_pixels():
+                return "Packed Cubeon startup logo is stale"
+        elif b"startup-logo.argb" in jar.read("com/cubeon/client/ui/StartupUi.class"):
+            return "Packed Cubeon startup logo is missing"
         if not labels.get("cubeonclient.hud.camera_blur"):
             return "camera blur setting label is missing"
         if not labels.get("cubeonclient.hud.blur_intensity") or not labels.get("cubeonclient.hud.blur_intensity_hint"):
@@ -518,6 +540,7 @@ def main(argv=None):
 
     for entry, source in LOGO_ASSETS.items():
         shutil.copyfile(source, Path(MOD_DIR, "src/main/resources", entry))
+    Path(MOD_DIR, "src/main/resources", STARTUP_LOGO_PIXELS).write_bytes(startup_logo_pixels())
 
     if not regenerate_cosmetics():
         print("could not regenerate the cosmetics bundle; refusing to build "

@@ -60,6 +60,17 @@ catalog; the scripts in `tools/` are the current inventory.
 | Launcher updates | `test_auto_update.py` (shifted-block reuse, strict maps/ranges, fallback, cancellation and executed Linux helpers); `test_launcher_installers.py` (real NSIS compression reuse); add `--wine` for install/upgrade/rollback/uninstall or `--native-windows` on disposable Windows hosts |
 | macOS packaging | `test_macos_package.py`; native CI runs `--native --arch arm64` and `--native --arch x64` against the packaged app |
 
+`python tools/test_client_startup.py` verifies the shipped 1.21.11 client JAR's
+boot artwork with only `java.base`. On macOS, set `CUBEON_TEST_COCOA_SPLASH=1`
+to run the same check with Minecraft's LWJGL and a Cocoa window. The artwork
+uses the original 32 × 32 icon packed by `tools/build_mod_jars.py`.
+
+`python tools/check_macos_game_startup.py --loader fabric --output PATH` exercises
+Minecraft 1.21.11 in an isolated graphical macOS session. Repeat with
+`--loader quilt` to check Quilt. Use a Mac session with OpenGL support. The
+probe saves the game log, a menu capture, and window errors or thread stacks
+when startup fails.
+
 `python tools/test_live_cape_native.py --skins-only` checks real peer texture
 upload and skin/cape/elytra selection with CSL in isolated copies of cached
 Minecraft 1.21.11 and 26.3 worlds. It requires their installed runtimes, Fabric

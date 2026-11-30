@@ -1,17 +1,23 @@
 """Exercise boot artwork and key migration; --native boots isolated cached Fabric 26.3."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from urllib.request import urlopen
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "mod/src/main"
+STARTUP_JAR = ROOT / "assets/jars/cubeon-client-1.0.0+mc1.21.11.jar"
+STARTUP_PIXELS = "assets/cubeon-client/textures/gui/startup-logo.argb"
 HARNESS = r'''
 import com.cubeon.client.MenuKeyMigration;
 import com.cubeon.client.ui.StartupUi;
@@ -55,23 +61,93 @@ public class StartupTest {
 }
 '''
 
+COCOA_HARNESS = r'''
+import static org.lwjgl.glfw.GLFW.*;
+import org.lwjgl.glfw.GLFWErrorCallback;
+
+public class CocoaStartupTest {
+    public static void main(String[] args) throws Exception {
+        GLFWErrorCallback callback = GLFWErrorCallback.createPrint(System.err).set();
+        if (!glfwInit()) throw new AssertionError("GLFW initialization failed");
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        long window = glfwCreateWindow(854, 480, "Cubeon splash test", 0, 0);
+        if (window == 0) throw new AssertionError("GLFW could not create a Cocoa window");
+        try {
+            glfwPollEvents();
+            StartupTest.main(args);
+            glfwPollEvents();
+            System.out.println("Cubeon splash artwork rendered with Cocoa initialized on the Java first thread");
+        } finally {
+            glfwDestroyWindow(window);
+            glfwTerminate();
+            callback.free();
+        }
+    }
+}
+'''
+
+
+def cocoa_classpath(folder):
+    """Fetch the official client’s exact LWJGL and GLFW binaries."""
+    with urlopen("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", timeout=20) as response:
+        manifest = json.load(response)
+    url = next(item["url"] for item in manifest["versions"] if item["id"] == "1.21.11")
+    with urlopen(url, timeout=20) as response:
+        version = json.load(response)
+    native = "natives-macos-arm64" if platform.machine() == "arm64" else "natives-macos"
+    wanted = {
+        f"org.lwjgl:{name}:3.3.3{suffix}"
+        for name in ("lwjgl", "lwjgl-glfw") for suffix in ("", f":{native}")
+    }
+    targets = []
+    for library in version["libraries"]:
+        if library["name"] not in wanted:
+            continue
+        wanted.remove(library["name"])
+        artifact = library["downloads"]["artifact"]
+        with urlopen(artifact["url"], timeout=25) as response:
+            data = response.read()
+        if len(data) != artifact["size"] or hashlib.sha1(data).hexdigest() != artifact["sha1"]:
+            raise RuntimeError(f"Bad library download for {library['name']}")
+        target = folder / Path(artifact["path"]).name
+        target.write_bytes(data)
+        targets.append(target)
+    if wanted:
+        raise RuntimeError(f"Missing LWJGL libraries: {sorted(wanted)}")
+    return os.pathsep.join(str(path) for path in [folder, *targets])
+
 
 class StartupTests(unittest.TestCase):
-    def test_production_artwork_and_migration(self):
+    def test_shipped_artwork_and_migration(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
             source = folder / "StartupTest.java"
             source.write_text(HARNESS)
-            subprocess.run(["javac", "--release", "17", "-d", temporary,
-                            str(MAIN / "java/com/cubeon/client/MenuKeyMigration.java"),
-                            str(MAIN / "java/com/cubeon/client/ui/StartupUi.java"), str(source)],
+            sources = [source]
+            shipped_classpath = os.pathsep.join((temporary, str(STARTUP_JAR)))
+            classpath, entrypoint = shipped_classpath, "StartupTest"
+            if sys.platform == "darwin" and os.environ.get("CUBEON_TEST_COCOA_SPLASH") == "1":
+                classpath = os.pathsep.join((cocoa_classpath(folder), str(STARTUP_JAR)))
+                entrypoint = "CocoaStartupTest"
+                cocoa = folder / f"{entrypoint}.java"
+                cocoa.write_text(COCOA_HARNESS)
+                sources.append(cocoa)
+            subprocess.run(["javac", "--release", "17", "-cp", classpath, "-d", temporary,
+                            *map(str, sources)],
                            check=True, capture_output=True, timeout=60)
-            logo = folder / "assets/cubeon-client/textures/gui/startup-logo.png"
-            logo.parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / "assets/icon_32.png", logo)
-            result = subprocess.run(["java", "-cp", temporary, "StartupTest", temporary],
-                                    check=True, capture_output=True, text=True, timeout=60)
+            java = ["java", "-XstartOnFirstThread"] if sys.platform == "darwin" else ["java"]
+            result = subprocess.run([*java, "--limit-modules", "java.base", "-cp", shipped_classpath,
+                                     "StartupTest", temporary],
+                                    capture_output=True, text=True, timeout=35)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             print(result.stdout.strip())
+            if entrypoint == "CocoaStartupTest":
+                settings = folder / "cocoa-settings"
+                settings.mkdir()
+                window = subprocess.run([*java, "-cp", classpath, entrypoint, str(settings)],
+                                        capture_output=True, text=True, timeout=35)
+                self.assertEqual(window.returncode, 0, window.stdout + window.stderr)
+                print(window.stdout.strip())
 
     def test_shipped_startup_assets_and_hooks(self):
         matrix = json.loads((ROOT / "mod/brackets.json").read_text())
@@ -81,6 +157,11 @@ class StartupTests(unittest.TestCase):
                 with zipfile.ZipFile(ROOT / f"assets/jars/cubeon-client-1.0.0+mc{bracket['key']}.jar") as jar:
                     self.assertEqual(jar.read("assets/cubeon-client/textures/gui/startup-logo.png"),
                                      (ROOT / "assets/icon_32.png").read_bytes())
+                    if bracket["key"] == "1.21.11" or STARTUP_PIXELS in jar.namelist():
+                        self.assertEqual(jar.read(STARTUP_PIXELS), (MAIN / "resources" / STARTUP_PIXELS).read_bytes())
+                        startup = jar.read("com/cubeon/client/ui/StartupUi.class")
+                        self.assertNotIn(b"javax/imageio", startup)
+                        self.assertNotIn(b"java/awt", startup)
                     mixins = json.loads(jar.read("cubeon-client.mixins.json"))["client"]
                     self.assertIn("StartupLoadingMixin", mixins)
                     self.assertIn("GuiScaleDefaultMixin", mixins)

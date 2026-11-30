@@ -1,14 +1,14 @@
 package com.cubeon.client.ui;
 
-import java.awt.image.BufferedImage;
+import java.io.DataInputStream;
 import java.io.InputStream;
 import java.io.IOException;
 import java.util.ArrayList;
-import javax.imageio.ImageIO;
 
 /** Boot artwork uses classloader bytes and solid quads, before resource packs are ready. */
 public final class StartupUi {
     public static final int BACKGROUND = 0xFF0A0D0B;
+    private static final int LOGO_EDGE = 32;
     private static final int[][] LOGO = loadLogo();
     private StartupUi() { }
 
@@ -19,15 +19,20 @@ public final class StartupUi {
 
     private static int[][] loadLogo() {
         try (InputStream stream = StartupUi.class.getResourceAsStream(
-                "/assets/cubeon-client/textures/gui/startup-logo.png")) {
+                "/assets/cubeon-client/textures/gui/startup-logo.argb")) {
             if (stream == null) return new int[0][];
-            BufferedImage image = ImageIO.read(stream);
-            if (image == null || image.getWidth() != 32 || image.getHeight() != 32) return new int[0][];
+            // The build packs the PNG's pixels in advance. The first render on
+            // macOS owns the Cocoa thread and does not initialize AWT/ImageIO.
+            DataInputStream input = new DataInputStream(stream);
+            int[] pixels = new int[LOGO_EDGE * LOGO_EDGE];
+            for (int index = 0; index < pixels.length; index++) pixels[index] = input.readInt();
+            if (input.read() != -1) return new int[0][];
             ArrayList<int[]> runs = new ArrayList<>();
-            for (int y = 0; y < 32; y++) {
-                for (int x = 0; x < 32;) {
-                    int color = image.getRGB(x, y), end = x + 1;
-                    while (end < 32 && image.getRGB(end, y) == color) end++;
+            for (int y = 0; y < LOGO_EDGE; y++) {
+                int row = y * LOGO_EDGE;
+                for (int x = 0; x < LOGO_EDGE;) {
+                    int color = pixels[row + x], end = x + 1;
+                    while (end < LOGO_EDGE && pixels[row + end] == color) end++;
                     if ((color >>> 24) != 0) runs.add(new int[]{x, y, end, color});
                     x = end;
                 }
@@ -49,8 +54,8 @@ public final class StartupUi {
         int left = (width - logoSize) / 2, top = (height - logoSize) / 2 - 12;
         for (int[] run : LOGO) {
             int alpha = Math.round((run[3] >>> 24) * opacity);
-            canvas.fill(left + run[0] * logoSize / 32, top + run[1] * logoSize / 32,
-                    left + run[2] * logoSize / 32, top + (run[1] + 1) * logoSize / 32,
+            canvas.fill(left + run[0] * logoSize / LOGO_EDGE, top + run[1] * logoSize / LOGO_EDGE,
+                    left + run[2] * logoSize / LOGO_EDGE, top + (run[1] + 1) * logoSize / LOGO_EDGE,
                     (run[3] & 0xFFFFFF) | (alpha << 24));
         }
         int barWidth = Math.min(168, width - 32), x = (width - barWidth) / 2;

@@ -36,6 +36,7 @@ instructions.txt
 !/tools/gen_emoji.py
 !/tools/test_onboarding.py
 !/tools/test_client_startup.py
+!/tools/check_macos_game_startup.py
 !/tools/test_macos_package.py
 !/tools/test_lod.py
 !/tools/test_lod_native.py

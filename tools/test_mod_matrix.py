@@ -33,7 +33,9 @@ import _sandbox_home
 _sandbox_home.isolate()
 
 from cubeon import cubeonfriends  # noqa: E402
-from build_mod_jars import removed_feature_entries, verify, REQUIRED_ENTRIES  # noqa: E402
+from build_mod_jars import (  # noqa: E402
+    REQUIRED_ENTRIES, STARTUP_LOGO_PIXELS, removed_feature_entries, startup_logo_pixels, verify,
+)
 
 MOD = os.path.join(ROOT, "mod")
 
@@ -419,6 +421,7 @@ def test_removed_effect_guard():
 
         def write(extra):
             entries = dict.fromkeys(REQUIRED_ENTRIES, b"fixture")
+            entries[STARTUP_LOGO_PIXELS] = startup_logo_pixels()
             entries["fabric.mod.json"] = json.dumps({"depends": {"minecraft": "*"},
                 "mixins": ["cubeon-client.mixins.json", "cubeon-client.freelook.mixins.json", "cubeon-client.camera-blur.mixins.json"]}).encode()
             entries["cubeon-client.mixins.json"] = Path(MOD, "src/main/resources/cubeon-client.mixins.json").read_bytes()

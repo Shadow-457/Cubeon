@@ -131,6 +131,10 @@ def native(arch):
         assert "Cubeon.app/Contents/Info.plist" in package.namelist()
         assert any(name.endswith("assets/jars/cubeon-client-1.0.0+mc26.3.jar")
                    for name in package.namelist()), "Companion JAR is missing"
+        startup_jar = "assets/jars/cubeon-client-1.0.0+mc1.21.11.jar"
+        startup_bytes = (ROOT / startup_jar).read_bytes()
+        assert any(package.read(name) == startup_bytes for name in package.namelist()
+                   if name.endswith("/" + startup_jar)), "Packaged Minecraft 1.21.11 client differs from the tested JAR"
         clients = [name for name in package.namelist() if name.endswith("flet-macos.tar.gz")]
         assert clients, "Offline Flet client is missing"
         # The Flet client is universal; verify the native slice without launching Rosetta.
