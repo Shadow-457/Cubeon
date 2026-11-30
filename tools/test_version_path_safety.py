@@ -102,17 +102,18 @@ class VersionSafety(unittest.TestCase):
         self.profile('pack', {'inheritsFrom': 'loader'})
         self.profile('jar-user', {'jar': '1.21.11'})
         self.assertEqual(versions.dependents_of('1.21.11'), ['jar-user', 'loader', 'pack'])
-        with patch.object(watchdog, 'stale_session', return_value={'version': 'pack'}):
+        with patch.object(watchdog, 'live_sessions',
+                          return_value=[{'version': 'pack'}, {'version': 'unrelated'}]):
             with self.assertRaises(ValueError):
                 versions.delete_version('1.21.11')
 
     def test_existing_game_blocks_backend_before_configuration_writes(self):
-        with patch.object(watchdog, 'stale_session', return_value={'version': 'other'}), \
+        with patch.object(watchdog, 'live_sessions', return_value=[{'version': '1.21.11'}]), \
                 patch.object(launch, 'game_dir_for') as folders:
             with self.assertRaisesRegex(RuntimeError, 'already running'):
                 launch.launch_game('1.21.11', 'Pilot', 1024, 854, 480, None,
                                    mc_version='1.21.11', loader='vanilla', cfg={})
-            folders.assert_not_called()
+            folders.assert_called_once_with('1.21.11', create=False)
 
     def test_renamed_instance_uses_recorded_java_requirement(self):
         folder = self.profile('Survival 2.0', {'id': 'Survival 2.0'})

@@ -29,7 +29,7 @@ class GameEnvironmentTests(unittest.TestCase):
                                 (milestones, 'begin_play_session'), (milestones, 'end_play_session'),
                                 (FriendsService, 'reconcile_username_active')):
                 stack.enter_context(patch.object(owner, name, return_value=None))
-            stack.enter_context(patch.object(watchdog, 'stale_session', return_value=None))
+            stack.enter_context(patch.object(watchdog, 'live_sessions', return_value=[]))
             if stage_java:
                 for owner, name, result in ((doctor, 'run_doctor', {'fixed': []}),
                         (mod_dependencies, 'run_dependency_doctor', {'unfixed': []}),
@@ -172,7 +172,7 @@ class WindowsJobRetryTests(unittest.TestCase):
                         ('CREATE_NEW_PROCESS_GROUP', 0x200), ('DETACHED_PROCESS', 8),
                         ('CREATE_NO_WINDOW', 0x08000000)):
                     stack.enter_context(patch.object(launch.subprocess, name, value, create=True))
-                stack.enter_context(patch.object(watchdog, 'stale_session', return_value=None))
+                stack.enter_context(patch.object(watchdog, 'live_sessions', return_value=[]))
                 spawn = stack.enter_context(patch.object(launch.subprocess, 'Popen', side_effect=[first, second]))
                 with self.assertRaises(OSError) as raised:
                     launch._spawn_game(['native-game.exe', 'two words'], str(TEST_HOME),

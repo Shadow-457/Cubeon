@@ -59,14 +59,14 @@ ok('src="pixel_button_frame.svg"' in button_block and 'border_radius=0' in butto
 # The Play tab mounts the button directly in a footer Row (next to the
 # instance picker); look at that mount window instead of pinning the exact
 # row order, which changes whenever the Play card is rearranged.
-mount_match = re.search(r"play_action_host = ft\.Container\(\s*content=theme\.keyboard_target\(play_button", src)
+mount_match = re.search(r"play_action_host = ft\.Container\(\s*content=ft\.Row\(\[play_target, launch_another_target\]", src)
 mount_at = mount_match.start() if mount_match else -1
-ok(mount_at != -1,
+ok(mount_at != -1 and "play_target = theme.keyboard_target(play_button" in src,
    "the footer mounts the button with its native keyboard target")
 home_src = open(os.path.join(ROOT, "ui", "play_home.py"), encoding="utf-8").read()
 ok('action=play_action_host' in src and '[self.fields, action]' in home_src,
    "the action host belongs to the responsive Play footer")
-footer_block = src[max(0, mount_at - 1200):mount_at + 200]
+footer_block = src[mount_at:mount_at + 270]
 ok("play_sheen" not in footer_block and "pixel_button_frame.svg" not in footer_block,
    "the footer paints no decorative layer ON TOP of the button")
 # The permanent Fix crash button was removed from the Play footer (repair now

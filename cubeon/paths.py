@@ -486,6 +486,22 @@ def game_dir_for(version_id: "str | None", *, create: bool = True) -> str:
         return MINECRAFT_DIR
 
 
+def running_game_dir(state, supplied: str | None) -> str | None:
+    """Match an in-game request to the directory of its running instance."""
+    if not isinstance(supplied, str) or not supplied:
+        return None
+    requested = os.path.normcase(os.path.realpath(supplied))
+    sessions = state.get("running_sessions")
+    records = (sessions.items() if sessions is not None
+               else ((state.get("running_version"), {}),))
+    for version_id, record in records:
+        if version_id:
+            expected = record.get("game_dir") or game_dir_for(version_id, create=False)
+            if os.path.normcase(os.path.realpath(expected)) == requested:
+                return expected
+    return None
+
+
 def set_active_game_dir(path: str) -> None:
     """Remember the instance that is being played.
 
@@ -494,12 +510,8 @@ def set_active_game_dir(path: str) -> None:
     playing, which is the last one launched.
     """
     try:
-        import json
-        os.makedirs(INSTANCES_GAME_DIR, exist_ok=True)
-        tmp = ACTIVE_INSTANCE_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"game_dir": os.path.abspath(path)}, fh)
-        os.replace(tmp, ACTIVE_INSTANCE_PATH)
+        from .atomicio import write_json
+        write_json(ACTIVE_INSTANCE_PATH, {"game_dir": os.path.abspath(path)})
     except OSError:
         log.debug("couldn't record the active instance", exc_info=True)
 

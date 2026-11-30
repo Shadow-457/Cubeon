@@ -236,14 +236,18 @@ def folder_for(version_id, *, create=False, meta=None) -> Path | None:
                     raise RuntimeError("Instance folders keep changing. Close other Cubeon windows and retry; no existing folder was overwritten.")
                 ident = new_folder_name(version_id, suffix)
                 folder = _owned(root() / "instances", ident)
-        for name in ("mods", "config", "saves", "resourcepacks", "shaderpacks", "screenshots", "logs", "crash-reports"):
-            (folder / "minecraft" / name).mkdir(parents=True)
-        data = {**(meta or {}), "layout": 2, "id": "instance-" + suffix, "version_id": version_id,
-                "profile": (meta or {}).get("profile") or "instance-" + suffix,
-                "folder_name_version": 1}
-        write_json(str(folder / "instance.json"), data)
-        value["instances"][version_id] = ident
-        write_json(str(registry_path()), value)
+        try:
+            for name in ("mods", "config", "saves", "resourcepacks", "shaderpacks", "screenshots", "logs", "crash-reports"):
+                (folder / "minecraft" / name).mkdir(parents=True)
+            data = {**(meta or {}), "layout": 2, "id": "instance-" + suffix, "version_id": version_id,
+                    "profile": (meta or {}).get("profile") or "instance-" + suffix,
+                    "folder_name_version": 1}
+            write_json(str(folder / "instance.json"), data)
+            value["instances"][version_id] = ident
+            write_json(str(registry_path()), value)
+        except BaseException:
+            shutil.rmtree(folder)
+            raise
         return folder
 
 
@@ -258,13 +262,14 @@ def game_dir(version_id, *, create=False):
 def update_meta(version_id, meta):
     with _mutex:
         assert_writable()
+        existing = manifest(version_id)
         folder = folder_for(version_id, create=True, meta=meta)
         if folder is None:
             return False
-        old = manifest(version_id)
-        write_json(str(folder / "instance.json"), {**old, **meta,
-                   "layout": 2, "id": old["id"], "version_id": version_id,
-                   "game_subdir": old.get("game_subdir", "minecraft")})
+        if existing is not None:
+            write_json(str(folder / "instance.json"), {**existing, **meta,
+                       "layout": 2, "id": existing["id"], "version_id": version_id,
+                       "game_subdir": existing.get("game_subdir", "minecraft")})
         return True
 
 

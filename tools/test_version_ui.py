@@ -256,9 +256,9 @@ check("browsing switches the panel to the new-instance view",
       picker_model.title.value == "New instance", picker_model.title.value)
 
 new_ids = picker_row_ids(picker_model)
-check("new mode defaults to Fabric and excludes already installed Fabric instances",
+check("new mode defaults to Fabric and includes already installed Fabric versions",
       picker_model._install_loader == "fabric"
-      and set(new_ids) == {"1.8.9", "1.20.1", "1.21.11", "26w45a"}, str(sorted(new_ids)))
+      and set(new_ids) == {"1.8.9", "1.20.1", "1.21.11", "26.1.2", "26w45a"}, str(sorted(new_ids)))
 picker_model._set_install_loader("fabric")
 def wait_for_versions():
     deadline = time.monotonic() + 3
@@ -273,8 +273,8 @@ check("an installed vanilla base is available for a new Fabric instance",
       "1.21.11" in picker_row_ids(picker_model))
 picker_model._set_install_loader("vanilla")
 wait_for_versions()
-check("switching back to Vanilla hides its already installed base",
-      "1.21.11" not in picker_row_ids(picker_model))
+check("switching to Vanilla offers its installed base for reuse",
+      "1.21.11" in picker_row_ids(picker_model))
 panel_text = subtree_text(panel)
 check("new mode has no Installed / Available group headers",
       not picker_group_headers(panel),
@@ -298,7 +298,9 @@ check("1.8 stays hidden before Legacy is enabled", "1.8" not in picker_row_ids(p
 refresh_versions = inspect.getclosurevars(picker_model.on_browse_online).nonlocals["refresh_version_list"]
 selection_state["legacy_ok"] = True
 refresh_versions(online=True)
-wait_for_versions()
+deadline = time.monotonic() + 3
+while "1.8" not in picker_row_ids(picker_model) and time.monotonic() < deadline:
+    time.sleep(0.01)
 check("Legacy exposes exact 1.8 for Vanilla download", "1.8" in picker_row_ids(picker_model))
 picker_model._loader_versions["fabric"] = {"1.20.1", "1.21.11"}
 picker_model._set_install_loader("fabric")
@@ -312,8 +314,11 @@ wait_for_versions()
 check("switching to Vanilla restores 1.8", "1.8" in picker_row_ids(picker_model))
 picker_model.filter_field.value = "1.21.11"
 picker_model.rebuild()
-check("installed search explains where to play the existing instance",
-      "already installed" in subtree_text(panel).lower())
+check("search can find a version that's already installed", "1.21.11" in picker_row_ids(picker_model))
+picker_model._pick("1.21.11")
+picker_model._next()
+check("reusing an installed version offers Create & Play", picker_model.next_button.content == "Create & Play")
+picker_model._back()
 picker_model.filter_field.value = ""
 selection_state["legacy_ok"] = False
 refresh_versions(online=True)

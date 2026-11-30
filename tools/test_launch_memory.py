@@ -205,7 +205,9 @@ class LaunchMemoryTests(unittest.TestCase):
                     and node.name == 'main')
         nodes = [node for node in main.body
                  if (isinstance(node, ast.FunctionDef) and node.name in
-                     {'on_ram_change', 'on_ram_change_end'})
+                     {'_ram_choice', '_set_ram_choice', '_paint_ram_value',
+                      '_persist_ram_choice', '_sync_ram_selection',
+                      'on_ram_change', 'on_ram_change_end'})
                  or (isinstance(node, ast.Assign) and any(
                      isinstance(target, ast.Name) and target.id == '_ram_saved'
                      for target in node.targets))]
@@ -214,22 +216,30 @@ class LaunchMemoryTests(unittest.TestCase):
         save = Mock()
         refreshed = []
         auto_update = Mock()
+        selector = SimpleNamespace(value='pack')
         namespace = dict(cfg=cfg, ram_slider=slider, ram_label=ft.Text(),
                          ram_warning=ft.Text(), _ram_color=lambda value: theme.ACCENT,
                          _update_ram_warning=lambda value: None,
+                         ram_instance_note=ft.Text(), launcher_config=config, system_ram_mb=8192,
+                         theme=theme,
+                         version_dropdown=selector, state={"installed": {"pack", "other"}},
+                         rust_engine=SimpleNamespace(is_instance=lambda _: False),
+                         _dropdown_label=lambda vid: vid, _show_snack=Mock(),
                          ft=SimpleNamespace(context=SimpleNamespace(disable_auto_update=auto_update)),
                          thread_safe_ui=SimpleNamespace(TREE_LOCK=__import__('threading').RLock(),
                                                         refresh=refreshed.append),
                          core=SimpleNamespace(save_config=save))
         exec(compile(ast.Module(body=nodes, type_ignores=[]), 'RAM handlers', 'exec'), namespace)
+        namespace['_sync_ram_selection']()
+        refreshed.clear()
         slider.value = 4096
         namespace['on_ram_change'](None)
-        self.assertEqual(cfg['ram_mb'], 4096)
+        self.assertEqual(cfg, {'ram_mb': 2048, 'instance_ram': {'pack': 4096}})
         self.assertNotIn(slider, refreshed)
         auto_update.assert_called_once()
         save.assert_not_called()
         self.profile('pack', ['-Xmx2G', '-cp', '${classpath}'])
-        argv = launch.build_launch_command('pack', 'Alex', cfg['ram_mb'], 854, 480)
+        argv = launch.build_launch_command('pack', 'Alex', config.instance_ram_mb(cfg, 'pack', 8192), 854, 480)
         self.assertIn('-Xmx4096M', argv[:argv.index('game.Main')])
         self.assertNotIn('-Xmx2G', argv[:argv.index('game.Main')])
         namespace['on_ram_change_end'](None)
@@ -241,7 +251,7 @@ class LaunchMemoryTests(unittest.TestCase):
         save.side_effect = OSError('full disk')
         namespace['on_ram_change_end'](None)
         self.assertTrue(namespace['ram_warning'].visible)
-        self.assertEqual(cfg['ram_mb'], 4096)
+        self.assertEqual(cfg['instance_ram']['pack'], 4096)
         self.assertEqual(slider.value, 4096)
         self.assertEqual(namespace['_ram_saved']['value'], 4096)
         save.side_effect = None
@@ -251,8 +261,23 @@ class LaunchMemoryTests(unittest.TestCase):
         namespace['on_ram_change'](None)
         namespace['on_ram_change_end'](None)
         self.assertEqual(save.call_count, 3)
-        self.assertEqual(cfg['ram_mb'], 5120)
+        self.assertEqual(cfg['instance_ram']['pack'], 5120)
         self.assertEqual(namespace['_ram_saved']['value'], 5120)
+
+        selector.value = 'other'
+        namespace['_sync_ram_selection']()
+        self.assertEqual(slider.value, 2048)
+        slider.value = 4096
+        namespace['on_ram_change'](None)
+        selector.value = 'pack'  # switching saves an edit whose blur did not arrive
+        namespace['_sync_ram_selection']()
+        self.assertEqual(slider.value, 5120)
+        self.assertEqual(cfg['instance_ram'], {'pack': 5120, 'other': 4096})
+        self.assertEqual(save.call_count, 4)
+        selector.value = 'other'
+        namespace['_sync_ram_selection']()
+        self.assertEqual(slider.value, 4096)
+        self.assertEqual(namespace['ram_instance_note'].value, 'other')
 
 
 if __name__ == '__main__':

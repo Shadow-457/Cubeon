@@ -427,7 +427,8 @@ class ZRustModsUITests(unittest.TestCase):
             return [dict(self.hit, project_id=f"mod_{i}", slug=f"mod_{i}", title=f"Mod {i}")
                     for i in range(kwargs["offset"], min(30, kwargs["offset"] + kwargs["limit"]))]
         self.core.search_mods = search
-        self.view.load_recommended_mods()
+        self.view.mod_search_field.value = "mod"
+        self.view.run_mod_search()
         self.assertEqual(len(self.queued.jobs), 1)
         self.drain()
         rows = tuple(self.view.browse_results_view.controls)

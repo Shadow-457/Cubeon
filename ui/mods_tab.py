@@ -337,6 +337,17 @@ class ModsView:
                                      color=self.TEXT_DIM, font_family=self.FONT_MONO)
         self.search_scope = {"compatible": True}
         self.browse_scope_text = ft.Text("", size=11.5, color=self.TEXT_DIM)
+        self.browse_source = "modrinth"
+        self.provider_buttons = {
+            source: ft.TextButton(
+                content=mod_catalogue.LABELS[source], height=32,
+                style=self.selector_style(source == self.browse_source),
+                data=f"mods-provider-{source}",
+                on_click=lambda event, value=source: self._choose_browse_source(value),
+            ) for source in mod_catalogue.SOURCES
+        }
+        self.provider_tabs = ft.Row(list(self.provider_buttons.values()), spacing=8,
+                                    visible=not self._is_rust())
 
         # No category filter any more: every browse query uses "" (All). Kept as
         # the single place the data calls read the category from.
@@ -438,6 +449,7 @@ class ModsView:
 
         self.browse_pane = ft.Column(
             [
+                self.provider_tabs,
                 ft.Row([ft.Container(ft.Row([self.browse_title_text,
                                             ft.Text('·', color=TEXT_FAINT),
                                             ft.Container(self.header_subtitle, expand=True)], spacing=8), expand=3),
@@ -877,7 +889,7 @@ class ModsView:
             return changed
 
     def _client_browse_entry(self):
-        if self._is_rust():
+        if self._is_rust() or self.browse_source != "modrinth":
             return None
         # A local catalogue entry shares the normal Browse grid. Never alter
         # provider pages/offsets or offer a client for an unsupported profile.
@@ -1948,6 +1960,10 @@ class ModsView:
         self.run_mod_search() if self.mod_search_field.value.strip() else self.load_recommended_mods()
 
     def _refresh_browse_scope(self):
+        show_providers = self._is_mod() and not self._is_rust()
+        if self.provider_tabs.visible != show_providers:
+            self.provider_tabs.visible = show_providers
+            thread_safe_ui.refresh(self.provider_tabs)
         if self._is_rust():
             label = (f"Horizon · Rust {rust_engine.VERSION} · Content mods" if self._is_mod()
                      else f"Rust {rust_engine.VERSION} · Horizon content mods are supported in this beta")
@@ -1971,9 +1987,30 @@ class ModsView:
         thread_safe_ui.refresh(self.installed_context)
 
     def _browse_key(self):
+        source = ("horizon" if self._is_rust() else self.browse_source) if self._is_mod() else "modrinth"
         return (self.mod_search_field.value.strip(), self.current_mc_version_for_search(),
                 self.version_dropdown.value, self.loader_for_content(), self._ct(),
-                self.active_category["value"], self.search_scope["compatible"], self.BROWSE_PAGE_SIZE)
+                self.active_category["value"], self.search_scope["compatible"], self.BROWSE_PAGE_SIZE,
+                source)
+
+    def _use_browse_source(self, source):
+        self.browse_source = source
+        for key, button in self.provider_buttons.items():
+            button.style = self.selector_style(key == source)
+        self.browse_results_view.controls.clear()
+        thread_safe_ui.refresh(self.provider_tabs)
+
+    def _choose_browse_source(self, source):
+        ft.context.disable_auto_update()
+        with thread_safe_ui.TREE_LOCK:
+            if not self.provider_tabs.visible or source == self.browse_source:
+                return
+            link = mod_catalogue.reference(self._browse_query())
+            if link and link["source"] != source:
+                self.mod_search_field.value = ""
+                thread_safe_ui.refresh(self.mod_search_field)
+            self._use_browse_source(source)
+            self.run_mod_search()
 
     def _begin_browse(self):
         self._cancel_search_timer()
@@ -2011,8 +2048,8 @@ class ModsView:
             self.browse_sessions.pop(self._browse_key(), None)
             self.run_mod_search_safe()
 
-    # Each request fetches one offset per provider. Cached pages belong to the
-    # query, instance and filters captured in the browse token.
+    # Cached pages belong to the provider, query, instance and filters
+    # captured in the browse token.
     def _browse_query(self) -> str:
         return self.mod_search_field.value.strip()
 
@@ -2024,7 +2061,7 @@ class ModsView:
         """One page of results for the CURRENT browse key. Runs on a worker
         thread. May return fewer than BROWSE_PAGE_SIZE hits, which the caller
         treats as the last page."""
-        query, mc_version, version, loader, content_type, cat, compatible, page_size = key or self._browse_key()
+        query, mc_version, version, loader, content_type, cat, compatible, page_size, _source = key or self._browse_key()
         if content_type == "mod" and rust_engine.is_instance(version):
             return core.search_mods(query, mc_version=rust_engine.VERSION, loader="rust", source="horizon",
                                     categories=[cat] if cat else None, limit=page_size,
@@ -2034,6 +2071,9 @@ class ModsView:
             mc_version, loader = None, None
         offset = page_num * page_size
         if content_type == "mod":
+            link = mod_catalogue.reference(query)
+            if link and link["source"] != source:
+                return []
             options = {"source": source} if source != "modrinth" else {}
             if force:
                 options["force"] = True
@@ -2062,9 +2102,7 @@ class ModsView:
         if request in self.browse_inflight:
             return
         self.browse_inflight.add(request)
-        link = mod_catalogue.reference(token[1][0])
-        sources = (("horizon",) if rust_engine.is_instance(token[1][2]) else
-                   (link["source"],) if link else mod_catalogue.SOURCES)
+        sources = (token[1][-1],)
         ends = session.setdefault("provider_ends", {})
         infinite = session.get("infinite", False)
         previous = session.get("provider_page") if retry else None
@@ -2098,8 +2136,7 @@ class ModsView:
                 if error is None and len(hits or []) < self.BROWSE_PAGE_SIZE:
                     ends[source] = min(page_num, ends.get(source, page_num))
                 session["provider_errors"] = dict(progress.errors)
-                # Keep all mounted cards stable during a tail fetch. Page one
-                # can still show each provider as soon as it arrives.
+                # Keep mounted cards stable during a tail fetch or retry.
                 if infinite and (page_num or retry) and not progress.complete:
                     return
                 merged = progress.merged()
@@ -2282,7 +2319,7 @@ class ModsView:
 
     def run_mod_search(self):
         """
-        Initiates a search on Modrinth based on the query entered in mod_search_field,
+        Initiates a search on the selected provider based on the query entered in mod_search_field,
         scoped to the current version, active content type, and selected category.
         If the query is empty, it loads recommendations instead.
         """
@@ -2291,6 +2328,10 @@ class ModsView:
             if not query:
                 self.load_recommended_mods()
                 return
+            if self._is_mod() and not self._is_rust():
+                link = mod_catalogue.reference(query)
+                if link and link["source"] in self.provider_buttons and link["source"] != self.browse_source:
+                    self._use_browse_source(link["source"])
             token = self._begin_browse()
             self.browse_state = dict(self.browse_state, token=token)
             self.browse_title_text.value = i18n.t("Search results").upper()

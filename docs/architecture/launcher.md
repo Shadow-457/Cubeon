@@ -221,6 +221,13 @@ This is what makes per-profile mods work: the game only sees `.minecraft/mods/`,
 **Game process:** `_spawn_game()` redirects stdout/stderr to a per-session file
 and tails it for live output and exit reporting. Detached process groups and
 file-backed logs let Minecraft survive launcher shutdown.
+New Java instances can share an installed version's runtime with separate
+game directories and mod profiles. The watchdog tracks every game by session
+ID and verifies its process identity for recovery and Quit. Launch setup is
+serialized across launchers. Instances with distinct mutable game paths can
+run concurrently, with shared legacy content limited to one active game.
+The run command reads the heap preference by its resolved instance ID and
+uses the existing launcher RAM value as the default.
 On Windows, the final Java game spawn uses `javaw.exe` beside the verified
 `java.exe` when available. Version probes and dependency checks use console Java;
 arguments, log redirection, exit handling and the missing-javaw fallback are preserved.

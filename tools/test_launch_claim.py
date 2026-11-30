@@ -223,22 +223,57 @@ from cubeon import watchdog
 
 restarted_page = app_driver.DriverPage()
 session = {"version": "1.20.1", "pid": 1234, "session_id": "restart-fixture"}
+second = {"version": "1.21.11", "pid": 5678, "session_id": "other-fixture"}
+installed.append({"id": second["version"], "type": "release"})
 with patch.dict(os.environ, {"CUBEON_RELAUNCH": "1"}), \
-        patch.object(watchdog, "stale_session", return_value=session) as live:
+        patch.object(watchdog, "live_sessions", return_value=[session, second]) as live:
     stubs.app.run_sync(restarted_page)
     restarted_controls = list(fz.every_control(restarted_page))
     restarted_begin = function_from_controls(restarted_controls, "_begin_install_and_launch")
     restarted_action = function_from_controls(restarted_controls, "_main_action_click")
     restarted_state = inspect.getclosurevars(restarted_begin).nonlocals["state"]
     restarted_button = next(c for c in restarted_controls if getattr(c, "on_click", None) is restarted_action)
+    launch_other = next(c for c in restarted_controls if getattr(c, "data", None) == "launch-another-instance")
     restarted_text = next(c for c in fz.walk(restarted_button) if type(c).__name__ == "Text")
-    check("settings restart restores the live game to the Play button",
-          restarted_state["running_version"] == "1.20.1" and restarted_text.value == "QUIT GAME")
-    check("the restored session prevents a second launch worker",
+    check("settings restart restores both live games and the split action",
+          list(restarted_state["running_sessions"]) == ["1.20.1", "1.21.11"]
+          and restarted_text.value == "QUIT GAME" and not launch_other.disabled
+          and not launch_other.cubeon_keyboard_button.disabled)
+    check("a restored instance cannot start a second time",
           restarted_begin("1.20.1", "tester") is False and restarted_state["installing_version"] is None)
-    live.return_value = None
+
+    picked = function_from_controls(restarted_controls, "_pick_version")
+    picked("1.20.1")
+    launch_other.on_click(None)
+    launch_picker = inspect.getclosurevars(launch_other.on_click).nonlocals["picker"]
+    check("Launch Another opens the instance chooser", launch_picker.is_open())
+    launch_picker.close()
+
+    def stop_first(pid, sid):
+        live.return_value = [second]
+        return True
+
+    with patch.object(watchdog, "terminate", side_effect=stop_first) as quit_game:
+        restarted_action(None)
+        deadline = time.monotonic() + 3
+        while restarted_state.get("ending_session") and time.monotonic() < deadline:
+            time.sleep(.02)
+        check("Quit targets the selected game instead of the latest",
+              quit_game.call_args is not None and quit_game.call_args.args == (1234, "restart-fixture"))
+        check("the second game remains running after Quit",
+              list(restarted_state["running_sessions"]) == ["1.21.11"]
+              and restarted_text.value == "QUIT GAME" and not launch_other.disabled)
+
+    jobs.clear()
+    with patch("main.threading.Thread", DeferredThread):
+        launch_other.on_click(None)
+        check("Launch Another can start an inactive selection while a game is open",
+              len(jobs) == 1 and restarted_state["installing_version"] == "1.20.1"
+              and restarted_text.value == "CANCEL" and launch_other.disabled)
+    restarted_state["installing_version"] = None
+    live.return_value = []
     deadline = time.monotonic() + 7
-    while restarted_text.value == "QUIT GAME" and time.monotonic() < deadline:
+    while restarted_state["running_sessions"] and time.monotonic() < deadline:
         time.sleep(.05)
     check("the restored game's exit makes Play available again",
           restarted_state["running_version"] is None and restarted_text.value != "QUIT GAME")

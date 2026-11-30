@@ -834,7 +834,7 @@ with patch.object(content, "sync_content_to_game", lambda *a: None), \
         patch.object(launch, "sync_mods_to_game", lambda *a: None), \
         patch.object(launch, "build_launch_command", lambda *a, **k: ["java", "game"]), \
         patch.object(launch, "java_major_version", return_value=21), \
-        patch.object(watchdog, "stale_session", return_value=None), \
+        patch.object(watchdog, "live_sessions", return_value=[]), \
         patch.object(launch.subprocess, "Popen", side_effect=lambda *a, **k: GameProcess(777)), \
         patch.object(milestones, "begin_play_session", lambda *a, **k: None), \
         patch.object(FriendsService, "reconcile_username_active", lambda: None, create=True):
@@ -874,7 +874,7 @@ with patch.object(content, "sync_content_to_game", lambda *args: None), \
         patch.object(launch, "sync_mods_to_game", lambda *args: None), \
         patch.object(launch, "build_launch_command", lambda *args, **kwargs: ["java", "game"]), \
         patch.object(launch, "java_major_version", return_value=21), \
-        patch.object(watchdog, "stale_session", return_value=None), \
+        patch.object(watchdog, "live_sessions", return_value=[]), \
         patch.object(launch.subprocess, "Popen") as spawn:
     spawn.reset_mock()
     approver = lambda change: False

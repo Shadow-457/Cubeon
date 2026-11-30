@@ -462,10 +462,10 @@ class ManagementUI(unittest.TestCase):
         calls = []
         self.core.get_recommended_mods = lambda **kw: calls.append(kw) or []
         self.fns['load_recommended_mods']()
-        self.assertEqual(len(QueuedThread.jobs), 2)
+        self.assertEqual(len(QueuedThread.jobs), 1)
         while QueuedThread.jobs:
             QueuedThread.jobs.pop(0)()
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
         self.assertEqual(QueuedThread.jobs, [])
 
     def test_popular_mods_load_one_page_at_a_time_and_reuse_rows_on_switch(self):
@@ -478,34 +478,33 @@ class ManagementUI(unittest.TestCase):
         self.core.get_recommended_mods = popular
         self.fns['load_recommended_mods']()
         self.assertEqual(calls, [])
-        self.assertEqual(len(QueuedThread.jobs), 2)
+        self.assertEqual(len(QueuedThread.jobs), 1)
         while QueuedThread.jobs:
             QueuedThread.jobs.pop(0)()
         view = env(self.fns['_render_browse_page'])['browse_results_view']
-        self.assertEqual(len(view.controls), 49)  # 24 provider results plus the local client
+        self.assertEqual(len(view.controls), 25)  # 24 provider results plus the local client
         first_rows = tuple(view.controls)
         self.assertTrue(view.build_controls_on_demand)
-        self.assertEqual([(c['limit'], c['offset']) for c in calls], [(24, 0), (24, 0)])
+        self.assertEqual([(c['limit'], c['offset']) for c in calls], [(24, 0)])
         self.assertEqual(QueuedThread.jobs, [])
 
         with patch.object(ft.context, 'disable_auto_update') as disable_auto_update:
-            self.fns['_browse_page_next']()
+            self.refresh.__self__._load_more_browse()
             disable_auto_update.assert_called_once()
         self.assertEqual(tuple(view.controls), first_rows)
-        self.assertEqual(len(QueuedThread.jobs), 2)
+        self.assertEqual(len(QueuedThread.jobs), 1)
         while QueuedThread.jobs:
             QueuedThread.jobs.pop(0)()
         second_rows = tuple(view.controls)
-        self.assertEqual([(c['limit'], c['offset']) for c in calls], [(24, 0), (24, 0), (24, 24), (24, 24)])
+        self.assertEqual(second_rows[:len(first_rows)], first_rows)
+        self.assertEqual([(c['limit'], c['offset']) for c in calls], [(24, 0), (24, 24)])
         self.assertEqual(QueuedThread.jobs, [])
         with patch.object(ft.context, 'disable_auto_update') as disable_auto_update:
             self.root.select_content_type('resourcepack')
             self.root.select_content_type('mod')
             self.assertEqual(tuple(view.controls), second_rows)
-            self.fns['_browse_page_prev']()
-            self.assertEqual(disable_auto_update.call_count, 3)
-        self.assertEqual(tuple(view.controls), first_rows)
-        self.assertEqual(len(calls), 4)
+            self.assertEqual(disable_auto_update.call_count, 2)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(self.page.update_calls, 0)
 
     def test_titles_appear_before_installed_file_scan_and_survive_scan_failure(self):
@@ -593,7 +592,7 @@ class ManagementUI(unittest.TestCase):
         self.assertIs(search['installed_search_host'].content,
                       self.scope['installed_filter_field'])
         self.assertEqual(panes['installed_pane'].controls[0].height,
-                         panes['browse_pane'].controls[0].height)
+                         panes['browse_pane'].controls[1].height)
         footer = panes['installed_pane'].controls[-1]
         children = tuple(panes['installed_pane'].controls)
         self.fns['_set_installed_status']('Long action feedback ' * 40)
@@ -736,19 +735,23 @@ class ManagementUI(unittest.TestCase):
         self.assertFalse(switch.disabled)
 
     def test_failed_refresh_retains_scrollable_cards_and_offers_retry(self):
-        self.core.get_recommended_mods = lambda **kw: [
+        field = env(self.fns['_browse_key'])['mod_search_field']
+        field.value = 'demo'
+        self.core.search_mods = lambda *args, **kw: [
             {'project_id': 'demo', 'slug': 'demo', 'title': 'Demo', 'downloads': 10}]
-        self.fns['load_recommended_mods']()
-        QueuedThread.jobs.pop()()
+        self.fns['run_mod_search']()
+        while QueuedThread.jobs:
+            QueuedThread.jobs.pop(0)()
         scope = env(self.fns['_render_browse_page'])
         view = scope['browse_results_view']
         before = tuple(view.controls)
         geometry = (view.runs_count, view.child_aspect_ratio)
-        self.core.get_recommended_mods = lambda **kw: (_ for _ in ()).throw(OSError('offline'))
+        self.core.search_mods = lambda *args, **kw: (_ for _ in ()).throw(OSError('offline'))
         self.fns['_retry_search']()
         self.assertEqual(tuple(view.controls), before)
         self.assertFalse(view.disabled)
-        QueuedThread.jobs.pop()()
+        while QueuedThread.jobs:
+            QueuedThread.jobs.pop(0)()
         self.assertEqual(tuple(view.controls), before)
         self.assertEqual((view.runs_count, view.child_aspect_ratio), geometry)
         self.assertTrue(all(not c.ignore_interactions for c in view.controls))

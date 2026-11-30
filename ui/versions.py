@@ -184,7 +184,7 @@ class VersionPicker:
                  get_instances=None, get_pack_name=None, on_open=None,
                  loaders=None, instance_exists=None, get_icon=None, on_set_icon=None,
                  get_supported_versions=None, on_create=None, on_upload_icon=None,
-                 version_filters=None):
+                 version_filters=None, get_reusable_versions=None, is_running=None):
         self.page = page
         self.get_selected = get_selected
         self.label_for = label_for or (lambda _v: None)
@@ -194,6 +194,9 @@ class VersionPicker:
         self.get_pack_name = get_pack_name
         self.on_open = on_open
         self.instance_exists = instance_exists
+        self.get_reusable_versions = get_reusable_versions or (lambda _loader: {})
+        self.is_running = is_running or (lambda _vid: False)
+        self._launch_choice = None
         self.get_icon = get_icon or (lambda _v: None)
         self.on_set_icon = on_set_icon
         self.on_upload_icon = on_upload_icon
@@ -521,6 +524,7 @@ class VersionPicker:
         versions = new and self._new_step == 2
         icons = self._mode == "icons" or (new and self._new_step == 3)
         if new:
+            reusable = self._new_version in self.get_reusable_versions(self._install_loader)
             self.title.value = i18n.t('New instance')
             self.step_label.value = f"Step {self._new_step} of 3 · " + {
                 1: "Loader", 2: "Minecraft version", 3: "Instance icon"}[self._new_step]
@@ -532,22 +536,25 @@ class VersionPicker:
                 3: f"{loader} · Minecraft {self._new_version}",
             }[self._new_step]
             self.next_button.content = {
-                1: "Choose version", 2: "Choose icon", 3: "Download & Play"}[self._new_step]
+                1: "Choose version", 2: "Choose icon",
+                3: "Create & Play" if reusable else "Download & Play"}[self._new_step]
             self.next_button.disabled = bool(
                 self._new_step > 1 and not self._new_version
-                or self._new_step == 2 and (self._loading or self._support_loading
-                                          or self._offline or self._support_error))
+                or self._new_step == 2 and not reusable and (
+                    self._loading or self._support_loading or self._offline or self._support_error))
         elif icons:
             self.title.value = i18n.t('Choose icon')
             self.subtitle.value = 'Pick a block, mob head or custom image.'
         else:
-            self.title.value = 'Instances'
-            self.subtitle.value = 'Switch instances or choose their icons.'
+            self.title.value = 'Launch another' if self._launch_choice else 'Instances'
+            self.subtitle.value = ('Pick an instance to start.' if self._launch_choice
+                                   else 'Switch instances or choose their icons.')
         self.icon_categories.visible = icons
         self.step_label.visible = new
         self.next_button.visible = new
         self.list.visible = not new or self._new_step != 1
-        self.filter_field.visible = bool(versions and not native and self._online and not self._offline)
+        self.filter_field.visible = bool(versions and not native and (
+            (self._online and not self._offline) or self.get_reusable_versions(self._install_loader)))
         self.version_filters.visible = bool(versions and not native and self.version_filters.controls)
         self.loader_row.visible = bool(new and self._new_step == 1)
         self.version_heading.visible = False
@@ -611,13 +618,14 @@ class VersionPicker:
     def is_open(self) -> bool:
         return self.panel.right == 0
 
-    def open(self):
+    def open(self, *, launch_choice=None):
         if self.on_open:
             try:
                 self.on_open()
             except Exception:
                 pass
         self._mode = "installed"
+        self._launch_choice = launch_choice
         self.filter_field.value = ""
         self._offline = False
         self.offline_notice.visible = False
@@ -636,6 +644,7 @@ class VersionPicker:
         thread_safe_ui.refresh(self.panel)
 
     def close(self, e=None):
+        self._launch_choice = None
         self.panel.right = -self.PANEL_W
         self.panel.scale = ft.Scale(scale_x=1, scale_y=self.SQUASH,
                                     alignment=ft.Alignment.TOP_RIGHT)
@@ -785,12 +794,17 @@ class VersionPicker:
     def _commit_pick(self, key, install_loader=None):
         # Only a NEW download carries a loader choice. Installed instances
         # keep the loader they were created with.
+        launch_choice = self._launch_choice
+        if launch_choice and self.is_running(key):
+            return
         self.close()
         if self.on_pick:
             if install_loader and install_loader != "vanilla":
                 self.on_pick(key, install_loader)
             else:
                 self.on_pick(key)
+        if launch_choice:
+            launch_choice()
 
     # -- rows ----------------------------------------------------------
     def _open_icons(self, version_id):
@@ -927,7 +941,8 @@ class VersionPicker:
         edit = ft.IconButton(icon=ft.Icons.EDIT_ROUNDED,icon_size=16,icon_color=TEXT_DIM,
                              tooltip=hover_hint(i18n.t('Choose icon')),data='instance-icon-edit-' + vid,
                              on_click=lambda e,v=vid:self._open_icons(v),
-                             visible=callable(self.on_set_icon),right=4,top=4)
+                             visible=callable(self.on_set_icon) and self._launch_choice is None,
+                             right=4,top=4)
         art = ft.Container(
             # Keep the card's square region while centering the smaller icon.
             aspect_ratio=1.0,
@@ -946,6 +961,7 @@ class VersionPicker:
             padding=ft.padding.Padding.symmetric(horizontal=8, vertical=4),
             visible=selected,
         )
+        running = self.is_running(vid)
         return ft.Container(
             data=f"version-panel-row-{vid}",
             content=ft.Column(
@@ -963,6 +979,8 @@ class VersionPicker:
                                             overflow=ft.TextOverflow.ELLIPSIS,
                                             expand=True),
                                         selected_chip,
+                                        _chip("running", accent=True) if running
+                                        else ft.Container(visible=False),
                                         _chip("incomplete", danger=True)
                                         if inst.get("incomplete")
                                         else ft.Container(visible=False),
@@ -1003,7 +1021,8 @@ class VersionPicker:
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             ink=False,
             expand=True,
-            on_click=lambda e, v=vid: self._pick(v),
+            on_click=(None if self._launch_choice and running else
+                      lambda e, v=vid: self._pick(v)),
         ), size_text, inst
 
     def _render_installed(self):
@@ -1092,12 +1111,16 @@ class VersionPicker:
                     or query in (e.get("text") or "").lower())
 
         supported = self._loader_versions.get(self._install_loader)
-        return [e for e in self._entries
-                     if e.get("loader", "vanilla") == "vanilla"
-                     and (supported is None or e["id"] in supported)
-                     and not (self.instance_exists(self._install_loader, e["id"])
-                              if self.instance_exists else e.get("installed"))
-                     and matches(e)]
+        reusable = self.get_reusable_versions(self._install_loader)
+        online_entries = (self._entries if not (self._loading or self._support_loading
+                                                or self._offline or self._support_error)
+                          else [])
+        entries = {e["id"]: e for e in online_entries
+                   if e.get("loader", "vanilla") == "vanilla"
+                   and (supported is None or e["id"] in supported)}
+        for vid in reusable:
+            entries.setdefault(vid, {"id": vid, "text": f"Minecraft {vid}"})
+        return [entry for entry in entries.values() if matches(entry)]
 
     def _render_new(self):
         # A foreground Next/Back can race a catalogue/support completion.
@@ -1121,13 +1144,14 @@ class VersionPicker:
             and any(e["id"] == self._latest for e in available))
         rows = [self._row(e, e["id"] == self._new_version) for e in available]
         if self._loading or self._support_loading:
-            rows = [ft.Container(
+            rows.append(ft.Container(
                 content=ft.Row([
                     ft.ProgressRing(width=18, height=18, stroke_width=2, color=ACCENT),
                     ft.Text("Loading compatible versions…", color=TEXT_DIM, size=12),
-                ], spacing=12), padding=12)]
+                ], spacing=12), padding=12))
         if self._support_error:
-            rows = [ft.Text("Couldn't check this loader's versions. Press Retry.", size=12, color=TEXT_DIM)]
+            rows.append(ft.Text("Couldn't check this loader's versions. Press Retry.",
+                                size=12, color=TEXT_DIM))
         if not rows:
             msg = ("Already installed. Select Rust from your Instances list."
                    if self._install_loader == "rust" else
@@ -1141,12 +1165,7 @@ class VersionPicker:
                             and (query in (e.get("id") or "").lower()
                                  or query in (e.get("text") or "").lower())]
                 supported = self._loader_versions.get(self._install_loader)
-                compatible = [e for e in matching if supported is None or e["id"] in supported]
-                if compatible and all(
-                        self.instance_exists(self._install_loader, e["id"])
-                        if self.instance_exists else e.get("installed") for e in compatible):
-                    msg = "Already installed. Select it from your Instances list."
-                elif matching and supported is not None and not compatible:
+                if matching and supported is not None and not any(e["id"] in supported for e in matching):
                     msg = (f"No matching versions for {self._install_loader.title()}. "
                            "Go Back to choose another loader.")
             if self.offline_notice.visible:

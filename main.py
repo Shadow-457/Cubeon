@@ -216,6 +216,7 @@ from launcher_core import run_file_picker  # Version-safe FilePicker.pick_files(
 from cubeon import thread_safe_ui  # Makes page.update() safe from background threads
 from cubeon import i18n  # Launcher language + reading direction (cubeon/lang/*)
 from cubeon import motion  # The animation layer (hover/press/cascade/shimmer/ambience)
+from cubeon import config as launcher_config
 from cubeon.config import launcher_layout as get_launcher_layout
 from cubeon import milestones as cubeon_milestones
 from cubeon import library_stats as cubeon_library_stats
@@ -1393,13 +1394,15 @@ async def main(page: ft.Page):
         # sibling loader) without the next refresh snapping it back. Cleared
         # when the selected version changes.
         "loader_choice": None,
-        "running_version": None,  # launch id currently running, or None - guards instance delete
+        "running_sessions": {},  # exact instance IDs, in launch order
+        "running_version": None,  # newest live instance for launcher-wide presence and busy checks
         "installing_version": None,  # launch id with a cancellable install in flight, or None
         # Install phase is over but the game is not spawned yet (doctor, mod
         # repair, spawn). Without this the button had no claim to honour and a
         # second Play started a second game - see do_install_and_launch.
         "launching_version": None,
     }
+    _sync_ram_selection = None
 
     # -----------------------------------------------------------------
     # Shared small components - pixel_divider() and section_label() now live
@@ -3422,6 +3425,19 @@ async def main(page: ft.Page):
             return False
         return True
 
+    def _reusable_instance_versions(loader):
+        reusable = {}
+        for vid, meta in state["installed_meta"].items():
+            if meta.get("incomplete"):
+                continue
+            instance = instance_info.describe(vid, meta, with_mods=False, play_store={})
+            if instance["loader"] == loader:
+                base = core.resolve_mc_version(vid)
+                preferred = core.find_installed_loader_version(
+                    (vid, reusable.get(base, vid)), loader, base)
+                reusable[base] = preferred or reusable.get(base, vid)
+        return reusable
+
     def _create_new_instance(version_id, loader, icon_id):
         from cubeon import instance_icons
         if loader not in (*LOADER_IDS, "rust") or not instance_icons.valid(icon_id):
@@ -3429,14 +3445,19 @@ async def main(page: ft.Page):
         # The icon belongs to the resulting loader instance, which receives
         # its actual launch id during installation. Never change a sibling's
         # vanilla icon just because its files are reused for the download.
+        source = None
         if loader == "rust":
             if version_id != rust_engine.VERSION:
                 return False
             version_id = rust_engine.INSTANCE_ID
-        state["pending_instance_icon"] = {
-            "version_id": version_id, "loader": loader, "icon": icon_id}
+        else:
+            source = _reusable_instance_versions(loader).get(version_id)
+        choice = {"version_id": source or version_id, "loader": loader, "icon": icon_id}
+        if source:
+            choice["reuse_version"] = version_id
+            return on_play_click(version_override=source, icon_choice=choice)
         _pick_version(version_id, "vanilla" if loader == "rust" else loader)
-        return on_play_click()
+        return on_play_click(icon_choice=choice)
 
     def _save_new_instance_icon(choice, loader, target_version):
         if choice.get("loader") != loader:
@@ -3509,6 +3530,8 @@ async def main(page: ft.Page):
         label_for=_dropdown_label,
         on_pick=_pick_version,
         on_create=_create_new_instance,
+        get_reusable_versions=_reusable_instance_versions,
+        is_running=lambda vid: vid in state["running_sessions"],
         get_supported_versions=core.get_loader_minecraft_versions,
         version_filters=version_filters,
         on_browse_online=lambda: refresh_version_list(online=True),
@@ -3516,10 +3539,8 @@ async def main(page: ft.Page):
         # (2026-10-26). The Play card's switcher is gone.
         loaders=[(lid, core.SUPPORTED_LOADERS[lid]) for lid in LOADER_IDS] + [("rust", "Rust · Beta")],
         instance_exists=lambda lid, mc: (
-            (rust_engine.INSTANCE_ID in state["installed"] and not
-             (state.get("installed_meta", {}).get(rust_engine.INSTANCE_ID) or {}).get("incomplete")) if lid == "rust" else
-            mc in state["installed"] if lid == "vanilla" else
-            bool(core.find_installed_loader_version(state["installed"], lid, mc))),
+            lid == "rust" and rust_engine.INSTANCE_ID in state["installed"] and not
+            (state.get("installed_meta", {}).get(rust_engine.INSTANCE_ID) or {}).get("incomplete")),
         # Installed rows live in the same slide-in panel (Play / Rename /
         # Delete), so there is no second "Instances" dialog any more. These
         # callbacks are bound lazily: the handlers are defined further down.
@@ -3671,9 +3692,8 @@ async def main(page: ft.Page):
                                text_align=ft.TextAlign.CENTER, expand=True, expand_loose=True,
                                max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
-    # Soft red fill for the button's stop meanings (CANCEL / QUIT GAME): a
-    # redstone tint over the dark surface, quiet enough to sit in the card
-    # but unmistakably not a green "go" action.
+    # Cancel lives in the single-button layout. The split Quit surface is
+    # opaque so its label stays readable over bright version artwork.
     _STOP_BG = ft.Colors.with_opacity(0.16, DANGER)
     _STOP_BG_HI = ft.Colors.with_opacity(0.28, DANGER)
 
@@ -3686,12 +3706,9 @@ async def main(page: ft.Page):
     _PLAY_CLICK_COOLDOWN = 0.35  # seconds
 
     def _main_action_click(e=None):
+        """Use the current Play, Cancel or Quit action."""
         if instance_storage.blocked() or state.get("java_runtime_busy"):
             return
-        """The one big button, three meanings: while an install is in flight
-        it is Cancel, while a game is live it is Quit Game, otherwise it
-        starts the normal play/download flow. Defined before play_button (it
-        is its on_click); every name it touches resolves at click time."""
         if state.get("ending_session"):
             return
         if state.get("installing_version"):
@@ -3704,6 +3721,18 @@ async def main(page: ft.Page):
         if state.get("running_version"):
             _quit_running_game()
             return
+        _start_selected_game()
+
+    def _launch_another(e=None):
+        if launch_another_button.disabled or not state.get("running_version"):
+            return
+        selected = version_dropdown.value
+        if not selected or selected in state["running_sessions"]:
+            picker.open(launch_choice=_start_selected_game)
+        else:
+            _start_selected_game()
+
+    def _start_selected_game():
         now = time.monotonic()
         if now - _play_click_gate["at"] < _PLAY_CLICK_COOLDOWN:
             logging.getLogger(__name__).info(
@@ -3745,7 +3774,9 @@ async def main(page: ft.Page):
         value = play_button_text.value
         if value == i18n.t("PLAY"):
             play_button.bgcolor = ACCENT_HI if hovering else ACCENT
-        elif value in (i18n.t("CANCEL"), i18n.t("QUIT GAME")):
+        elif value == i18n.t("QUIT GAME"):
+            play_button.bgcolor = SURFACE_HI if hovering else SURFACE
+        elif value == i18n.t("CANCEL"):
             play_button.bgcolor = _STOP_BG_HI if hovering else _STOP_BG
         else:  # download / install loader
             play_button.bgcolor = "#63C7D8" if hovering else INFO
@@ -3759,7 +3790,7 @@ async def main(page: ft.Page):
                 [play_button_icon, play_button_text],
                 alignment=ft.MainAxisAlignment.CENTER, spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ), left=16, top=8, right=16, bottom=8, alignment=ft.Alignment.CENTER),
+            ), left=8, top=8, right=8, bottom=8, alignment=ft.Alignment.CENTER),
         ], fit=ft.StackFit.EXPAND),
         bgcolor=ACCENT,
         border_radius=0,
@@ -3773,6 +3804,40 @@ async def main(page: ft.Page):
     motion.polish(play_button, on_hover_fill=_on_play_hover,
                   active=lambda: not play_button.disabled,
                   glass={})
+
+    launch_another_button = ft.Container(
+        content=ft.Stack([
+            ft.Image(src="pixel_button_frame.svg", left=0, top=0, right=0, bottom=0,
+                     fit=ft.BoxFit.FILL),
+            ft.Container(ft.Row([
+                ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, size=16, color=ON_ACCENT),
+                ft.Text(i18n.t("PLAY ANOTHER"), size=13, color=ON_ACCENT,
+                        font_family=FONT_BODY, weight=ft.FontWeight.W_700,
+                        text_align=ft.TextAlign.CENTER, expand=True, expand_loose=True,
+                        max_lines=1),
+            ], alignment=ft.MainAxisAlignment.CENTER, spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                         left=5, right=5, top=0, bottom=0, alignment=ft.Alignment.CENTER),
+        ], fit=ft.StackFit.EXPAND),
+        bgcolor=ACCENT, border_radius=0, height=64, disabled=True,
+        tooltip=theme.hover_hint("Start a different instance alongside the running game"),
+        ink=False, on_click=_launch_another, data="launch-another-instance",
+    )
+    motion.polish(
+        launch_another_button,
+        on_hover_fill=lambda hovering: setattr(
+            launch_another_button, "bgcolor", ACCENT_HI if hovering else ACCENT),
+        active=lambda: not launch_another_button.disabled, glass={})
+    play_target = theme.keyboard_target(play_button, play_button_text.value)
+    launch_another_target = theme.keyboard_target(launch_another_button, "Launch another instance")
+    play_target.expand = launch_another_target.expand = 1
+    play_target.fit = launch_another_target.fit = ft.StackFit.EXPAND
+    launch_another_target.visible = False
+    play_action_host = ft.Container(
+        content=ft.Row([play_target, launch_another_target], spacing=8),
+        width=play_button.width, height=play_button.height,
+        alignment=ft.Alignment.CENTER_LEFT,
+    )
 
     # Text to show any issues with the selected version (e.g., incomplete install)
     version_issue_text = ft.Text("", size=12, color=DANGER, visible=False)
@@ -3850,11 +3915,6 @@ async def main(page: ft.Page):
         *semantic* colour so the button's meaning reads at a glance: dim = a
         transient wait, green = the game is live, red = a broken install.
         """
-        if state.get("ending_session") and state.get("running_version"):
-            mode = "ending"
-        if state.get("java_runtime_busy"):
-            mode = "java"
-
         def paint(bg, fg):
             play_button.bgcolor = bg
             play_button_icon.color = fg
@@ -3868,16 +3928,18 @@ async def main(page: ft.Page):
         # version nobody is looking at could repaint "play" over a live claim.
         # Clicking that button QUITS the running game - the click routes on
         # running_version - so the lie is expensive, not cosmetic.
-        if mode in ("play", "download", "install_loader"):
-            if state.get("running_version"):
-                mode = "running"
-            elif state.get("installing_version"):
-                mode = "busy"
-            elif state.get("launching_version"):
-                # Install phase done, game not spawned yet: neither cancellable
-                # nor ready to play, so a stray repaint must not offer PLAY.
-                mode = "launching"
-            elif _pack_installing_selected():
+        if state.get("java_runtime_busy"):
+            mode = "java"
+        elif state.get("ending_session"):
+            mode = "ending"
+        elif state.get("launching_version"):
+            mode = "launching"
+        elif state.get("installing_version"):
+            mode = "busy"
+        elif state.get("running_version"):
+            mode = "running"
+        elif mode in ("play", "download", "install_loader"):
+            if _pack_installing_selected():
                 mode = "installing"
             elif _fixing_selected():
                 mode = "working"
@@ -3933,12 +3995,14 @@ async def main(page: ft.Page):
             # The main button IS the quit button while the game is live.
             # The old disabled "GAME RUNNING..." left the user with no way
             # to end the game from the launcher at all.
-            paint(_STOP_BG, DANGER)
+            paint(SURFACE, theme.DANGER_HI)
             play_button_icon.icon = ft.Icons.STOP_CIRCLE_ROUNDED
             play_button_text.value = i18n.t("QUIT GAME")
             play_button.disabled = False
+            vid = _quit_target()
             play_button.tooltip = theme.hover_hint(
-                "Close Minecraft now. Unsaved progress since the game's last autosave is lost.")
+                f"Close {_dropdown_label(vid) or vid or 'Minecraft'}. "
+                "Unsaved progress since the game's last autosave is lost.")
         elif mode == "working":
             # Cubeon is still busy with this profile (the post-install doctor /
             # mod repair, cubeon/doctor.py). Nothing to cancel here - unlike an
@@ -3987,14 +4051,20 @@ async def main(page: ft.Page):
             keyboard_button.disabled = play_button.disabled
             keyboard_button.tooltip = play_button.tooltip
             keyboard_button.content.label = play_button_text.value
-            thread_safe_ui.refresh(keyboard_button)
+        split = mode in ("running", "ending") and bool(state.get("running_version"))
+        play_button_text.size = 13 if split else 18
+        play_button_icon.size = 16 if split else 20
+        play_button.border = ft.border.Border.all(1, BORDER) if split else None
+        launch_another_button.disabled = mode != "running"
+        launch_another_button.cubeon_keyboard_button.disabled = launch_another_button.disabled
+        launch_another_target.visible = split
         # Scoped repaint: every icon/text/fill mutated above lives inside
         # play_button, so diffing just its subtree (~3 controls) paints the
         # change instead of page.update()'s whole-page diff (~hundreds of
         # controls re-sent over the websocket on every selection change).
         # Same visibility guarantee: refresh() routes through the loop like
         # the patched page.update() does, from any thread.
-        thread_safe_ui.refresh(play_button)  # Refresh UI to show changes
+        thread_safe_ui.refresh(play_action_host)
 
     def _sync_play_button():
         """Repaint the big button from the live state - one authority.
@@ -4159,6 +4229,8 @@ async def main(page: ft.Page):
         picker.sync_label()   # the compact button mirrors the real dropdown
         version_id = version_dropdown.value
         state["selected_version"] = version_id  # keep Mods/Servers tabs in sync with the dropdown
+        if _sync_ram_selection is not None:
+            _sync_ram_selection()
         # Sync Rename/Delete FIRST and in their own guard: one failing repaint
         # below must never leave the pair disabled, which made the Delete
         # button silently ignore every click.
@@ -4240,24 +4312,6 @@ async def main(page: ft.Page):
                 # startup state mounts. on_play_click is already a no-op with
                 # no selection.
                 set_button_mode("play")
-        # Mirror a live game: re-selecting the version that is currently
-        # running must show QUIT GAME, not PLAY (the old code happily
-        # offered a second launch of the same instance). One in-process dict
-        # read - no psutil, no disk - so it adds nothing to the selection path.
-        # The `version_id and` guard is LOAD-BEARING: with nothing installed
-        # the dropdown value is None and state["running_version"] is None too,
-        # so a bare == matched None == None and painted QUIT GAME out of
-        # nowhere - most visibly right after changing the mod loader, which
-        # re-runs this whole selection path (on_loader_toggle_change).
-        if version_id and state.get("running_version") == version_id:
-            set_button_mode("running")
-        # The button IS the cancel affordance while an install is in flight
-        # (even for a different version - the click routes by installing_
-        # version, so a repainted PLAY here would click as CANCEL and lie).
-        # Keep the honest state until the worker's own repaint.
-        if state.get("installing_version"):
-            set_button_mode("busy")
-
         # No automatic doctor pass here. Selecting an instance used to start a
         # full online mod check in the background, which could disable the Play
         # button ("FIXING MODS…") for up to two minutes and pop review dialogs
@@ -4541,44 +4595,58 @@ async def main(page: ft.Page):
         thread_safe_ui.refresh(progress_row)
         thread_safe_ui.refresh(progress_bar)
 
-    def _quit_running_game():
-        """Ends the live game from the QUIT GAME button.
+    def _quit_target():
+        selected = version_dropdown.value
+        return selected if selected in state["running_sessions"] else state["running_version"]
 
-        The watchdog's terminate() is graceful first (SIGTERM, SIGKILL after
-        2s) and identity-checked, so it can never hit the wrong process. The
-        call blocks for up to ~4s, so it runs on a daemon thread; the normal
-        button is reconciled after EVERY result. A recovered game has no
-        in-process on_exit callback, so successful termination must reset it
-        here too.
-        """
-        try:
-            from cubeon import watchdog as _watchdog
-            rec = _watchdog.stale_session()
-        except Exception:
-            rec = None
-        if rec is None:
-            _reconcile_running_button()
-            return
-        state["ending_session"] = rec.get("session_id")
-        set_button_mode("ending")
-        set_status("Stopping", busy=True)
+    def _show_running_indicator():
+        count = len(state["running_sessions"])
+        progress_bar.visible = progress_spinner.visible = progress_percent.visible = False
+        progress_label.visible = progress_card.visible = bool(count)
+        progress_stage.value = "RUNNING" if count else "STOPPED"
+        if count:
+            progress_title.value = "Minecraft"
+            progress_label.value = "Minecraft is running" if count == 1 else f"{count} games running"
+            set_status("Running")
+        else:
+            set_status("Ready")
+
+    def _quit_running_game(prompt_session=None):
+        """Stop the selected running instance, or the newest if none is selected."""
+        from cubeon import watchdog
+        with thread_safe_ui.TREE_LOCK:
+            vid = prompt_session["version"] if prompt_session is not None else _quit_target()
+            rec = state["running_sessions"].get(vid)
+            if not rec or any(state.get(key) for key in (
+                    "ending_session", "installing_version", "launching_version")):
+                return
+            if prompt_session is not None and rec["session_id"] != prompt_session["session_id"]:
+                return
+            state["ending_session"] = rec["session_id"]
+            set_button_mode("ending")
+            set_status("Stopping", busy=True)
 
         def _work():
             try:
-                stopped = _watchdog.terminate(rec["pid"], rec.get("session_id"))
+                stopped = watchdog.terminate(rec["pid"], rec["session_id"])
             except Exception:
                 stopped = False
-            # Do not depend on the launch watcher: recovered sessions have
-            # none, and optional exit cleanup can fail or finish later.
             with thread_safe_ui.TREE_LOCK:
                 state["ending_session"] = None
                 _reconcile_running_button()
                 _sync_play_button()
-                if not stopped and state.get("running_version"):
+                if not stopped and rec["version"] in state["running_sessions"]:
                     set_status("Running")
                     _show_snack("Couldn't stop Minecraft. You can try Quit again.")
+            _sync_game_presence()
 
-        threading.Thread(target=_work, daemon=True, name="quit-game").start()
+        try:
+            threading.Thread(target=_work, daemon=True, name="quit-game").start()
+        except Exception:
+            with thread_safe_ui.TREE_LOCK:
+                state["ending_session"] = None
+                _sync_play_button()
+            _show_snack("Couldn't start stopping Minecraft. Try Quit again.")
 
     def _begin_install_and_launch(version_id, username, install_loader=None,
                                   icon_choice=None):
@@ -4598,6 +4666,8 @@ async def main(page: ft.Page):
         #
         # The progress card and cancel button describe one attempt. Claim
         # their slot atomically for every install/Play request.
+        icon_choice = dict(icon_choice or {})
+        creating_copy = bool(icon_choice.get("reuse_version"))
         with thread_safe_ui.TREE_LOCK, _launch_state_lock:
             if instance_storage.blocked():
                 return False
@@ -4607,8 +4677,11 @@ async def main(page: ft.Page):
             if _deleting_versions:
                 _show_snack("An instance is being deleted. Wait for it to finish before playing.")
                 return False
-            if state.get("running_version"):
-                _show_snack("Minecraft is already running. Quit it before playing another instance.")
+            if state.get("ending_session"):
+                _show_snack("Wait for the game to stop before launching another instance.")
+                return False
+            if version_id in state["running_sessions"] and not creating_copy:
+                _show_snack("This instance is already running. Choose another one.")
                 return False
             if state.get("installing_version"):
                 _show_snack("An installation is already in progress", duration=4000)
@@ -4642,8 +4715,6 @@ async def main(page: ft.Page):
                 return False
             _deleted_versions.discard(version_id)  # explicit reinstall
             install_loader = install_loader or state.get("mod_loader") or "vanilla"
-            icon_choice = dict(icon_choice if icon_choice is not None else
-                               state.get("pending_instance_icon") or {})
             _cancel_event(version_id).clear()
             state["installing_version"] = version_id
 
@@ -4696,14 +4767,10 @@ async def main(page: ft.Page):
 
         return True
 
-    def on_play_click(*, compatibility_target=None):
+    def on_play_click(*, compatibility_target=None, version_override=None, icon_choice=None):
+        """Validate the player name and hand off the selected launch."""
         if instance_storage.blocked() or state.get("java_runtime_busy"):
             return False
-        """
-        This is called when the user clicks the main play/download button.
-        It validates the username, saves config, and then starts the installation/launch process
-        in a background thread so the UI stays responsive.
-        """
         # Settings is the only editor; launch with its last saved name.
         username = (cfg.get("username") or "").strip()
         ok, err = core.validate_username(username)
@@ -4711,7 +4778,8 @@ async def main(page: ft.Page):
             _show_snack(f"{err} Change your username in Settings → Account.", duration=5000)
             return False
 
-        version_id = compatibility_target[3] if compatibility_target else version_dropdown.value
+        version_id = (compatibility_target[3] if compatibility_target else
+                      version_override or version_dropdown.value)
         if not version_id:
             # A silent no-op here reads as a dead button. Say what is missing.
             _show_snack("Pick an instance first, then press Play", duration=4000)
@@ -4765,26 +4833,9 @@ async def main(page: ft.Page):
                         "it to finish, then press Play", duration=5000)
             return False
 
-        # Bulletproof double-launch guard. The button's "running" paint can in
-        # principle be stale for a beat (a background repaint racing this
-        # click), so the click itself re-verifies the claim against the
-        # watchdog before committing. Exceptions count as "maybe alive" -
-        # refusing a launch is recoverable, launching a second copy of the
-        # same instance (profile lock contention, double playtime) is not.
-        if state.get("running_version"):
-            try:
-                from cubeon import watchdog as _watchdog
-                live = _watchdog.stale_session()
-            except Exception:
-                live = {"session_id": "?"}   # cannot prove it dead: stay safe
-            if live is not None:
-                set_button_mode("running")
-                _show_snack("That version is already running", duration=4000)
-                return False
-            state["running_version"] = None  # stale claim - clear and proceed
-
         # Save the last selected version without changing the Settings username.
-        cfg["last_version"] = version_id
+        if not version_override:
+            cfg["last_version"] = version_id
         core.save_config(cfg)
         if friends_service is not None:
             try:
@@ -4794,12 +4845,50 @@ async def main(page: ft.Page):
 
         # The worker checks Java before installing files; the UI stays responsive.
         return _begin_install_and_launch(version_id, username,
-            install_loader=compatibility_target[2] if compatibility_target else None)
+            install_loader=(compatibility_target[2] if compatibility_target else
+                            (icon_choice or {}).get("loader")),
+            icon_choice=icon_choice)
 
     state['run_content_anyway'] = lambda target: on_play_click(compatibility_target=target)
 
     _launch_state_lock = threading.RLock()
     _running_liveness = {"stop": None}
+    _presence_lock = threading.Lock()
+
+    def _sync_game_presence():
+        # Read the current live game after taking the lock so an older exit
+        # cannot overwrite the presence of a newer game.
+        with _presence_lock:
+            sessions = state["running_sessions"]
+            active = sessions.get(next(reversed(sessions), None))
+            if active and active.get("game_dir"):
+                from cubeon import paths
+                with _launch_state_lock:
+                    if not state.get("launching_version") and state["running_sessions"] is sessions:
+                        paths.set_active_game_dir(active["game_dir"])
+            if friends_service is not None:
+                try:
+                    friends_service.set_version(active["version"] if active else None)
+                except Exception:
+                    logging.getLogger(__name__).debug("game friends presence failed", exc_info=True)
+            try:
+                username = ((active or {}).get("username") or cfg.get("username") or "")
+                activity = {"state": "In the launcher"}
+                if active:
+                    vid = active["version"]
+                    mc = active.get("mc_version") or core.resolve_mc_version(vid)
+                    loader = (active.get("loader") or
+                              instance_info.describe(vid, state["installed_meta"].get(vid),
+                                                     with_mods=False, play_store={})["loader"])
+                    activity = {"state": f"{mc} ({instance_info.loader_label(loader)})",
+                                "start": int((active.get("started") or time.time()) * 1000)}
+                _rpc.set_activity(
+                    **activity, large_image=_discord_img, large_text=_discord_img_text,
+                    small_image_provider=lambda: core.get_discord_face_url(username),
+                    small_text=username,
+                )
+            except Exception:
+                logging.getLogger(__name__).debug("game Discord presence failed", exc_info=True)
 
     def _reset_button_after_worker(version_id):
         """Repaint the main button after an install worker ends in cancel or
@@ -4832,8 +4921,7 @@ async def main(page: ft.Page):
         play_started = time.perf_counter()
         _startup_mark("Play: worker started", since=play_started)
         cancel = _cancel_event(version_id)
-        icon_choice = dict(icon_choice if icon_choice is not None else
-                           state.get("pending_instance_icon") or {})
+        icon_choice = dict(icon_choice or {})
         resolved_java = None
         compatibility_issue = None
         cancellable = {"on": True}  # disarmed once the launch phase begins
@@ -4853,6 +4941,8 @@ async def main(page: ft.Page):
             target_version = version_id
             loader_id = install_loader or state["mod_loader"]
             native = rust_engine.is_instance(version_id)
+            if native:
+                loader_id = "vanilla"
             if not native:
                 # Java probes can take seconds per executable. Keep them off the
                 # click handler, cancellable, and before any game-file writes.
@@ -5049,6 +5139,16 @@ async def main(page: ft.Page):
                             f"{loader_label} does not support Minecraft {base_version}. "
                             "Choose another version or loader in New instance.")
 
+                reuse_version = icon_choice.get("reuse_version")
+                if reuse_version:
+                    _check_cancel()
+                    status_cb("Creating a separate instance")
+                    target_version = instance_info.create_fresh_instance(
+                        version_id, reuse_version, loader_id)
+                    launch_mc = base_version = reuse_version
+                    state["installed"].add(target_version)
+                    _rescan_installed()
+
                 # The loader install is done (or was skipped) - the pending arm
                 # that put Play into "INSTALL FABRIC & PLAY" mode has served its
                 # purpose and must be cleared, so the button returns to a normal
@@ -5094,7 +5194,7 @@ async def main(page: ft.Page):
             cancellable["on"] = False
             with _launch_state_lock:
                 state["installing_version"] = None
-                state["launching_version"] = version_id
+                state["launching_version"] = target_version
             set_button_mode("launching")
 
             # Launch the game
@@ -5109,9 +5209,8 @@ async def main(page: ft.Page):
             # is still mid-launch. Both writers check this under the lock so the
             # last word about the run belongs to whichever event really happened
             # last - see the guarded block after launch_game() returns.
-            exited = {"done": False}
+            exited = {"done": False, "published": False}
             _exit_lock = threading.Lock()
-            _liveness_done = threading.Event()
 
             # Define callback when game process exits - this is the only place
             # that should put the button back to "play", since launch_game()
@@ -5188,119 +5287,51 @@ async def main(page: ft.Page):
                     _open()
 
             def on_exit(code, lines=None, session_id=None):
-                with thread_safe_ui.TREE_LOCK:
-                    _handle_game_exit(code, lines, session_id)
-                # Repaints can run as soon as the tree lock is released.
-                # Optional presence/IPC cleanup must not hold that lock.
+                with thread_safe_ui.TREE_LOCK, _exit_lock:
+                    exited["done"] = True
+                    try:
+                        _handle_game_exit(code, lines, session_id)
+                    except Exception:
+                        logging.getLogger(__name__).warning("game exit repaint failed", exc_info=True)
                 try:
                     core.milestones_end_play_session(session_id=session_id)
                 except Exception:
-                    pass  # bookkeeping must never break the exit path
-                if not state.get("running_version") and not state.get("launching_version"):
-                    try:
-                        if friends_service is not None:
-                            friends_service.set_version(None)
-                        _rpc.set_activity(state="In the launcher",
-                                          large_image=_discord_img, large_text=_discord_img_text,
-                                          small_image_provider=lambda: core.get_discord_face_url(cfg.get("username", "")),
-                                          small_text=cfg.get("username", ""))
-                    except Exception:
-                        logging.getLogger(__name__).debug("exit presence cleanup failed", exc_info=True)
+                    pass
+                _sync_game_presence()
 
-            def _handle_game_exit(code, lines=None, session_id=None):
-                # Mark the game as finished BEFORE touching any UI, so the
-                # post-launch "Minecraft is running" block below can see that
-                # this launch is already over and leave the result alone.
-                with _exit_lock:
-                    exited["done"] = True
-                    _liveness_done.set()
-                # Did the user end this game from the QUIT GAME button? SIGTERM
-                # gives a negative exit code, which looks exactly like a crash;
-                # consuming the marker here is what keeps a requested quit from
-                # opening the crash dialog.
-                try:
-                    from cubeon import watchdog as _watchdog_exit
-                    intentional_stop = _watchdog_exit.consume_intentional_stop(
-                        session_id)
-                except Exception:
-                    intentional_stop = False
-                # A newer game may still be live (overlapping launches): only
-                # the latest live session may clear the shared running state.
-                try:
-                    from cubeon import watchdog as _watchdog
-                    latest = _watchdog.stale_session()
-                except Exception:
-                    latest = None
-                if latest is not None and latest.get("session_id") != session_id:
+            def _handle_game_exit(code, lines, session_id):
+                from cubeon import watchdog
+                intentional_stop = watchdog.consume_intentional_stop(session_id)
+                current = state["running_sessions"].get(target_version)
+                if current and current["session_id"] != session_id:
                     return
+                if current:
+                    with _launch_state_lock:
+                        sessions = dict(state["running_sessions"])
+                        sessions.pop(target_version)
+                        _set_running_sessions(sessions)
+
                 stopped = code in (-15, 143) and not intentional_stop
                 crashed = bool(code) and not intentional_stop and not stopped
-                progress_stage.value = "CRASHED" if crashed else "STOPPED"
-                # Bulletproof: everything below is UI + presence teardown. A
-                # failure here must never strand the running claim - the
-                # fallback guarantees the state is cleared and the button
-                # returns to its honest mode even if the pretty path dies.
-                def _exit_fallback_reset():
-                    try:
-                        with _launch_state_lock:
-                            state["running_version"] = None
-                        progress_bar.visible = False
-                        progress_spinner.visible = False
-                        progress_percent.visible = False
-                        if version_dropdown.value == target_version:
-                            _sync_play_button()
-                        thread_safe_ui.refresh(progress_card)
-                    except Exception:
-                        pass  # window gone or repaint machinery dead - nothing left
-
+                # An older game exiting must leave the current launch's progress alone.
+                showing_other_launch = exited["published"] and (
+                    state.get("installing_version") or state.get("launching_version"))
                 try:
-                    with _launch_state_lock:
-                        state["running_version"] = None  # version is safe to delete again
-                        progress_bar.visible = False
-                        progress_spinner.visible = False
-                        progress_percent.visible = False
+                    if not showing_other_launch:
+                        if crashed or stopped:
+                            progress_stage.value = "CRASHED" if crashed else "STOPPED"
+                            progress_bar.visible = progress_spinner.visible = progress_percent.visible = False
+                            progress_label.value = _explain_exit(code, lines)
+                            progress_label.visible = progress_card.visible = True
+                            set_status("Crashed" if crashed else "Stopped")
+                        else:
+                            _show_running_indicator()
                     if crashed:
-                        # A non-zero exit is a crash or a refused launch. Saying so
-                        # matters: the old code hid this entirely, so a failed
-                        # launch looked identical to a normal quit and the user was
-                        # left staring at a Play button with no idea what happened.
-                        reason = _explain_exit(code, lines)
-                        progress_label.value = reason
-                        progress_label.visible = True
-                        progress_card.visible = True
-                        set_status("Crashed")
-                        # The one-line reason stays under the button; the log
-                        # and a way to ask for help open on top (2026-10-23).
-                        try:
-                            _show_crash_report(reason, lines, session_id)
-                        except Exception:
-                            pass  # the reason line is still there
-                    elif stopped:
-                        progress_label.value = _explain_exit(code, lines)
-                        progress_label.visible = True
-                        progress_card.visible = True
-                        set_status("Stopped")
-                    else:
-                        progress_bar.visible = False
-                        progress_label.visible = False
-                        progress_spinner.visible = False
-                        progress_card.visible = False
-                        set_status("Ready")
-                    # Put the play button back: on_exit is the ONLY place that
-                    # owns the "running" mode, but it never reset it - a closed
-                    # game left the button stuck on GAME RUNNING... until some
-                    # unrelated selection forced a recompute. Reset only when
-                    # the user is still looking at this launch's version
-                    # (otherwise the selection handler owns the button).
-                    if version_dropdown.value == target_version:
-                        _sync_play_button()
+                        _show_crash_report(_explain_exit(code, lines), lines, session_id)
+                finally:
+                    _sync_play_button()
                     thread_safe_ui.refresh(progress_card)
-                except Exception:
-                    # Never let a repaint/presence hiccup strand the "running"
-                    # claim or the button: the fallback is the minimal honest
-                    # reset and is itself exception-proof.
-                    traceback.print_exc()
-                    _exit_fallback_reset()
+                    picker.refresh_rows()
 
             # Keep LAUNCHING claimed throughout backend setup and spawning.
             # The pack lookup above may have changed the resolved loader; carry
@@ -5392,7 +5423,9 @@ async def main(page: ft.Page):
                 thread_safe_ui.refresh(progress_card)
 
             game = core.launch_game(
-                target_version, username, cfg["ram_mb"], cfg["width"], cfg["height"],
+                target_version, username,
+                launcher_config.instance_ram_mb(cfg, target_version, system_ram_mb),
+                cfg["width"], cfg["height"],
                 cfg.get("java_path") if native else resolved_java, on_exit=on_exit,
                 # Clean numeric version, not the raw launch id - this is the
                 # same profile key the Mods tab and modpack installer use.
@@ -5404,23 +5437,23 @@ async def main(page: ft.Page):
             )
 
             _startup_mark("Play: game process launched", since=play_started)
-            # Use the same lock order as on_exit: tree, exit, launch state.
-            # An immediate exit owns its result; it must never be repainted RUNNING.
-            with thread_safe_ui.TREE_LOCK:
-                with _exit_lock:
-                    with _launch_state_lock:
-                        if exited["done"]:
-                            return
-                        state["launching_version"] = None
-                        state["running_version"] = target_version
-                        previous_watch = _running_liveness["stop"]
-                        if previous_watch is not None:
-                            previous_watch.set()
-                        _running_liveness["stop"] = _liveness_done
-                    set_button_mode("running")
-                    thread_safe_ui.refresh(progress_card)
-
-            _watch_game_liveness(target_version, _liveness_done)
+            session_id = getattr(game, "session_id", None)
+            with thread_safe_ui.TREE_LOCK, _exit_lock, _launch_state_lock:
+                if exited["done"]:
+                    return
+                exited["published"] = True
+                state["launching_version"] = None
+                _set_running_sessions({**state["running_sessions"], target_version: {
+                    "version": target_version, "session_id": session_id,
+                    "pid": getattr(game, "pid", None), "username": username,
+                    "mc_version": launch_mc, "loader": "rust" if native else launch_loader,
+                    "game_dir": getattr(game, "game_dir", None), "started": time.time(),
+                }})
+                _sync_play_button()
+                _show_running_indicator()
+                thread_safe_ui.refresh(progress_card)
+                _watch_game_liveness()
+            _sync_game_presence()
 
             # Remember this launch for the instance panel's "played" label (see
             # cubeon/instances.py). `target_version` is what actually launched,
@@ -5440,58 +5473,8 @@ async def main(page: ft.Page):
             except Exception:
                 pass
 
-            # Session id from the watchdog record (mirrored on the Popen
-            # object): on_exit compares against the live session so an older
-            # game's exit cannot clear a newer game's presence/indicator.
-            session_id = getattr(game, "session_id", None)
-
-            # Broadcast presence to friends: "playing <version>". Safe no-op if
-            # the user hasn't claimed a Cubeon name / isn't connected. version_id
-            # is the human MC version (not the loader-specific target id), which
-            # is what a friend wants to see in their list. Guarded like the
-            # on_exit path above: public builds have no Friends service.
-            if friends_service is not None and not exited["done"]:
-                try:
-                    friends_service.set_version(version_id)
-                except Exception:
-                    logging.getLogger(__name__).debug("game friends presence failed", exc_info=True)
-
-            # Discord Rich Presence: show the game as being played, with an
-            # elapsed timer. Best-effort - no-op if Discord isn't running.
-            if not exited["done"]:
-                try:
-                    _rpc.set_activity(
-                        state=f"Playing Minecraft {launch_mc} ({core.SUPPORTED_LOADERS.get(loader_id, loader_id)})",
-                        start=int(time.time() * 1000),
-                        large_image=_discord_img,
-                        large_text=_discord_img_text,
-                        small_image_provider=lambda: core.get_discord_face_url(username),
-                        small_text=username,
-                    )
-                except Exception:
-                    logging.getLogger(__name__).debug("game Discord presence failed", exc_info=True)
-
-            # launch_game() has returned, so the game process is up and any
-            # setup (incl. CustomSkinLoader install) is done. The loading bar
-            # is now gone - only a quiet status line remains, until on_exit
-            # clears it when the game closes.
-            #
-            # Guarded: if the game already exited (a crash-on-start - bad Java,
-            # a mod conflict, a broken pack), on_exit has ALREADY written the
-            # real reason. Overwriting it with "Minecraft is running" would
-            # strand a wrong status forever and destroy the only explanation
-            # the user ever gets.
-            with thread_safe_ui.TREE_LOCK, _exit_lock:
-                if not exited["done"]:
-                    progress_bar.visible = False  # loading is over - no more bar
-                    set_bar(0, instant=True)
-                    progress_label.value = "Minecraft is running - this launcher stays open"
-                    progress_label.visible = True
-                    progress_spinner.visible = False
-                    progress_stage.value = "RUNNING"
-                    thread_safe_ui.refresh(progress_card)
-                    from cubeon import ui_sounds
-                    ui_sounds.play("launch")
+            from cubeon import ui_sounds
+            ui_sounds.play("launch")
 
         except ModCompatibilityError as ex:
             compatibility_issue = ex
@@ -5559,7 +5542,7 @@ async def main(page: ft.Page):
                 # On the successful path running_version took over before this
                 # (see above); any other exit - cancel, error, or a game that
                 # died before the spawn - must release the launch claim here.
-                if state.get("launching_version") == version_id:
+                if state.get("launching_version") == target_version:
                     state["launching_version"] = None
             _reset_button_after_worker(version_id)
             if compatibility_issue is not None:
@@ -5750,14 +5733,14 @@ async def main(page: ft.Page):
         client jar was gone), and the Play tab kept offering a dead instance.
         The user asked for the cascade explicitly (2026-10-26).
 
-        Only ever returns OTHER installed ids whose extracted Minecraft base
-        matches `vid`'s and whose detected loader is not vanilla. Never raises.
+        Only returns installed loader profiles that actually reference this
+        version. Separate installs of the same game version may use another jar.
         """
         try:
-            base = core.extract_mc_version(vid)
+            dependents = set(core.dependents_of(vid))
         except Exception:
-            base = None
-        if not base:
+            dependents = set()
+        if not dependents:
             return []
         try:
             installed = core.get_installed_versions()
@@ -5766,13 +5749,11 @@ async def main(page: ft.Page):
         out = []
         for v in installed or []:
             other = v.get("id") or v.get("version_id")
-            if not other or other == vid:
+            if other not in dependents:
                 continue
             if other not in (state.get("installed") or set()):
                 continue
             try:
-                if core.extract_mc_version(other) != base:
-                    continue
                 loader = instance_info.describe(
                     other, v, None, with_mods=False,
                     play_store={}).get("loader")
@@ -5787,11 +5768,9 @@ async def main(page: ft.Page):
         try:
             affected = {vid, *core.dependents_of(vid)}
             from cubeon import watchdog
-            record = watchdog.stale_session()
-            live = {state.get("running_version"), state.get("installing_version"),
+            live = {*state["running_sessions"], state.get("installing_version"),
                     state.get("launching_version")}
-            if record:
-                live.add(record.get("version"))
+            live.update(rec.get("version") for rec in watchdog.live_sessions())
             if affected & live:
                 return "Can't delete this instance while it or a dependent instance is in use."
             if any(core.pack_install_for_instance(v) for v in affected):
@@ -5867,6 +5846,9 @@ async def main(page: ft.Page):
                 icons = cfg.get('instance_icons')
                 if isinstance(icons,dict) and dead in icons:
                     cfg['instance_icons'] = {k:v for k,v in icons.items() if k != dead}
+                instance_ram = cfg.get("instance_ram")
+                if isinstance(instance_ram, dict) and dead in instance_ram:
+                    cfg["instance_ram"] = {vid: value for vid, value in instance_ram.items() if vid != dead}
                 if cfg.get("last_version") == dead:
                     cfg["last_version"] = None
                 if state.get("selected_version") == dead:
@@ -5938,8 +5920,7 @@ async def main(page: ft.Page):
             # anything currently running/installing.
             if is_vanilla:
                 for dep in _loader_installs_for(vid):
-                    if dep in (state.get("running_version"),
-                               state.get("installing_version"), state.get("launching_version")):
+                    if _delete_blocker(dep):
                         logging.getLogger(__name__).info(
                             "cascade: keeping %s (in use)", dep)
                         continue
@@ -6317,11 +6298,6 @@ async def main(page: ft.Page):
         version_issue_text,
         loader_status_text,
     ], spacing=10)
-    play_action_host = ft.Container(
-        content=theme.keyboard_target(play_button, play_button_text.value),
-        width=play_button.width, height=play_button.height,
-        alignment=ft.Alignment.CENTER_LEFT,
-    )
     play_home = PlayHome(
         page, hero=play_header, title=hero_title, action=play_action_host,
         version=version_dropdown_button, account=play_account, actions=instance_tools,
@@ -6639,16 +6615,10 @@ async def main(page: ft.Page):
     recommended_ram_mb = core.recommended_max_ram_mb(system_ram_mb)
     # Keep a sane minimum (Minecraft won't launch well under ~1GB) and never
     # let max fall below min, e.g. a very low-RAM host.
-    ram_min_mb = 1024
-    ram_max_mb = max(system_ram_mb, ram_min_mb + 512)
-    # If a previously-saved value is now above what this machine actually
-    # has (config copied from a beefier PC, RAM physically removed, etc.)
-    # clamp it down rather than silently keeping an impossible selection.
-    if cfg["ram_mb"] > ram_max_mb:
-        cfg["ram_mb"] = recommended_ram_mb
-    if cfg["ram_mb"] < ram_min_mb:
-        cfg["ram_mb"] = ram_min_mb
-    _ram_divisions = max(1, min(32, (ram_max_mb - ram_min_mb) // 256 or 1))
+    ram_min_mb = launcher_config.MIN_CLIENT_RAM_MB
+    ram_max_mb = launcher_config.client_ram_max_mb(system_ram_mb)
+    _ram_divisions = (ram_max_mb - ram_min_mb) // launcher_config.CLIENT_RAM_STEP_MB
+    initial_ram = launcher_config.instance_ram_mb(cfg, version_dropdown.value, system_ram_mb)
 
     # The old version drew a static green-to-red gradient bar UNDER a fully
     # transparent Slider. That's what made it look broken: the gradient's red
@@ -6678,9 +6648,9 @@ async def main(page: ft.Page):
         return "#{:02x}{:02x}{:02x}".format(*mixed)
 
     ram_slider = ft.Slider(
-        min=ram_min_mb, max=ram_max_mb, divisions=_ram_divisions, value=cfg["ram_mb"],
-        active_color=_ram_color(cfg["ram_mb"]), inactive_color=SURFACE_HI,
-        thumb_color=_ram_color(cfg["ram_mb"]),
+        min=ram_min_mb, max=ram_max_mb, divisions=_ram_divisions, value=initial_ram,
+        active_color=_ram_color(initial_ram), inactive_color=SURFACE_HI,
+        thumb_color=_ram_color(initial_ram),
         label="{value} MB",
         interaction=ft.SliderInteraction.TAP_AND_SLIDE,
     )
@@ -6693,7 +6663,9 @@ async def main(page: ft.Page):
         ],
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
     )
-    ram_label = ft.Text(f"{cfg['ram_mb']} MB maximum", size=13, color=TEXT_DIM, font_family=FONT_MONO)
+    ram_label = ft.Text(f"{initial_ram} MB maximum", size=13, color=TEXT_DIM, font_family=FONT_MONO)
+    ram_instance_note = ft.Text(size=12, color=TEXT_DIM, max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS)
     ram_warning = ft.Text(
         "",
         size=12, color=DANGER, font_family=FONT_MONO, visible=False,
@@ -6712,8 +6684,48 @@ async def main(page: ft.Page):
         else:
             ram_warning.visible = False
 
-    _update_ram_warning(cfg["ram_mb"])
-    _ram_saved = {"value": int(cfg["ram_mb"])}
+    def _ram_choice(vid):
+        if not vid:
+            return cfg.get("ram_mb")
+        preferences = cfg.get("instance_ram")
+        return preferences.get(vid) if isinstance(preferences, dict) else None
+
+    def _set_ram_choice(vid, value):
+        if not vid:
+            cfg["ram_mb"] = value
+            return
+        preferences = cfg.get("instance_ram")
+        choices = dict(preferences) if isinstance(preferences, dict) else {}
+        if value is None:
+            choices.pop(vid, None)
+        else:
+            choices[vid] = value
+        cfg["instance_ram"] = choices
+
+    _ram_saved = {"version": None, "value": _ram_choice(None)}
+
+    def _paint_ram_value(value, *, thumb):
+        if thumb:
+            ram_slider.value = value
+            ram_slider.active_color = ram_slider.thumb_color = _ram_color(value)
+            thread_safe_ui.refresh(ram_slider)
+        ram_label.value = f"{value} MB maximum"
+        _update_ram_warning(value)
+        thread_safe_ui.refresh(ram_label)
+        thread_safe_ui.refresh(ram_warning)
+
+    def _persist_ram_choice():
+        vid, previous = _ram_saved["version"], _ram_saved["value"]
+        current = _ram_choice(vid)
+        if current == previous:
+            return None
+        try:
+            core.save_config(cfg)
+        except Exception as error:
+            _set_ram_choice(vid, previous)
+            return error
+        _ram_saved["value"] = current
+        return None
 
     def on_ram_change(e):
         """Update the launch setting and visuals without disk writes per tick.
@@ -6727,11 +6739,10 @@ async def main(page: ft.Page):
         ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
             value = int(ram_slider.value)
-            cfg["ram_mb"] = value
-            ram_label.value = f"{value} MB maximum"
-            _update_ram_warning(value)
-        thread_safe_ui.refresh(ram_label)
-        thread_safe_ui.refresh(ram_warning)
+            vid = _ram_saved["version"]
+            if value != launcher_config.instance_ram_mb(cfg, vid, system_ram_mb):
+                _set_ram_choice(vid, value)
+            _paint_ram_value(value, thumb=False)
 
     def on_ram_change_end(e):
         """Persist the allocation once, when the user lets go of the slider.
@@ -6743,30 +6754,34 @@ async def main(page: ft.Page):
         ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
             on_ram_change(e)
-            value = int(ram_slider.value)
-            color = _ram_color(value)
-            ram_slider.active_color = color
-            ram_slider.thumb_color = color
-            thread_safe_ui.refresh(ram_slider)
-            if _ram_saved["value"] == value:
-                return  # nothing changed (e.g. a stray change_end after load)
-            cfg["ram_mb"] = value
-            try:
-                core.save_config(cfg)
-            except Exception as ex:
-                value = _ram_saved["value"]
-                cfg["ram_mb"] = value
-                ram_slider.value = value
-                ram_slider.active_color = ram_slider.thumb_color = _ram_color(value)
-                ram_label.value = f"{value} MB maximum"
-                thread_safe_ui.refresh(ram_slider)
-                thread_safe_ui.refresh(ram_label)
-                ram_warning.value = f"⚠ Couldn't save the RAM setting: {ex}"
+            error = _persist_ram_choice()
+            _paint_ram_value(launcher_config.instance_ram_mb(
+                cfg, _ram_saved["version"], system_ram_mb), thumb=True)
+            if error is not None:
+                ram_warning.value = f"⚠ Couldn't save the RAM setting: {error}"
                 ram_warning.tooltip = theme.hover_hint(ram_warning.value)
                 ram_warning.visible = True
                 thread_safe_ui.refresh(ram_warning)
-            else:
-                _ram_saved["value"] = value
+
+    def _sync_ram_selection():
+        with thread_safe_ui.TREE_LOCK:
+            selected = version_dropdown.value
+            vid = selected if selected in state["installed"] else None
+            is_rust = rust_engine.is_instance(vid)
+            label = ("Rust manages its own memory." if is_rust else
+                     (_dropdown_label(vid) or vid) if vid else "Default for new instances")
+            if ram_instance_note.value == label and _ram_saved["version"] == vid:
+                return
+            if _persist_ram_choice() is not None:
+                _show_snack("Couldn't save the previous instance's RAM setting.")
+            _ram_saved.update(version=vid, value=_ram_choice(vid))
+            ram_instance_note.value = label
+            ram_slider.disabled = is_rust
+            _paint_ram_value(launcher_config.instance_ram_mb(cfg, vid, system_ram_mb), thumb=True)
+            thread_safe_ui.refresh(ram_instance_note)
+            refresh_memory = getattr(ram_slider, "cubeon_refresh_memory", None)
+            if refresh_memory is not None:
+                refresh_memory()
 
     ram_slider.on_change = on_ram_change
     # on_change_end exists in this Flet generation (0.86.x) and fires on drag
@@ -7626,7 +7641,7 @@ async def main(page: ft.Page):
         tidy_btn=tidy_btn,
         custom_chrome_cb=custom_chrome_cb,
         ram_slider=ram_slider, ram_range_row=ram_range_row,
-        ram_label=ram_label, ram_warning=ram_warning,
+        ram_label=ram_label, ram_warning=ram_warning, ram_instance_note=ram_instance_note,
         width_field=width_field, height_field=height_field,
         java_path_field=java_path_field, custom_jvm_field=custom_jvm_field,
         detected_java=None, detected_java_label=detected_java_label,
@@ -7669,65 +7684,49 @@ async def main(page: ft.Page):
     _tab_views = {}
     tab_switcher._shell_only = True
 
-    def _reconcile_running_button():
-        with thread_safe_ui.TREE_LOCK:
-            _reconcile_running_button_locked()
+    def _set_running_sessions(sessions):
+        state["running_sessions"] = sessions
+        state["running_version"] = next(reversed(sessions), None)
+        if not sessions and (stop := _running_liveness["stop"]) is not None:
+            stop.set()
+            _running_liveness["stop"] = None
 
-    def _watch_game_liveness(version_id, stop):
-        """Keep Play in sync when no in-process exit callback runs."""
+    def _reconcile_running_button():
+        from cubeon import watchdog
+        with thread_safe_ui.TREE_LOCK, _launch_state_lock:
+            try:
+                sessions = {rec["version"]: rec for rec in watchdog.live_sessions()
+                            if rec.get("version")}
+            except Exception:
+                return False
+            previous = state["running_sessions"]
+            if {vid: rec["session_id"] for vid, rec in previous.items()} == {
+                    vid: rec["session_id"] for vid, rec in sessions.items()}:
+                return False
+            _set_running_sessions(sessions)
+            if not (state.get("installing_version") or state.get("launching_version")):
+                _show_running_indicator()
+                thread_safe_ui.refresh(progress_card)
+            _sync_play_button()
+            picker.refresh_rows()
+            _watch_game_liveness()
+            return True
+
+    def _watch_game_liveness():
+        """Also monitor games restored after a launcher restart."""
+        if not state["running_sessions"] or _running_liveness["stop"] is not None:
+            return
+        stop = _running_liveness["stop"] = threading.Event()
+
         def watch():
             while not stop.wait(5):
-                with thread_safe_ui.TREE_LOCK:
-                    if (stop.is_set() or _running_liveness["stop"] is not stop
-                            or state.get("running_version") != version_id):
-                        return
-                    _reconcile_running_button_locked()
-                    if state.get("running_version") != version_id:
-                        return
+                if _reconcile_running_button():
+                    _sync_game_presence()
         try:
             threading.Thread(target=watch, name="running-liveness", daemon=True).start()
         except Exception:
+            _running_liveness["stop"] = None
             logging.getLogger(__name__).warning("game liveness watcher unavailable", exc_info=True)
-
-    def _reconcile_running_button_locked():
-        """Self-heal the play button against a dead session record.
-
-        on_exit() is the normal path, but a launcher re-exec (GPU-crash
-        recovery, Settings > Restart) drops the in-process on_exit watcher
-        while the game record lives on - leaving state["running_version"] set
-        and the button stuck on GAME RUNNING... Re-sync against the
-        watchdog (cheap: one psutil probe, and only when a running version
-        is even claimed).
-        """
-        vid = state.get("running_version")
-        if not vid:
-            return
-        try:
-            from cubeon import watchdog as _watchdog
-            live = _watchdog.stale_session()
-        except Exception:
-            return  # watchdog unavailable: leave the state untouched
-        if live is None:
-            # Nothing actually alive - the record is stale. Clear it and, if
-            # the user is looking at the version it claimed, repaint the
-            # honest mode. (A different selected version already owns its
-            # own correct mode from on_version_selected.)
-            state["running_version"] = None
-            state["ending_session"] = None
-            progress_card.visible = False
-            progress_bar.visible = False
-            progress_spinner.visible = False
-            progress_label.visible = False
-            set_status("Ready")
-            _sync_play_button()
-            thread_safe_ui.refresh(progress_card)
-        elif version_dropdown.value == vid:
-            # Claimed AND alive: re-assert it. This runs on every Play-tab
-            # entry and from the liveness watcher, so a stray repaint (a
-            # selection refresh, a finishing prefetch) cannot leave PLAY
-            # showing while the game is live - and clicking PLAY then quits
-            # the game instead of starting one (reported 2026-10-16).
-            set_button_mode("running")
 
     def _prepare_tab_entry(key, generation):
         canonical = 'server' if key in SERVER_GROUP_KEYS else key
@@ -8388,26 +8387,16 @@ async def main(page: ft.Page):
     # running button and watch it again, including after a deliberate restart.
     # -----------------------------------------------------------------
     try:
-        from cubeon import watchdog as _watchdog
         _relaunching = bool(os.environ.pop("CUBEON_RELAUNCH", None))
-        _stale = _watchdog.stale_session()
-        if _stale and _stale.get("version"):
-            _stop = threading.Event()
-            with thread_safe_ui.TREE_LOCK:
-                state["running_version"] = _stale["version"]
-                _running_liveness["stop"] = _stop
-                _sync_play_button()
-            _watch_game_liveness(_stale["version"], _stop)
-        if _stale and not _relaunching:
-            def _kill_orphan(e=None):
-                _watchdog.terminate(_stale["pid"], _stale["session_id"])
-                _show_snack(f"Ended the leftover Minecraft session "
-                            f"(pid {_stale['pid']})")
-
-            _show_snack("A Minecraft session from before is still running",
-                        duration=8000, action=_kill_orphan, action_label="Close it")
+        if _reconcile_running_button() and state["running_version"]:
+            threading.Thread(target=_sync_game_presence, daemon=True, name="game-presence").start()
+            if not _relaunching:
+                recovered = state["running_sessions"][state["running_version"]]
+                _show_snack("Minecraft is still running. Use Quit Game to close an instance.",
+                            duration=8000, action=lambda _event: _quit_running_game(recovered),
+                            action_label="Close latest")
     except Exception:
-        pass  # watchdog is a nicety; never block startup on it
+        logging.getLogger(__name__).debug("game session recovery failed", exc_info=True)
 
     # Startup updates run after the UI is usable, never on Flet's event loop.
     # OS ownership probes and hashes precede the short, atomic UI idle claim.

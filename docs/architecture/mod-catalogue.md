@@ -1,10 +1,10 @@
 # Individual mod catalogue
 
-For Java instances, Mods searches Modrinth and CurseForge concurrently. Each page requests 24
-results per provider, interleaves them without changing either provider's
-order, and displays up to 48 provider results. Provider offsets and exhaustion
-are independent. Healthy results remain usable during a partial outage.
-Instance/query generations prevent old responses from painting a new search.
+Java Mods Browse has Modrinth and CurseForge tabs. Each page requests 24
+results from the selected provider and preserves its order. The provider is
+part of the browse session key alongside the instance, query, and filters.
+Each tab retains its cached pages and retries its own failed requests.
+Pasted project and file links select the matching provider.
 
 `cubeon/mod_catalogue.py` owns CurseForge normalization, provider identities,
 link parsing and required-dependency traversal. Existing functions in

@@ -568,44 +568,22 @@ def create_instance_version(mc_version: str, loader: str,
         n += 1
 
     target = os.path.join(versions_dir, new_id)
-    os.makedirs(target, exist_ok=False)
-
-    # Find the source metadata even when the folder/json names differ (foreign
-    # launchers). The canonical <id>.json is preferred.
+    # Installed profiles have already normalized their canonical metadata.
+    # Retain the fallback for foreign loader folders used by pack imports.
     source_json = os.path.join(source_dir, f"{source_version_id}.json")
     if not os.path.isfile(source_json):
         candidates = sorted(f for f in os.listdir(source_dir)
                             if f.endswith(".json"))
         source_json = (os.path.join(source_dir, candidates[0])
                        if candidates else "")
-    data = {}
-    if source_json and os.path.isfile(source_json):
-        try:
-            with open(source_json, "r", encoding="utf-8") as fh:
-                loaded = json.load(fh)
-            if isinstance(loaded, dict):
-                data = loaded
-        except (OSError, json.JSONDecodeError):
-            data = {}
+    data = _read_sidecar_json(source_json) if source_json else None
+    if not data:
+        raise ValueError(f"Can't read the launch profile for {source_version_id}.")
+    from .versions import _client_jar_path
+    client_jar = _client_jar_path(source_dir, data)
     data["id"] = new_id
-    json_name = f"{new_id}.json"
-    with open(os.path.join(target, json_name), "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-
-    # Hard-link the client jar and any side files; a copy fallback covers a
-    # different filesystem or a mount that refuses links.
-    for entry in os.listdir(source_dir):
-        if entry in (f"{source_version_id}.json", json_name,
-                     INSTANCE_META_FILENAME):
-            continue
-        src = os.path.join(source_dir, entry)
-        if not os.path.isfile(src):
-            continue
-        dst = os.path.join(target, entry)
-        try:
-            os.link(src, dst)
-        except OSError:
-            shutil.copyfile(src, dst)
+    if data.get("jar") == source_version_id:
+        data["jar"] = new_id
 
     meta = {
         "profile": profile,
@@ -616,7 +594,20 @@ def create_instance_version(mc_version: str, loader: str,
     }
     if isinstance(pack, dict) and pack:
         meta["pack"] = pack
-    write_instance_meta(new_id, meta)
+    os.makedirs(target, exist_ok=False)
+    try:
+        if client_jar:
+            destination = os.path.join(target, new_id + ".jar")
+            try:
+                os.link(client_jar, destination)
+            except OSError:
+                shutil.copyfile(client_jar, destination)
+        write_json(os.path.join(target, new_id + ".json"), data)
+        if not write_instance_meta(new_id, meta):
+            raise RuntimeError("Couldn't save the new instance's profile. Try again.")
+    except BaseException:
+        shutil.rmtree(target)
+        raise
     return new_id
 
 

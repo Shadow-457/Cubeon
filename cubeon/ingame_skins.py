@@ -139,11 +139,7 @@ class InGameSkins:
         """Serve the worn skin alongside the existing authenticated cape poll."""
         with self._lock:
             response = self.capes.live_state(game_dir)
-            version = self.state.get("running_version")
-            expected = paths.game_dir_for(version, create=False) if version else None
-            if (not expected or not isinstance(game_dir, str)
-                    or os.path.realpath(game_dir) != os.path.realpath(expected)
-                    or not self.cfg.get("csl_enabled", True)):
+            if not paths.running_game_dir(self.state, game_dir) or not self.cfg.get("csl_enabled", True):
                 skin = {"mode": "disabled"}
             elif not self.cfg.get("manage_skin_mod", True):
                 skin = {"mode": "unmanaged"}
@@ -252,10 +248,8 @@ class InGameSkins:
                 sheet = self._image(entry)
                 if not self.cfg.get("csl_enabled", True):
                     raise ValueError("Enable CustomSkinLoader in launcher Settings → Game → In game first.")
-                version = self.state.get("running_version")
-                expected = paths.game_dir_for(version, create=False) if version else None
-                supplied = body.get("game_dir")
-                if not expected or not isinstance(supplied, str) or os.path.realpath(supplied) != os.path.realpath(expected):
+                expected = paths.running_game_dir(self.state, body.get("game_dir"))
+                if not expected:
                     raise ValueError("This game session is no longer active. Open skins from the running game.")
                 # Shared CSL links already receive the normal setter's mirror.
                 # A fallback/private CSL folder must be staged before persistence.

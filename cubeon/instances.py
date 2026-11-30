@@ -30,6 +30,7 @@ from .storage import runtime_dir
 import re
 import threading
 import time
+import uuid
 
 from .paths import CUBEON_HOME
 
@@ -343,6 +344,32 @@ def list_installed(installed: "list[dict] | None" = None,
         out.append(describe(vid, v, labels.get(vid),
                             play_store=play_store, with_mods=with_mods))
     return out
+
+
+def create_fresh_instance(source_id: str, mc_version: str, loader: str) -> str:
+    """Reuse a healthy Java runtime for a new, empty instance."""
+    from . import mods, storage, versions, watchdog
+
+    with storage.update_operation(), watchdog.launch_transaction():
+        storage.assert_writable()
+        if not storage.enabled():
+            raise RuntimeError("Instance storage is unavailable. Restart Cubeon before creating another instance.")
+        versions.validate_launch_profile(source_id)
+        installed = versions.get_installed_versions()
+        source = next((entry for entry in installed if entry["id"] == source_id), None)
+        if source is None or source.get("incomplete"):
+            raise ValueError("The source version is missing or incomplete. Reinstall it before creating another instance.")
+        identity = describe(source_id, source, with_mods=False, play_store={})
+        if versions.resolve_mc_version(source_id) != mc_version or identity["loader"] != loader:
+            raise ValueError("The installed version or loader changed. Choose it again.")
+        names = {entry.get("display_name") for entry in installed}
+        label = f"Minecraft {mc_version} ({loader_label(loader)})"
+        number = 2
+        while f"{label} #{number}" in names:
+            number += 1
+        return mods.create_instance_version(mc_version, loader, source_id,
+                                            "instance-" + uuid.uuid4().hex,
+                                            name=f"{label} #{number}")
 
 
 def _hidden_build_sources(installed: "list[dict]") -> "set[str]":

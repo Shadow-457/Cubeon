@@ -73,6 +73,22 @@ instance, including during New Instance setup. Clicking the card itself still se
 loader as a compact tag beside the version.
 
 The first launch downloads missing game components and can take longer.
+In **Instances → New instance**, you can choose a Java version and loader you
+already have. **Create & Play** reuses the game files and starts a separate
+instance with its own worlds, mods, and settings. Use **Rename** on Play to
+give either instance a name.
+
+While a game is open, **Play Another** starts the selected inactive instance.
+If you've selected a running instance, it opens the instance picker. **Quit
+Game** closes the selected running instance, or the most recently launched one
+if your selection is inactive. Two legacy instances that share their mod and
+pack folders need separate game folders before they can run together.
+
+Each Java instance remembers its **Maximum RAM** in **Settings → Performance
+→ Memory**. Select one instance on Play and set its RAM, then select another
+and set a different value. Existing RAM settings supply the default for new
+instances. The advanced Java memory readout follows your selection.
+
 Selecting an existing instance restores its version and loader. Your render and
 simulation distances stay saved for that instance. FPS boost applies performance
 defaults once, then preserves later video changes. Turning it off restores previous
@@ -109,8 +125,19 @@ does not automatically replace pack dependencies. Install extra performance
 mods, Cubeon Client or CustomSkinLoader explicitly from Mods if you want them;
 existing copies remain usable. The Client and skin support switches still apply.
 
-With Discord desktop running, Rich Presence shows the Minecraft version and
-loader you are playing, for example “Playing Minecraft 1.21.11 (Fabric)”.
+With Discord desktop running, Cubeon's Rich Presence uses **Cubeon** as the
+status name and shows the version and loader on the card, for example
+`1.21.11 (Fabric)`. Discord can also detect Minecraft when Cubeon launches it.
+The Minecraft entry alone doesn't tell you which launcher or account a player
+used.
+
+To show only Cubeon, keep Discord's **Share my activity** on. In Discord's
+**User Settings → Games & Apps → Registered Games**, turn off detection for
+**Minecraft** and for **Medal** if it is listed. If Medal still publishes its
+own activity, turn off **Promote my Medal profile using Rich Presence** in
+Medal's **Settings → Privacy & Security → Privacy & Visibility**. Cubeon can
+update its own card, and each player controls the other entries in their apps.
+[Discord activity settings](https://support.discord.com/hc/en-us/articles/7931156448919-Activity-Sharing-on-Discord-FAQ) · [Medal Rich Presence settings](https://support.medal.tv/support/solutions/articles/48001159956)
 
 An offline profile does not authenticate you to servers that require a
 Microsoft/Mojang account.
@@ -133,7 +160,9 @@ You can cancel the copy from the same Settings page.
 
 ## Mods, packs, and cosmetics
 
-- **Mods:** select a compatible modded instance first. A Fabric mod does not
+- **Mods:** select a compatible modded instance first. In **Browse**, switch
+  between **Modrinth** and **CurseForge** to see each provider's results.
+  Pasting a project link opens its provider's tab. A Fabric mod does not
   work just because another loader is installed. Disable or remove optional
   performance mods such as More Culling in **Mods → Installed**; Play respects
   that choice for this instance. You can install them again from the Mods browser.

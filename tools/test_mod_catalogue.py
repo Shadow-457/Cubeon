@@ -298,37 +298,46 @@ class CatalogueUITests(unittest.TestCase):
         self.search.value = "immersive portals"
         QueuedThread.jobs.clear()
 
-    def finish_search(self, mr, cf, order=(0, 1)):
+    def finish_search(self, response):
         def search(*args, **kwargs):
-            response = cf if kwargs.get("source") == "curseforge" else mr
             if isinstance(response, Exception):
                 raise response
             return copy.deepcopy(response)
         with patch.object(self.ui.core, "search_mods", side_effect=search):
-            self.fns["run_mod_search"]()
-            jobs, QueuedThread.jobs = QueuedThread.jobs[:], []
-            self.assertEqual(len(jobs), 2)
-            for index in order:
-                jobs[index]()
-            # Successful page publication now schedules its installation-badge
-            # snapshot. Complete that work before another provider-order probe.
+            self.view.run_mod_search()
+            self.assertEqual(len(QueuedThread.jobs), 1)
             while QueuedThread.jobs:
                 QueuedThread.jobs.pop(0)()
-        return self.env(self.fns["_render_browse_page"])["browse_state"]
+        return self.view.browse_state
 
-    def test_both_completion_orders_keep_reported_cf_result(self):
-        for order in ((0, 1), (1, 0)):
-            self.search.value += " " + str(order[0])
-            state = self.finish_search([], [dict(project_id=PROJECT, title="Immersive Portal")], order)
-            self.assertEqual([(h["source"], h["project_id"]) for h in state["results"]], [("curseforge", PROJECT)])
-            self.assertFalse(state["provider_pending"])
+    def test_provider_tabs_isolate_results_and_late_completions(self):
+        view = self.view
 
-    def test_full_pages_interleave_without_dropping_either_source(self):
-        hits = [dict(project_id=str(i), title="Same name") for i in range(24)]
-        state = self.finish_search(hits, hits)
-        self.assertEqual(len(state["results"]), 48)
-        self.assertEqual([h["source"] for h in state["results"][:4]], ["modrinth", "curseforge"] * 2)
-        self.assertEqual(len({catalogue.identity(h) for h in state["results"]}), 48)
+        def search(*args, **kwargs):
+            return [dict(project_id=PROJECT, title="Immersive Portals")]
+
+        with patch.object(self.ui.core, "search_mods", side_effect=search) as query:
+            view.run_mod_search()
+            modrinth = QueuedThread.jobs.pop(0)
+            view.provider_buttons["curseforge"].on_click(None)
+            self.assertEqual(self.search.value, "immersive portals")
+            curseforge = QueuedThread.jobs.pop(0)
+            curseforge()
+            modrinth()
+            while QueuedThread.jobs:
+                QueuedThread.jobs.pop(0)()
+            self.assertEqual([h["source"] for h in view.browse_state["results"]], ["curseforge"])
+            self.assertFalse(view.browse_state["provider_pending"])
+            view.provider_buttons["modrinth"].on_click(None)
+            self.assertEqual([h["source"] for h in view.browse_state["results"]], ["modrinth"])
+            self.assertEqual([call.kwargs.get("source", "modrinth") for call in query.call_args_list],
+                             ["curseforge", "modrinth"])
+
+    def test_link_opens_its_provider_tab(self):
+        self.search.value = "https://www.curseforge.com/minecraft/mc-mods/immersive-portals"
+        state = self.finish_search([dict(project_id=PROJECT, title="Immersive Portals")])
+        self.assertEqual(self.view.browse_source, "curseforge")
+        self.assertEqual([h["source"] for h in state["results"]], ["curseforge"])
 
     def test_popular_mods_scroll_past_old_cap_without_remounting_cards(self):
         self.search.value = ""
@@ -366,12 +375,14 @@ class CatalogueUITests(unittest.TestCase):
                 self.assertEqual(view.browse_state["page"], page)
                 self.assertEqual(tuple(view.browse_results_view.controls[:len(before)]), before)
             self.assertEqual(tuple(view.browse_results_view.controls[:len(original)]), original)
-            self.assertEqual(len(view.browse_state["results"]), 11 * limit + 2)
+            self.assertEqual(len(view.browse_state["results"]), 6 * limit + 1)
             self.assertFalse(view.browse_load_more.visible)
             view._browse_scrolled(near_end)
             self.assertFalse(QueuedThread.jobs)
-            self.assertEqual([call.kwargs["offset"] for call in recommend_call.call_args_list
-                              if call.kwargs.get("source") == "curseforge"], [p * limit for p in range(6)])
+            self.assertEqual([call.kwargs["offset"] for call in recommend_call.call_args_list],
+                             [p * limit for p in range(7)])
+            self.assertFalse(any(call.kwargs.get("source") == "curseforge"
+                                 for call in recommend_call.call_args_list))
             to_top.assert_called_once()
 
     def test_popular_mods_retry_tail_preserves_results_and_offsets(self):
@@ -398,11 +409,11 @@ class CatalogueUITests(unittest.TestCase):
             self.assertTrue(view.browse_state["provider_errors"])
             self.assertFalse(view.browse_retry.disabled)
             self.assertFalse(view.browse_load_more.visible)
-            self.assertEqual(len(view.browse_state["results"]), 2 * limit + 1)
+            self.assertEqual(len(view.browse_state["results"]), limit)
             view._retry_search()
             drain()
             self.assertEqual(tuple(view.browse_results_view.controls[:len(original)]), original)
-            self.assertEqual(len(view.browse_state["results"]), 2 * limit + 2)
+            self.assertEqual(len(view.browse_state["results"]), limit + 1)
             self.assertTrue(view.browse_retry.disabled)
             self.assertFalse(view.browse_load_more.visible)
             forced = [call for call in recommend_call.call_args_list if call.kwargs.get("force")]
@@ -410,16 +421,15 @@ class CatalogueUITests(unittest.TestCase):
             self.assertEqual(forced[0].kwargs["offset"], limit)
             self.assertNotEqual(forced[0].kwargs.get("source"), "curseforge")
 
-    def test_provider_failures_keep_healthy_results_and_retry(self):
-        for mr, cf in (([dict(project_id="a", title="A")], OSError("CF offline")),
-                       (OSError("MR offline"), [dict(project_id=PROJECT, title="IP")]),
-                       (OSError("MR offline"), OSError("CF offline"))):
-            self.search.value += "x"
-            state = self.finish_search(mr, cf)
-            self.assertTrue(state["provider_errors"])
-            self.assertEqual(len(state["results"]), int(isinstance(mr, list) or isinstance(cf, list)))
-            scope = self.env(self.fns["_render_browse_page"])
-            self.assertFalse(scope["browse_retry"].disabled)
+    def test_provider_failure_only_affects_its_tab(self):
+        self.view.browse_source = "curseforge"
+        state = self.finish_search(OSError("CF offline"))
+        self.assertEqual(set(state["provider_errors"]), {"curseforge"})
+        self.assertFalse(self.view.browse_retry.disabled)
+        self.view.browse_source = "modrinth"
+        state = self.finish_search([dict(project_id="a", title="A")])
+        self.assertEqual([hit["source"] for hit in state["results"]], ["modrinth"])
+        self.assertFalse(state["provider_errors"])
 
     def test_stale_instance_response_cannot_paint(self):
         with patch.object(self.ui.core, "search_mods", return_value=[dict(project_id="old", title="Old")]):
@@ -430,18 +440,18 @@ class CatalogueUITests(unittest.TestCase):
                 job()
         self.assertNotEqual(self.env(self.fns["_render_browse_page"])["browse_state"]["results"], [dict(project_id="old", title="Old")])
 
-    def test_retry_forces_both_providers_and_negative_session_expires(self):
-        self.finish_search([], [])
+    def test_retry_forces_active_provider_and_negative_session_expires(self):
+        self.finish_search([])
         with patch.object(self.ui.core, "search_mods", return_value=[]) as search:
             self.fns["_retry_search"]()
             while QueuedThread.jobs:
                 QueuedThread.jobs.pop(0)()
-            self.assertEqual(search.call_count, 2)
+            self.assertEqual(search.call_count, 1)
             self.assertTrue(all(call.kwargs.get("force") for call in search.call_args_list))
             state = self.env(self.fns["_render_browse_page"])["browse_state"]
             state["fetched_at"] -= 61
             self.fns["run_mod_search"]()
-            self.assertEqual(len(QueuedThread.jobs), 2)
+            self.assertEqual(len(QueuedThread.jobs), 1)
 
     def test_curseforge_row_detail_and_version_actions_share_source_claim(self):
         hit = dict(source="curseforge", project_id=PROJECT, title="Immersive Portal", slug="immersive-portal")

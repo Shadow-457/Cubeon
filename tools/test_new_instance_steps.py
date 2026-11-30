@@ -159,6 +159,22 @@ class NewInstanceTests(unittest.TestCase):
             p._back()
             self.assertEqual(p._mode, "installed")
 
+    def test_existing_version_can_be_created_again_offline(self):
+        p = self.picker(get_reusable_versions=lambda loader: (
+            {"1.21.11": "fabric-loader-test-1.21.11"} if loader == "fabric" else {}))
+        p.get_supported_versions = None
+        p.on_browse_online = p.set_offline
+        with patch.object(threading.Thread, "start"):
+            p.open()
+            p._browse()
+            p._next()
+            p._pick("1.21.11")
+            self.assertFalse(p.next_button.disabled)
+            p._next()
+            self.assertEqual(p.next_button.content, "Create & Play")
+            p._next()
+        self.assertEqual(self.committed[0][:2], ("1.21.11", "fabric"))
+
     def test_legacy_opt_in_reaches_manifest_fetch(self):
         tree = ast.parse((ROOT / "main.py").read_text())
         refresh = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)

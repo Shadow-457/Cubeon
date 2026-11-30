@@ -73,8 +73,15 @@ def _launch_transaction(fn):
     def locked(*args, **kwargs):
         # Setup also writes shared skin/content state. Serialize it with
         # staging and recheck liveness before any writes in a second request.
-        with _spawn_lock:
-            return fn(*args, **kwargs)
+        from . import watchdog
+        with _spawn_lock, watchdog.launch_transaction():
+            try:
+                return fn(*args, **kwargs)
+            except Exception:
+                active = watchdog.stale_session()
+                if active and active.get("game_dir"):
+                    set_active_game_dir(active["game_dir"])
+                raise
     return locked
 
 
@@ -1317,6 +1324,34 @@ def build_launch_command(version_id: str, username: str, ram_mb: int,
     return _normalize_game_directory(command, options["gameDirectory"])
 
 
+def _check_game_available(version_id, game_dir):
+    from . import rust_engine, storage, watchdog
+
+    def uses_shared_content(vid):
+        return not rust_engine.is_instance(vid) and not storage.game_dir(vid)
+
+    def key(path):
+        return os.path.normcase(os.path.realpath(path))
+
+    sessions = watchdog.live_sessions()
+    if any(not rec.get("version") or rec["version"] == version_id for rec in sessions):
+        raise RuntimeError("This instance is already running. Choose another instance.")
+    if not sessions:
+        return
+    wanted = key(game_dir)
+    shared = uses_shared_content(version_id)
+    for running in sessions:
+        other = running.get("version")
+        directory = running.get("game_dir") or game_dir_for(other, create=False)
+        if shared and uses_shared_content(other):
+            raise RuntimeError("A legacy instance is already running with shared content. "
+                               "Choose an isolated instance or make a new one in Instances.")
+        if key(directory) == wanted or any(
+                key(os.path.join(directory, name)) == key(os.path.join(game_dir, name))
+                for name in ("saves", "config", *storage.CONTENT_DIRS)):
+            raise RuntimeError("A game folder is already in use. Choose a separate instance.")
+
+
 @_launch_transaction
 def launch_game(version_id: str, username: str, ram_mb: int, width: int, height: int,
                  java_path: str | None, on_exit=None,
@@ -1346,9 +1381,7 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
     from . import rust_engine, storage
     storage.assert_writable()
     if rust_engine.is_instance(version_id):
-        from . import watchdog
-        if watchdog.stale_session() is not None:
-            raise RuntimeError("Minecraft is already running. Close it before starting another instance.")
+        _check_game_available(version_id, game_dir_for(version_id, create=False))
         command = rust_engine.launch_command(username, width, height)
         child_env = rust_engine.child_environment(username)
         if cfg is not None:
@@ -1368,6 +1401,7 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
                            game_env=child_env)
     from .versions import validate_launch_profile
     validate_launch_profile(version_id)
+    _check_game_available(version_id, game_dir_for(version_id, create=False))
     # A file-manager copy is visible in Installed even on a vanilla instance.
     # Never silently start vanilla and leave every enabled mod unloaded.
     if loader == "vanilla":
@@ -1379,9 +1413,8 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
                 f"This Vanilla instance contains {len(enabled_mods)} enabled mod JARs. "
                 "Vanilla cannot load mods. Select an instance with the matching "
                 "Fabric, Quilt, Forge or NeoForge loader and import the mods there.")
-    from . import watchdog
-    if watchdog.stale_session() is not None:
-        raise RuntimeError("Minecraft is already running. Close it before starting another instance.")
+    game_dir = game_dir_for(version_id)
+    _check_game_available(version_id, game_dir)
     setup_started = time.perf_counter()
     _startup_mark("Play setup: preparing instance", since=setup_started)
     if cfg is not None:
@@ -1391,7 +1424,6 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
         # filesystem refuses a link, so this is never a new failure mode.
         # Resolved FIRST because the per-game-dir writes below (cosmetics)
         # must land in the folder this launch will actually read.
-        game_dir = game_dir_for(version_id)
         set_active_game_dir(game_dir)
         from .mods import get_profile_dir as _storage_profile
         active_profile = _storage_profile(mc_version, loader, version_id)
@@ -1496,15 +1528,6 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
             logging.getLogger(__name__).warning("friends mod setup failed", exc_info=True)
 
     _startup_mark("Play setup: Cubeon Client and Fabric API checked", since=setup_started)
-
-    # Each install plays in its OWN game folder (worlds, configs, options.txt),
-    # with the shared staging folders linked into it - see
-    # paths.INSTANCES_GAME_DIR. Falls back to the shared folder when the
-    # filesystem refuses a link, so this is never a new failure mode.
-    # Already resolved at the top of the cfg block; this covers the callers
-    # that launch without a config dict (a bare command build).
-    if cfg is None:
-        game_dir = game_dir_for(version_id)
 
     # Retire the old optional culling default even when the suite/client toggle
     # is now off. Stop on a failed migration; do not silently launch its old jar.
@@ -1714,8 +1737,7 @@ def _spawn_game(command, game_dir, version_id, username, mc_version, loader, *,
                 "launch config check failed", exc_info=True)
     try:
         with _spawn_lock:
-            if watchdog.stale_session() is not None:
-                raise RuntimeError("Minecraft is already running. Close it before starting another instance.")
+            _check_game_available(version_id, game_dir)
             if stage_java:
                 from .mod_dependencies import ModCompatibilityError, run_dependency_doctor
                 runtime_versions = {"java": java_major_version(command[0]) if command else None}
@@ -1762,11 +1784,13 @@ def _spawn_game(command, game_dir, version_id, username, mc_version, loader, *,
                 logging.getLogger(__name__).debug("Parent job refused game breakaway; retrying detached launch")
                 process = subprocess.Popen(spawn_command, **spawn_options)
             process.session_id = session_id
+            process.game_dir = game_dir
             _active_logs.add(log_path)
             _prune_game_logs()
             try:
                 watchdog.register(process.pid, version_id, username,
-                                  process=process, session_id=session_id)
+                                  process=process, session_id=session_id,
+                                  game_dir=game_dir, loader=loader, mc_version=mc_version)
             except Exception:
                 logging.getLogger(__name__).debug("game metadata registration failed", exc_info=True)
     except BaseException:

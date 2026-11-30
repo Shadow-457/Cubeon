@@ -1070,7 +1070,7 @@ _core_smoke.is_server_orphaned = _orig_orphan_probe
 import re as _re
 _src = open(app.__file__, encoding="utf-8").read()
 check("public builds can't crash on friends presence (guarded set_version)",
-      _re.search(r"if friends_service is not None:\s*\n\s*friends_service\.set_version\(", _src) is not None,
+      _re.search(r"if friends_service is not None:\s*try:\s*friends_service\.set_version\(", _src) is not None,
       "main.py must guard the launch-time set_version call")
 
 # --- playtime must actually be recorded on game exit --------------------------
@@ -2279,13 +2279,12 @@ check("a vanilla install keeps Vanilla even with a Fabric sibling installed",
 # state["running_version"] is None, so a bare == in on_version_selected matched
 # None == None and painted QUIT GAME out of nowhere - the user saw it appear the
 # instant they changed the mod loader, which re-runs this exact selection path
-# (on_loader_toggle_change). The comparison must be guarded by version_id.
+# (on_loader_toggle_change). Quit is derived from a live session claim.
+_button_src = _main_src[_main_src.index("def set_button_mode"):_main_src.index("def _sync_play_button")]
 _ovs_src = _main_src[_main_src.index("def on_version_selected"):
                      _main_src.index("def refresh_version_list")]
 check("the running check guards against no version (no phantom QUIT GAME)",
-      'if version_id and state.get("running_version") == version_id:'
-      in _ovs_src
-      and 'if state.get("running_version") == version_id:' not in _ovs_src,
+      'elif state.get("running_version"):\n            mode = "running"' in _button_src,
       "None == None (nothing installed) painted QUIT GAME with no game live")
 check("an empty launcher keeps neutral PLAY, not a phantom DOWNLOAD",
       "if version_id:\n                set_button_mode(\"download\")" in _ovs_src

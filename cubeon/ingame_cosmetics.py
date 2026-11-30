@@ -75,11 +75,8 @@ class InGameCosmetics:
             selected = body.get("id")
             if operation == "apply":
                 item = self._entry(kind, selected)
-                version = self.state.get("running_version")
-                expected = paths.game_dir_for(version, create=False) if version else None
-                supplied = body.get("game_dir")
-                if (not expected or not isinstance(supplied, str)
-                        or os.path.realpath(supplied) != os.path.realpath(expected)):
+                expected = paths.running_game_dir(self.state, body.get("game_dir"))
+                if not expected:
                     raise ValueError("This game session is no longer active. Open cosmetics from the running game.")
                 destination = Path(cosmetics.game_config_path(expected))
                 previous = destination.read_bytes() if destination.is_file() else None

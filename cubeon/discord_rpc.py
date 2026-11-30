@@ -39,6 +39,7 @@ import time
 # Discord Local RPC opcodes (must match discord-rpc).
 _OP_HANDSHAKE = 0
 _OP_FRAME = 1
+_STATUS_DISPLAY_NAME = 0
 
 _HEADER = struct.Struct("<II")  # opcode (uint32 LE) + frame length (uint32 LE)
 
@@ -136,7 +137,7 @@ class DiscordPresence:
         every activity - in the launcher, playing Minecraft - carries it without
         each call site having to remember. Pass ``buttons=[]`` for a bare card.
         """
-        activity = {}
+        activity = {"status_display_type": _STATUS_DISPLAY_NAME}
         if details:
             activity["details"] = str(details)[:128]
         if state:

@@ -581,8 +581,7 @@ def delete_version(version_id: str) -> None:
     storage.assert_writable()
     if version_id == "cubeon-rust-26.3":
         from . import rust_engine, watchdog
-        running = watchdog.stale_session()
-        if running and running.get("version") == version_id:
+        if any(rec.get("version") == version_id for rec in watchdog.live_sessions()):
             raise ValueError("Can't delete a version while Minecraft is using it.")
         if version_id in active_installs():
             raise ValueError("Can't delete a version while it's installing.")
@@ -594,10 +593,10 @@ def delete_version(version_id: str) -> None:
         raise ValueError("Can't delete a version while it's installing.")
     from . import watchdog
     try:
-        running = watchdog.stale_session()
+        running = watchdog.live_sessions()
     except Exception as ex:
         raise ValueError("Couldn't verify whether Minecraft is using this version.") from ex
-    if running and running.get('version') in affected:
+    if any(rec.get("version") in affected for rec in running):
         raise ValueError("Can't delete a version while Minecraft is using it.")
 
     if not os.path.isdir(target):

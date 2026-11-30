@@ -219,6 +219,8 @@ manual upgrade when release assets first switch to versioned names.
 Windows packaging verifies the real NSIS installation, upgrade and rollback
 transactions before building the installer. Helper fixtures use an explicit
 starting version so a release stamp cannot invalidate them.
+The in-app Windows update opens the **Cubeon Updater** progress window.
+Its PowerShell helper runs as a background process with no console window.
 
 Windows and Linux updates reuse matching blocks from a local package and fetch
 only missing blocks through GitHub HTTP Range requests. The client verifies the

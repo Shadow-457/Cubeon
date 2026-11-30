@@ -88,10 +88,32 @@ def recommended_max_ram_mb(system_ram_mb: int) -> int:
 # The most a brand-new install is seeded with, regardless of how much RAM the
 # machine has. See load_config.
 DEFAULT_HEAP_CEILING_MB = 6144
+MIN_CLIENT_RAM_MB = 1024
+CLIENT_RAM_STEP_MB = 256
+
+
+def client_ram_max_mb(system_ram_mb: int) -> int:
+    return max(MIN_CLIENT_RAM_MB + 512,
+               system_ram_mb // CLIENT_RAM_STEP_MB * CLIENT_RAM_STEP_MB)
+
+
+def instance_ram_mb(cfg: dict, version_id: str | None, system_ram_mb: int) -> int:
+    """Resolve the heap setting for one launch, with the old setting as default."""
+    preferences = cfg.get("instance_ram")
+    value = preferences.get(version_id) if version_id and isinstance(preferences, dict) else None
+    if type(value) is not int:
+        value = cfg.get("ram_mb")
+    if type(value) is not int:
+        value = min(recommended_max_ram_mb(system_ram_mb), DEFAULT_HEAP_CEILING_MB)
+    if value > client_ram_max_mb(system_ram_mb):
+        value = recommended_max_ram_mb(system_ram_mb)
+    return max(value, MIN_CLIENT_RAM_MB)
+
 
 DEFAULT_CONFIG = {
     "username": "Player",
     "ram_mb": 4096,
+    "instance_ram": {},
     "last_version": None,
     "java_path": None,  # None = auto-detect
     # Launcher language (cubeon/i18n.py). None means "detect from the OS on

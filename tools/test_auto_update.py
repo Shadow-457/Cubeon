@@ -663,6 +663,17 @@ class HelperSourceTests(unittest.TestCase):
         self.assertIn("Start-Cubeon", WINDOWS_HELPER)
         self.assertIn('"-STA", "-File"', controller_source)
 
+    def test_windows_handoff_starts_without_a_console(self):
+        no_window = 0x08000000
+        with tempfile.TemporaryDirectory(prefix="cubeon-windows-handoff-") as tmp, \
+                mock.patch.object(update, "powershell_path", return_value="powershell.exe"), \
+                mock.patch.object(subprocess, "CREATE_NO_WINDOW", no_window, create=True), \
+                mock.patch.object(subprocess, "Popen") as popen:
+            update.spawn_helper(Path(tmp), {"kind": "windows", "token": "a" * 32})
+        self.assertEqual(popen.call_args.kwargs["creationflags"], no_window)
+        self.assertFalse(popen.call_args.kwargs.get("shell", False))
+        self.assertIn("-NonInteractive", popen.call_args.args[0])
+
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("flock"), "native Linux helper")
 class LinuxHelperTests(unittest.TestCase):
@@ -849,7 +860,13 @@ class WindowsScriptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="cubeon-powershell-spawn-") as tmp:
             directory = Path(tmp)
             marker = directory / "spawned.txt"
-            script = f"Set-Content -LiteralPath '{marker}' -Value ok\n"
+            script = """Add-Type -Name NativeConsole -Namespace Cubeon -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern System.IntPtr GetConsoleWindow();
+'@
+if ([Cubeon.NativeConsole]::GetConsoleWindow() -ne [IntPtr]::Zero) { exit 3 }
+"""
+            script += f"Set-Content -LiteralPath '{marker}' -Value ok\n"
             job = {"kind": "windows", "token": "a" * 32}
             with mock.patch("cubeon._update_helpers.WINDOWS_HELPER", script):
                 handoff = update.spawn_helper(directory, job)

@@ -100,7 +100,7 @@ class RpcTests(unittest.TestCase):
         self.avatar = None
 
     def announce(self):
-        self.rpc.set_activity(state='Playing Minecraft 1.21.11 (Fabric)', start=123,
+        self.rpc.set_activity(state='1.21.11 (Fabric)', start=123,
                               large_image='cubeon', small_text='bgkiller_91',
                               small_image_provider=lambda: self.avatar)
 
@@ -117,11 +117,19 @@ class RpcTests(unittest.TestCase):
         self.assertEqual(activity['assets']['small_image'], self.avatar)
         self.assertEqual(activity['assets']['small_text'], 'bgkiller_91')
         self.assertEqual(activity['assets']['large_image'], 'cubeon')
-        self.assertEqual(activity['state'], 'Playing Minecraft 1.21.11 (Fabric)')
+        self.assertEqual(activity['state'], '1.21.11 (Fabric)')
         self.assertEqual(activity['timestamps']['start'], 123)
         self.avatar = 'https://skins.example/textures/'+'b'*64
         self.replay_once()
         self.assertEqual(self.sent[-1]['args']['activity']['assets']['small_image'], self.avatar)
+
+    def test_status_uses_app_name_in_launcher_and_game(self):
+        self.rpc.set_activity(state='In the launcher')
+        self.assertEqual(self.sent[-1]['args']['activity']['status_display_type'], 0)
+        self.announce()
+        self.assertEqual(self.sent[-1]['args']['activity']['status_display_type'], 0)
+        self.replay_once()
+        self.assertEqual(self.sent[-1]['args']['activity']['status_display_type'], 0)
 
     def test_clear_cannot_resurrect_avatar(self):
         self.announce()

@@ -483,6 +483,13 @@ def _java_defaults_panel(*, ram_slider, custom_jvm_field, BORDER, ACCENT,
 
         control.on_change = changed
 
+    def refresh_memory():
+        if open_state["v"]:
+            _rebuild()
+        else:
+            _sync_memory()
+
+    ram_slider.cubeon_refresh_memory = refresh_memory
     # Expanded JVM details rebuild on release, never for every drag tick.
     for event_name in ("on_change_end", "on_blur"):
         previous = getattr(ram_slider, event_name)
@@ -492,10 +499,7 @@ def _java_defaults_panel(*, ram_slider, custom_jvm_field, BORDER, ACCENT,
             with thread_safe_ui.TREE_LOCK:
                 if callable(previous):
                     previous(event)
-                if open_state["v"]:
-                    _rebuild()
-                else:
-                    _sync_memory()
+                refresh_memory()
 
         setattr(ram_slider, event_name, finished)
 
@@ -541,7 +545,8 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
                        on_open_screenshots=None,
                        account_pane=None, on_replay_onboarding=None,
                        on_motion_change=None, detected_java_label=None,
-                       java_runtime_pane=None, assets_dir=None, artwork_version=None):
+                       java_runtime_pane=None, assets_dir=None, artwork_version=None,
+                       ram_instance_note=None):
     """Assemble Settings from the existing controls and callbacks.
 
     `save_width_height_java` is main.py's save_settings() minus the button
@@ -751,6 +756,7 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
                         ],
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
+                    *([ram_instance_note] if ram_instance_note is not None else []),
                     ram_slider,
                     ram_range_row,
                     ft.Container(ram_warning, height=40),

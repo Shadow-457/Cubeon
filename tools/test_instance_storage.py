@@ -83,6 +83,86 @@ class StorageTests(unittest.TestCase):
     def restart(self):
         storage._restart_required = False
 
+    def test_new_instance_reuses_runtime_and_runs_beside_original(self):
+        from cubeon import launch, watchdog
+
+        storage.initialize()
+        mc = "1.21.11"
+        runtime = Path(storage.runtime_dir()) / "versions"
+        source = runtime / mc
+        write_json(str(source / (mc + ".json")), {"id": mc, "type": "release"})
+        jar(source / (mc + ".jar"))
+        storage.update_meta(mc, {"mc_version": mc, "loader": "vanilla"})
+        original = Path(paths.game_dir_for(mc))
+        (original / "options.txt").write_text("renderDistance:4")
+        (original / "saves" / "world").mkdir()
+        copy_id = instances.create_fresh_instance(mc, mc, "vanilla")
+        copy_dir = Path(paths.game_dir_for(copy_id))
+        self.assertNotEqual(copy_dir, original)
+        self.assertNotEqual(storage.manifest(mc)["profile"], storage.manifest(copy_id)["profile"])
+        self.assertEqual(list((copy_dir / "saves").iterdir()), [])
+        self.assertFalse((copy_dir / "options.txt").exists())
+        self.assertEqual((runtime / copy_id / (copy_id + ".jar")).read_bytes(),
+                         (source / (mc + ".jar")).read_bytes())
+        installed = {entry["id"]: entry for entry in versions.get_installed_versions()}
+        self.assertFalse(installed[copy_id].get("incomplete"))
+        self.assertEqual(versions.resolve_mc_version(copy_id), mc)
+        self.assertEqual(versions.dependents_of(mc), [])
+
+        processes = []
+        stopped = []
+        try:
+            with patch.object(launch, "MINECRAFT_DIR", str(self.root)), \
+                    patch.object(launch, "build_launch_command", return_value=[
+                        sys.executable, "-c", "import time; time.sleep(30)"]):
+                for vid in (mc, copy_id):
+                    done = threading.Event()
+                    game = launch.launch_game(
+                        vid, "Tester", 512, 640, 480, None, mc_version=mc, loader="vanilla",
+                        on_exit=lambda *_args, event=done: event.set())
+                    stopped.append(done)
+                    processes.append(game)
+                self.assertEqual([game.game_dir for game in processes], [str(original), str(copy_dir)])
+                self.assertEqual([rec["version"] for rec in watchdog.live_sessions()], [mc, copy_id])
+                self.assertEqual(paths.running_game_dir({"running_sessions": {
+                    rec["version"]: rec for rec in watchdog.live_sessions()}}, str(original)), str(original))
+                with self.assertRaisesRegex(RuntimeError, "already running"):
+                    launch.launch_game(mc, "Tester", 512, 640, 480, None, mc_version=mc, loader="vanilla")
+                with self.assertRaisesRegex(ValueError, "while Minecraft is using it"):
+                    versions.delete_version(mc)
+                self.assertTrue(watchdog.terminate(processes[0].pid, processes[0].session_id))
+                self.assertTrue(stopped[0].wait(5))
+                self.assertEqual([rec["version"] for rec in watchdog.live_sessions()], [copy_id])
+                self.assertIsNone(processes[1].poll())
+                versions.delete_version(mc)
+                self.assertTrue((runtime / copy_id / (copy_id + ".jar")).is_file())
+        finally:
+            for game, done in zip(processes, stopped):
+                if game.poll() is None:
+                    game.kill()
+                    game.wait(timeout=5)
+                done.wait(5)
+
+    def test_duplicate_fabric_keeps_the_base_and_has_its_own_mods(self):
+        storage.initialize()
+        mc = "1.21.11"
+        source_id = "fabric-loader-0.19.5-1.21.11"
+        runtime = Path(storage.runtime_dir()) / "versions"
+        write_json(str(runtime / mc / (mc + ".json")), {"id": mc, "type": "release"})
+        jar(runtime / mc / (mc + ".jar"))
+        write_json(str(runtime / source_id / (source_id + ".json")),
+                   {"id": source_id, "type": "release", "inheritsFrom": mc})
+        store = Path(mods.get_profile_dir(mc, "fabric", source_id))
+        jar(store / "original.jar")
+        new_id = instances.create_fresh_instance(source_id, mc, "fabric")
+        profile = Path(mods.get_profile_dir(mc, "fabric", new_id))
+        self.assertNotEqual(profile, store)
+        self.assertEqual(list(profile.glob("*.jar")), [])
+        self.assertIn(new_id, versions.dependents_of(mc))
+        self.assertEqual(versions.dependents_of(source_id), [])
+        self.assertFalse(next(entry for entry in versions.get_installed_versions()
+                              if entry["id"] == new_id).get("incomplete"))
+
     def test_migration_busy_checks_game_installs_and_server_ownership(self):
         from cubeon import watchdog, server
         with patch.object(server, "SERVERS_DIR", self.temp.name), \

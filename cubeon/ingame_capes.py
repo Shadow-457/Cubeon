@@ -147,11 +147,8 @@ class InGameCapes:
     def live_state(self, game_dir):
         """The worn cape only; the existing mod poller loads changes off-thread."""
         with self._lock:
-            version = self.state.get("running_version")
-            expected = paths.game_dir_for(version, create=False) if version else None
-            if (not expected or not isinstance(game_dir, str)
-                    or os.path.realpath(game_dir) != os.path.realpath(expected)
-                    or not self.cfg.get("csl_enabled", True)):
+            expected = paths.running_game_dir(self.state, game_dir)
+            if not expected or not self.cfg.get("csl_enabled", True):
                 return {"ok": True, "enabled": False, "revision": "disabled"}
             active = NONE if self.cfg.get("hide_cubeon_cape") else self.cfg.get("active_cape") or ""
             # Default LocalSkin files placed by hand retain ownership.
@@ -185,10 +182,8 @@ class InGameCapes:
         self._animation(entry)
         if not self.cfg.get("csl_enabled", True):
             raise ValueError("Enable CustomSkinLoader in launcher Settings → Game → In game first.")
-        version = self.state.get("running_version")
-        expected = paths.game_dir_for(version, create=False) if version else None
-        supplied = body.get("game_dir")
-        if not expected or not isinstance(supplied, str) or os.path.realpath(supplied) != os.path.realpath(expected):
+        expected = paths.running_game_dir(self.state, body.get("game_dir"))
+        if not expected:
             raise ValueError("This game session is no longer active. Open cosmetics from the running game.")
         destination = None
         previous = None

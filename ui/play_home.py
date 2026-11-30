@@ -104,10 +104,6 @@ class PlayHome:
             footer = [*launch, self.fps, self.progress_slot]
             if self.footer.controls != footer:
                 self.footer.controls = footer
-            # Keyboard targets copy artwork dimensions at construction.
-            # Resize the wrapper and original button together.
-            button_width = min(300, available)
-            self.action.width = self.action.content.width = button_width
-            self.action.content.controls[0].width = button_width
+            self.action.width = min(300, available)
         if repaint:
             thread_safe_ui.refresh(self.host)

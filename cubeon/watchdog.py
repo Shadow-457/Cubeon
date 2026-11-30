@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import threading
 import time
 import uuid
@@ -75,13 +76,14 @@ def _live(rec: dict) -> bool:
 
 
 @contextmanager
-def _write_transaction():
-    os.makedirs(os.path.dirname(RECORD_PATH), exist_ok=True)
-    with open(RECORD_PATH + ".lock", "a+b") as fh:
+def _file_lock(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a+b") as fh:
         if os.name == "nt":
             import msvcrt
-            fh.write(b"\0")
-            fh.flush()
+            if not fh.tell():
+                fh.write(b"\0")
+                fh.flush()
             fh.seek(0)
             msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
         else:
@@ -95,6 +97,11 @@ def _write_transaction():
                 msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def launch_transaction():
+    """Serialize the shared setup and spawn across launcher processes."""
+    return _file_lock(RECORD_PATH + ".launch.lock")
 
 
 def _disk_sessions():
@@ -125,7 +132,7 @@ def _proven_dead(rec):
 
 def _persist() -> None:
     try:
-        with _write_transaction():
+        with _file_lock(RECORD_PATH + ".lock"):
             merged = {rec["session_id"]: rec for rec in _disk_sessions()
                       if not _proven_dead(rec)}
             merged.update({rec["session_id"]: rec for rec in _sessions})
@@ -213,7 +220,8 @@ def _start_recovery_watch() -> None:
 
 
 def register(pid: int, version_id: str = "", username: str = "", *, process=None,
-             session_id: str | None = None) -> str | None:
+             session_id: str | None = None, game_dir=None, loader=None,
+             mc_version=None) -> str | None:
     try:
         with _lock:
             _load()
@@ -223,7 +231,8 @@ def register(pid: int, version_id: str = "", username: str = "", *, process=None
             session_id = session_id or uuid.uuid4().hex
             rec = {"pid": pid, "version": version_id, "started": time.time(),
                    "session_id": session_id, "identity": _process_identity(pid),
-                   "username": _valid_username(username)}
+                   "username": _valid_username(username), "game_dir": game_dir,
+                   "loader": loader, "mc_version": mc_version}
             if process is not None:
                 _processes[session_id] = process
             if not _live(rec):
@@ -253,13 +262,22 @@ def clear(session_id: str | None = None) -> bool:
         return False
 
 
-def stale_session() -> dict | None:
+def live_sessions() -> list[dict]:
+    """Snapshot all identity-checked games, oldest first, including other launchers."""
     with _lock:
         _load()
-        for rec in reversed(_sessions):
-            if _live(rec):
-                return dict(rec)
-        return None
+        known = {rec["session_id"] for rec in _sessions}
+        for rec in _disk_sessions():
+            if rec["session_id"] not in known and _live(rec):
+                _sessions.append(rec)
+                known.add(rec["session_id"])
+        _sessions.sort(key=lambda rec: rec.get("started", 0))
+        return [dict(rec) for rec in _sessions if _live(rec)]
+
+
+def stale_session() -> dict | None:
+    sessions = live_sessions()
+    return sessions[-1] if sessions else None
 
 
 def _valid_username(value) -> str:
@@ -272,30 +290,33 @@ def effective_username(configured_username) -> str:
 
 
 def terminate(pid: int, session_id: str | None = None) -> bool:
-    with _lock:
-        _load()
-        rec = next((dict(rec) for rec in reversed(_sessions)
-                    if rec["pid"] == pid and
-                    (session_id is None or rec["session_id"] == session_id)), None)
+    rec = next((rec for rec in reversed(live_sessions())
+                if rec["pid"] == pid and
+                (session_id is None or rec["session_id"] == session_id)), None)
     if rec is None or not rec.get("identity"):
         return False
-    # Mark BEFORE terminating: the game can exit between the signal and the
-    # watcher thread, and on_exit must already know this death was requested.
-    mark_intentional_stop(rec.get("session_id") or session_id)
+    session_id = rec["session_id"]
+    with _lock:
+        owned = _processes.get(session_id)
     try:
         process = psutil.Process(pid)
         if {"created": process.create_time(), "boot": psutil.boot_time()} != rec["identity"]:
             return False
+        # Waiting with psutil on our own child races subprocess.Popen.wait()
+        # in the log watcher. Both callers must use the same Popen handle.
+        process = owned if owned is not None else process
+        mark_intentional_stop(session_id)
         process.terminate()
         try:
             process.wait(timeout=2)
-        except psutil.TimeoutExpired:
+        except (psutil.TimeoutExpired, subprocess.TimeoutExpired):
             process.kill()
             process.wait(timeout=2)
-    except psutil.NoSuchProcess:
+    except (psutil.NoSuchProcess, ProcessLookupError):
         pass
-    except psutil.Error:
+    except (psutil.Error, subprocess.TimeoutExpired, OSError):
+        consume_intentional_stop(session_id)
         return False
-    if clear(rec["session_id"]):
+    if clear(session_id):
         _reconcile_username()
     return not _live(rec)

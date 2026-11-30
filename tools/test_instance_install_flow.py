@@ -9,7 +9,7 @@ import _sandbox_home
 _sandbox_home.isolate()
 import _fuzz_common as fz
 import app_driver
-from cubeon import thread_safe_ui
+from cubeon import instances, thread_safe_ui
 
 passed = failed = 0
 
@@ -138,11 +138,18 @@ def install_loader_ok(loader, mc, progress, status, maximum, **kwargs):
 
 launched = []
 java_used = []
+ram_used = []
+exit_callbacks = {}
+loader_id = 'fabric-loader-0.19.5-1.21.11'
+second_id = '1.21.11-fabric-copy'
+worker['cfg']['instance_ram'] = {loader_id: 2048, second_id: 4096}
 
 def launch_ok(version_id, *args, **kwargs):
     launched.append(version_id)
+    ram_used.append(args[1])
     java_used.append(args[4])
-    return SimpleNamespace(session_id='fixture-session')
+    exit_callbacks[version_id] = kwargs['on_exit']
+    return SimpleNamespace(session_id=version_id)
 
 with patch.object(stubs.core, 'install_mod_loader', install_loader_ok), \
      patch.object(stubs.core.jre, 'ensure_java_for_version', return_value='/tmp/verified-java'), \
@@ -155,7 +162,6 @@ with patch.object(stubs.core, 'install_mod_loader', install_loader_ok), \
     begin('1.21.11', 'tester')
     jobs.pop(0)()
 
-loader_id = 'fabric-loader-0.19.5-1.21.11'
 check('a loader install launches the loader instance',
       launched == [loader_id])
 check('the launch receives the Java that passed preflight', java_used == ['/tmp/verified-java'])
@@ -165,9 +171,9 @@ check('the installed loader instance becomes the selected one',
       and state.get('mod_loader') == 'fabric')
 check('the loader selection is persisted for the next start',
       bool(saved_configs) and saved_configs[-1].get('last_version') == loader_id)
-check('Discord shows the Minecraft version and the loader that launched',
+check('The Cubeon Discord card shows the version and loader that launched',
       rpc_activity.call_args is not None
-      and rpc_activity.call_args.kwargs.get('state') == 'Playing Minecraft 1.21.11 (Fabric)')
+      and rpc_activity.call_args.kwargs.get('state') == '1.21.11 (Fabric)')
 check('the playing Discord card retains its elapsed timer and artwork',
       rpc_activity.call_args is not None
       and isinstance(rpc_activity.call_args.kwargs.get('start'), int)
@@ -177,6 +183,31 @@ check('Discord omits the repeated app name and resolves the published player fac
       and callable(rpc_activity.call_args.kwargs.get('small_image_provider'))
       and rpc_activity.call_args.kwargs['small_image_provider']() == stubs.core.get_discord_face_url('tester')
       and rpc_activity.call_args.kwargs.get('small_text') == 'tester')
+
+def create_copy(source_id, mc_version, loader):
+    installed.append({'id': second_id, 'type': 'release', 'instance': {
+        'name': 'Minecraft 1.21.11 (Fabric) #2', 'mc_version': mc_version, 'loader': loader}})
+    return second_id
+
+with patch.object(instances, 'create_fresh_instance', side_effect=create_copy) as create, \
+     patch.object(stubs.core.jre, 'ensure_java_for_version', return_value='/tmp/verified-java'), \
+     patch.object(stubs.core, 'launch_game', launch_ok), \
+     patch.object(stubs.core, 'install_mod_loader') as install_again, \
+     patch.object(stubs.app._rpc, 'set_activity'), \
+     patch('main.threading.Thread', DeferredThread):
+    check('New Instance accepts the same loader and version while a game is running',
+          worker['picker'].on_create('1.21.11', 'fabric', 'block-tnt') is True)
+    jobs.pop(0)()
+    check('New Instance reuses the installed loader and launches the newly created ID',
+          create.call_args.args == (loader_id, '1.21.11', 'fabric')
+          and not install_again.called and launched == [loader_id, second_id])
+    check('launch uses the exact target’s 2 GB or 4 GB allocation',
+          ram_used == [2048, 4096])
+    check('both instances have independent running claims',
+          list(state['running_sessions']) == [loader_id, second_id])
+    exit_callbacks[loader_id](0, [], loader_id)
+    check('an older game exiting leaves the newer running claim intact',
+          list(state['running_sessions']) == [second_id])
 
 scope['progress_bar'].visible = True
 scope['set_bar'](None)
