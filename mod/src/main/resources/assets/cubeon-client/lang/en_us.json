@@ -185,6 +185,8 @@
   "cubeonclient.hud.menu_animations": "Menu Motion",
   "cubeonclient.hud.menu_animations_hint": "Opening, hover and page motion in the K menu, Friends and emote picker.",
   "cubeonclient.friends.chat_title": "Chat",
+  "cubeonclient.hud.remove_fog": "Remove Fog",
+  "cubeonclient.hud.remove_fog_hint": "Hide distance, weather and underwater fog. Visual only: it does not load or send more chunks.",
   "cubeonclient.hud.own_name_tag": "Own name tag",
   "cubeonclient.hud.own_name_tag_hint": "Show your own name above your character in third person.",
   "cubeonclient.menu.themes": "Themes",

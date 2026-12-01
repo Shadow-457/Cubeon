@@ -538,9 +538,12 @@ New live messages and invitations show a compact Cubeon toast in game; an open
 conversation stays quiet, and old history does not trigger alerts.
 
 In supported Fabric builds, **K → Render → Full Bright** lights dark areas
-without changing Minecraft's saved brightness setting. It starts off; turning it
-off restores normal lighting. The keystrokes HUD keeps WASD, LMB/RMB and the space
-bar aligned at every HUD scale.
+while preserving Minecraft's saved brightness setting. It starts off. Turning it
+off restores normal lighting. **K → Render → Remove Fog** hides distance, weather
+and underwater fog in supported Fabric and Quilt builds for Minecraft 1.21.2 and
+later. It starts off and affects rendering only. Turning it off restores the
+previous fog state. The keystrokes HUD keeps WASD, LMB/RMB and the space bar
+aligned at every HUD scale.
 
 Minecraft's Mod Menu title/button count shows loaded top-level mod files.
 Bundled Fabric API modules and libraries stay visible in Mod Menu's detailed list

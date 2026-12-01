@@ -40,6 +40,8 @@ public final class CubeonHudConfig {
 	public boolean autoSprint = false;
 	/** Bright lightmap exposure without changing the vanilla brightness preference. */
 	public boolean fullBright = false;
+	/** Hide every fog layer (distance, weather, fluid) through the game's own fog switch. */
+	public boolean removeFog = false;
 	public boolean worldClock = false;
 	public static final class ExtraOverlay {
 		public boolean enabled = false;

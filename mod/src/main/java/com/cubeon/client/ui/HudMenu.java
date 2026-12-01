@@ -11,7 +11,7 @@ public final class HudMenu {
     public static final int EMOTES=15, HEALTH=16, ANIMATIONS=17, WING_DEPTH=18,
             OTHER_COSMETICS=19, CAMERA_BLUR=20, BLUR_INTENSITY=21, RESET=22,
             FRIENDS=23, DONE=24, SPRINT=53, CLOCK_MODE=54, SKINS=55, MENU_ANIMATIONS=56, OWN_NAME_TAG=57,
-            FULL_BRIGHT=58, HUD_EDITOR=61, DETAIL=70, SEARCH=100, CATEGORY=101, PREVIOUS=107, NEXT=108, BACK=109,
+            FULL_BRIGHT=58, REMOVE_FOG=59, HUD_EDITOR=61, DETAIL=70, SEARCH=100, CATEGORY=101, PREVIOUS=107, NEXT=108, BACK=109,
             THEMES=60, ACTION_COUNT=124, NONE=-1;
     private static final String[] CATEGORIES={"All", "HUD", "Player", "Render", "Movement", "Cosmetics"};
     private static final HudFeatures[] OVERLAYS=HudFeatures.values();
@@ -22,6 +22,7 @@ public final class HudMenu {
         default void setBlurIntensity(float value) { }
         default boolean sprint() { return false; }
         default boolean fullBright() { return false; }
+        default boolean removeFog() { return false; }
         default boolean worldClock() { return false; }
         default boolean ownNameTag() { return false; }
         default boolean menuAnimations() { return true; }
@@ -45,6 +46,7 @@ public final class HudMenu {
         features.add(new Feature("other_cosmetics","Cosmetics",OTHER_COSMETICS,-1));
         features.add(new Feature("menu_animations","Render",MENU_ANIMATIONS,-1));
         features.add(new Feature("own_name_tag","Player",OWN_NAME_TAG,-1));
+        features.add(new Feature("remove_fog","Render",REMOVE_FOG,-1));
         FEATURES=features.toArray(Feature[]::new);
     }
     public static int toggleAction(int overlay) { return overlay<5?overlay*3:25+(overlay-5)*3; }
@@ -210,6 +212,7 @@ public final class HudMenu {
             var matches=new ArrayList<Integer>(); String needle=query.toLowerCase(Locale.ROOT).trim();
             for(int i=0;i<FEATURES.length;i++) {
                 Feature f=FEATURES[i];
+                if(f.action==REMOVE_FOG&&!com.cubeon.client.hud.RemoveFog.available()) continue;
                 String label=latest==null?f.slot:latestLabel(f);
                 if((category==0||f.category.equals(CATEGORIES[category]))&&(needle.isEmpty()||(label+" "+f.slot+" "+f.category).toLowerCase(Locale.ROOT).contains(needle))) matches.add(i);
             }
@@ -239,7 +242,7 @@ public final class HudMenu {
         if(f.overlay>=0) return s.visible(f.overlay);
         return switch(f.action) { case SPRINT->s.sprint(); case HEALTH->s.health();
             case ANIMATIONS->s.animations(); case WING_DEPTH->s.wingDepth(); case OTHER_COSMETICS->s.otherCosmetics();
-            case CAMERA_BLUR->s.cameraBlur(); case FULL_BRIGHT->s.fullBright();
+            case CAMERA_BLUR->s.cameraBlur(); case FULL_BRIGHT->s.fullBright(); case REMOVE_FOG->s.removeFog();
             case MENU_ANIMATIONS->s.menuAnimations(); case OWN_NAME_TAG->s.ownNameTag(); default->false; };
     }
     public void render(ClientUi.Canvas canvas,int w,int h,int mx,int my,Settings s) {

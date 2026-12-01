@@ -12,7 +12,7 @@ FILES = (
     "cosmetics/CosmeticAnimation.java", "cosmetics/WingAction.java",
     "emotes/EmotePose.java", "emotes/EmoteState.java", "emotes/EmoteFavorites.java",
     "emotes/EmoteRoom.java", "cosmetics/CosmeticSelection.java", "cosmetics/RemoteCosmetics.java",
-    "hud/CubeonHudConfig.java", "hud/FullBright.java",
+    "hud/CubeonHudConfig.java", "hud/FullBright.java", "hud/RemoveFog.java",
     "ui/ClientTheme.java", "ui/ClientUi.java", "ui/MenuUi.java", "ui/HudIcon.java",
     "ui/HudMenu.java", "ui/ThemeMenu.java", "ui/HudEditorChrome.java", "ui/FriendsPanel.java",
     "emotes/EmoteWheel.java",
