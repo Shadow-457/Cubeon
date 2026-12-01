@@ -8,8 +8,9 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+import random
 
-from PIL import Image, ImageDraw, ImageChops, ImageFilter
+from PIL import Image, ImageDraw, ImageChops, ImageFilter, ImageFont
 import gen_cosmetics as art
 
 ROOT = Path(art.ROOT)
@@ -412,6 +413,66 @@ def butterfly_aura():
         for side in (-1,1):
             aura.box((cx+side*.25,cy-1.25,cz),(.125,.5,.125),'#385f7d',motion="orbit",pivot=(cx,cy,cz))
     return aura.item()
+
+
+MATH_GLYPH_FALLBACKS = {
+    "∑": ("#######", ".#....#", "..#....", "...#...", "..#....", ".#....#", "#######"),
+    "∂": (".###.", "....#", "....#", ".####", "#...#", "#...#", ".###."),
+}
+
+
+def math_glyph(symbol, font):
+    # Enchant particles use an 8×8 white pixel sprite. Fill the missing math
+    # symbols in the same grid as our bundled Minecraftia letters and digits.
+    rows = MATH_GLYPH_FALLBACKS.get(symbol)
+    if rows:
+        glyph = Image.frombytes("L", (len(rows[0]), len(rows)),
+                                bytes(255 if pixel == "#" else 0 for row in rows for pixel in row))
+    else:
+        left, top, right, bottom = font.getbbox(symbol)
+        bitmap = Image.new("1", (right - left, bottom - top))
+        ImageDraw.Draw(bitmap).text((-left, -top), symbol, font=font, fill=1)
+        glyph = bitmap.crop(bitmap.getbbox()).convert("L")
+    mask = Image.new("L", (8, 8))
+    mask.paste(glyph, ((mask.width - glyph.width) // 2, (mask.height - glyph.height) // 2))
+    image = Image.new("RGBA", mask.size, "white")
+    image.putalpha(mask)
+    return image
+
+
+MATH_AURA_GLYPHS = 108
+
+
+def math_aura():
+    aura = Model("aura", "math", "Math Aura",
+        "A loose cloud of tiny glowing digits and symbols drifts around you, then gathers in a halo above your head every minute.")
+    font = ImageFont.truetype(str(ROOT / "assets/fonts/Minecraftia-Regular.ttf"), 8)
+    glyphs = {symbol: math_glyph(symbol, font) for symbol in "πθφƒFεΣΔ∫∞√∑±0123456789≠∂ωλδµ≈≤≥×÷"}
+    randomizer = random.Random(417)
+    symbols = list(glyphs)
+    while len(symbols) < MATH_AURA_GLYPHS:
+        symbols.append(randomizer.choice(sorted(glyphs)))
+    randomizer.shuffle(symbols)
+    pivots = []
+    for symbol in symbols:
+        # Every glyph draws its own azimuth, distance and height; no radius or
+        # height track is shared with a neighbour, so the cloud never resolves
+        # into bands, rings or columns around the player.
+        for _ in range(16):
+            angle = randomizer.uniform(0, math.tau)
+            radius = randomizer.uniform(10.5, 18.5)
+            x = round(radius * math.cos(angle), 4)
+            z = round(radius * math.sin(angle), 4)
+            y = round(randomizer.uniform(-11.5, 21.5), 4)
+            if all(math.dist((x, y, z), other) >= 2.4 for other in pivots):
+                break
+        pivots.append((x, y, z))
+        # Enchant-style sprites stay small enough to read as drifting particles.
+        texels = randomizer.choice((20, 24, 24, 16))
+        glyph = glyphs[symbol].resize((texels, texels), Image.Resampling.NEAREST)
+        half = texels / 32
+        aura.panel(glyph, (x - half, y - half, z - .0625), motion="orbit", pivot=(x, y, z))
+    return {**aura.item(), "orbital_burst": True, "head_gather": True}
 
 
 def fire_aura():
@@ -998,7 +1059,7 @@ def footwear():
 
 def generate(folder=None):
     folder=Path(folder) if folder else ROOT/"cosmetics"
-    items=[*wings(),*pets(),*headwear(),*footwear(),fire_aura()]
+    items=[*wings(),*pets(),*headwear(),*footwear(),fire_aura(),math_aura()]
     for item in items:
         directory=folder/{"back":"wings","shoulder":"pets","head":"head","feet":"feet","aura":"auras"}[item["slot"]]
         if item["slot"] != "aura":
@@ -1011,15 +1072,18 @@ def generate(folder=None):
         model=dict(slot=item["slot"],texture=texture,tex_w=image.width,tex_h=image.height,
                    boxes=boxes,feathers=item.get("feathers",[]),wing_flare=item.get("wing_flare",False),
                    separate_feathers=item.get("separate_feathers",False))
-        if item.get("orbital_burst"):
-            model["orbital_burst"]=True
+        for field in ("orbital_burst", "head_gather"):
+            if item.get(field):
+                model[field] = True
         from cubeon.cosmetic_packages import normalize_wing_attachment
         model=normalize_wing_attachment(model)
         glow=glow_texture(image,key)
         if glow is not None:
-            name=key+"_glow.png"
-            glow.save(directory/name,optimize=True)
-            model["emissive_texture"]=name
+            glow_name = texture
+            if glow is not image:
+                glow_name = key + "_glow.png"
+                glow.save(directory / glow_name, optimize=True)
+            model["emissive_texture"] = glow_name
         recipe=dict(id="cubeon-"+key,name=item["name"],description=item["blurb"],model=model)
         (directory/(key+".json")).write_text(json.dumps(recipe,indent=2)+"\n")
     print(f"Generated {len(items)} original cosmetics in {folder}. Validate and publish with publish-cosmetics.sh.")
@@ -1027,6 +1091,8 @@ def generate(folder=None):
 
 
 def glow_texture(image,key):
+    if key == "math":
+        return image
     modes={"ivory-tide":"white","cloud-fan":"white","cloudlet-headwings":"white",
            "obsidian-seraph":"gold","amethyst-fae":"violet","glacial-morpho":"blue",
            "crimson-archfiend":"red","sunward-halo":"gold","dawnflare-halo":"gold",

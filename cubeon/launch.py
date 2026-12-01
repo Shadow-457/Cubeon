@@ -1655,6 +1655,15 @@ def _spawn_game(command, game_dir, version_id, username, mc_version, loader, *,
     """Shared detached process/log/liveness lifecycle for Java and native games."""
     session_id = uuid.uuid4().hex
     set_active_game_dir(game_dir)
+    # Partner servers lead this instance's multiplayer list on every launch,
+    # so deleting one in game only hides it until the next Play. Listing the
+    # servers must never stop a launch: a read-only or corrupt file is logged.
+    try:
+        from . import partner_servers
+        partner_servers.ensure_game_dir(game_dir)
+    except Exception as error:
+        logging.getLogger(__name__).warning("partner servers not pinned: %s",
+                                            type(error).__name__)
 
     log_path = os.path.join(CUBEON_HOME, f"game-{session_id}.log")
     try:

@@ -4,7 +4,7 @@ Cosmetics exist twice on purpose: the launcher reads ``assets/cosmetics`` and
 the Cubeon Client reads its own copy from the mod jar. One generator writes
 both, and this test is what keeps that promise honest. It checks:
 
-* the catalogue's shape (43 items and a reserved empty aura slot, unique ids, valid boxes);
+* the catalogue's shape (44 items, unique ids, valid boxes);
 * the atlas layout and every preview quad, including the mirrored wing;
 * that the wing's cut-out silhouette has real thickness on its edges, so it
   cannot render as a flat plank;
@@ -83,12 +83,37 @@ def test_catalog():
     every = cosmetics.items()
     shoulder = cosmetics.items("shoulder")
     back = cosmetics.items("back")
-    check("43 cosmetics", len(every) == 43, str(len(every)))
+    check("44 cosmetics", len(every) == 44, str(len(every)))
     check("13 shoulder items", len(shoulder) == 13, str(len(shoulder)))
     check("15 back items", len(back) == 15, str(len(back)))
     check("every item is in one slot", sum(len(cosmetics.items(s)) for s in cosmetics.SLOTS) == len(every))
-    for slot, count in {"face": 4, "head": 1, "waist": 3, "hand": 3, "trail": 2, "aura": 2}.items():
+    for slot, count in {"face": 4, "head": 1, "waist": 3, "hand": 3, "trail": 2, "aura": 3}.items():
         check(f"{count} {slot} cosmetics", len(cosmetics.items(slot)) == count)
+
+    aura = cosmetics.get("aura_math")
+    check("Math Aura is selectable with a head-gather motion", aura is not None
+          and aura["slot"] == "aura" and aura.get("orbital_burst") is True
+          and aura.get("head_gather") is True and len(aura["boxes"]) == 108)
+    if aura is not None:
+        atlas = cosmetics.texture(aura)
+        masks = set()
+        for box in aura["boxes"]:
+            x, y, width, height = cosmetics.face_rects(box)["front"]
+            mask = atlas.crop((x, y, x + width, y + height)).getchannel("A")
+            masks.add(mask.resize((8, 8), Image.Resampling.NEAREST).tobytes())
+        check("Math Aura has 34 distinct glyphs in one emissive atlas", len(masks) == 34
+              and aura["emissive_texture"] == aura["texture"])
+        check("Math Aura scatters small glyphs across the height of the player",
+              {box["size"][0] for box in aura["boxes"]} == {1, 1.25, 1.5}
+              and len({round(box["pivot"][1]) for box in aura["boxes"]}) >= 24)
+        check("Math Aura gives every glyph its own scattered spot",
+              len({tuple(box["pivot"]) for box in aura["boxes"]}) == 108
+              and len({round((box["pivot"][0] ** 2 + box["pivot"][2] ** 2) ** .5)
+                       for box in aura["boxes"]}) >= 6)
+        pixels = atlas.tobytes()
+        check("Math Aura uses white enchantment-style pixels",
+              all(pixels[i + 3] == 0 or pixels[i:i + 4] == b"\xff" * 4
+                  for i in range(0, len(pixels), 4)))
 
     ids = [item["id"] for item in every]
     textures = [item["texture"] for item in every]
@@ -275,8 +300,8 @@ def test_wing_thickness():
     for item in cosmetics.items():
         sheet = cosmetics.texture(item)
         for index, box in enumerate(item["boxes"]):
-            if item["id"] == "aura_butterfly" and box.get("faces") == ["front", "back"]:
-                continue  # Deliberate alpha-cutout wings; separately validated.
+            if item["slot"] == "aura" and box.get("faces") == ["front", "back"]:
+                continue  # Deliberate two-sided alpha-cutout panels.
             for face, (x, y, w, h) in cosmetics.face_rects(box).items():
                 tile = sheet.crop((x, y, x + w, y + h))
                 if tile.getchannel("A").getextrema() != (255, 255):

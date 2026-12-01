@@ -116,12 +116,13 @@ public final class CosmeticCatalog {
         public final String emissiveTexture;
         public final boolean floatingHead;
         public final boolean orbitalBurst;
+        public final boolean headGather;
         public final List<OrbitRig> orbitRigs;
 
         Item(String id, String slot, String name, String texture,
              int texWidth, int texHeight, List<Box> boxes, List<Feather> feathers,
              boolean wingFlare, boolean separateFeathers, Item flatVariant,
-             String emissiveTexture, boolean orbitalBurst) {
+             String emissiveTexture, boolean orbitalBurst, boolean headGather) {
             this.id = id;
             this.slot = slot;
             this.name = name;
@@ -135,6 +136,7 @@ public final class CosmeticCatalog {
             this.flatVariant = flatVariant;
             this.emissiveTexture = emissiveTexture;
             this.orbitalBurst = orbitalBurst && "aura".equals(slot);
+            this.headGather = this.orbitalBurst && headGather;
             floatingHead = "head".equals(slot) && boxes.stream().anyMatch(box -> "float".equals(box.motion));
             var rigs = new ArrayList<OrbitRig>();
             if ("aura_butterfly".equals(id) || this.orbitalBurst) {
@@ -265,7 +267,8 @@ public final class CosmeticCatalog {
             return new Item(id, slot, Json.str(raw, "name", id), texture,
                     texWidth, texHeight, boxes, feathers, Json.bool(raw, "wing_flare", true),
                     Json.bool(raw, "separate_feathers", false), flat,
-                    Json.str(raw, "emissive_texture", null), Json.bool(raw, "orbital_burst", false));
+                    Json.str(raw, "emissive_texture", null), Json.bool(raw, "orbital_burst", false),
+                    Json.bool(raw, "head_gather", false));
         }
 
         private static Box parseBox(Object raw) {

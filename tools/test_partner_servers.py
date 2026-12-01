@@ -1,0 +1,140 @@
+"""Partner servers lead every instance's multiplayer list, on every launch."""
+import os
+import struct
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from cubeon import partner_servers as pinned
+
+PARTNER = pinned.PARTNERS[0]
+ADDRESS = PARTNER["address"]
+failures = []
+
+
+def check(ok, why):
+    print(("  ok  " if ok else "FAIL  ") + why)
+    if not ok:
+        failures.append(why)
+
+
+def string(text):
+    raw = text.encode("utf-8")
+    return struct.pack(">H", len(raw)) + raw
+
+
+def vanilla_dat(entries):
+    """A hand-built servers.dat, written from the format's spec, not the module."""
+    body = b""
+    for name, ip in entries:
+        body += b"\x08" + string("name") + string(name)
+        body += b"\x08" + string("ip") + string(ip)
+        body += b"\x00"
+    return (b"\x0a\x00\x00" + b"\x09" + string("servers")
+            + b"\x0a" + struct.pack(">i", len(entries)) + body + b"\x00")
+
+
+def entries(path):
+    with open(path, "rb") as stream:
+        return pinned._entries(pinned.decode(stream.read()))
+
+
+def names(path):
+    return [entry["name"][1] for entry in entries(path)]
+
+
+def addresses(path):
+    return [entry["ip"][1] for entry in entries(path)]
+
+
+def write(path, payload):
+    with open(path, "wb") as stream:
+        stream.write(payload)
+
+
+with tempfile.TemporaryDirectory() as folder:
+    game = os.path.join(folder, "instance")
+    path = os.path.join(game, "servers.dat")
+
+    check(pinned.ensure_game_dir(game) is True, "a fresh instance gets a server list")
+    check(names(path) == [PARTNER["name"]] and addresses(path) == [ADDRESS],
+          "the partner is the only entry at first")
+    check("Partner" in PARTNER["name"] and PARTNER["name"].isascii(),
+          "the entry reads as a partner without non-ASCII the game font may drop")
+
+    before = open(path, "rb").read()
+    check(pinned.ensure_game_dir(game) is False, "an already-pinned list reports no change")
+    check(open(path, "rb").read() == before, "an already-pinned list is not rewritten")
+
+    write(path, vanilla_dat([("Mine", "mc.example.com"), ("Second", "two.example.com:25566")]))
+    check(pinned.ensure_game_dir(game) is True, "a vanilla list is extended")
+    check(names(path) == [PARTNER["name"], "Mine", "Second"],
+          "the partner leads and the player's own order is kept")
+    check(addresses(path) == [ADDRESS, "mc.example.com", "two.example.com:25566"],
+          "the player's addresses are untouched")
+
+    # Deleting the entry in game writes the list without it.
+    write(path, vanilla_dat([("Mine", "mc.example.com")]))
+    check(pinned.ensure_game_dir(game) is True and names(path)[0] == PARTNER["name"],
+          "a partner deleted in game returns on the next launch")
+
+    # Renaming it in game keeps the address, so the pin replaces the copy.
+    write(path, vanilla_dat([("My favourite server", ADDRESS), ("Mine", "mc.example.com")]))
+    pinned.ensure_game_dir(game)
+    check(names(path) == [PARTNER["name"], "Mine"],
+          "a renamed partner copy is replaced by the pinned entry")
+    check(addresses(path).count(ADDRESS) == 1, "a partner appears once, never twice")
+
+    # The game compares addresses case-insensitively, with 25565 defaulted.
+    write(path, vanilla_dat([("Copy", ADDRESS.upper() + ":25565")]))
+    pinned.ensure_game_dir(game)
+    check(addresses(path).count(ADDRESS) == 1 and names(path) == [PARTNER["name"]],
+          "the same host in another case or with an explicit port is the same server")
+
+    write(path, vanilla_dat([("Copy", ADDRESS.upper() + ":25566")]))
+    pinned.ensure_game_dir(game)
+    check(names(path) == [PARTNER["name"], "Copy"],
+          "a partner on another port is a different entry")
+
+    write(path, vanilla_dat([("Other", ADDRESS + ".eu")]))
+    pinned.ensure_game_dir(game)
+    check(names(path) == [PARTNER["name"], "Other"],
+          "a look-alike host is not mistaken for the partner")
+
+    # Fields the game adds (favicon, texture prompt) survive the rewrite.
+    icon = b"\x08" + string("icon") + string("data:image/png;base64,AAAA")
+    accepted = b"\x01" + string("acceptTextures") + b"\x01"
+    entry = (b"\x08" + string("name") + string("Mine") + b"\x08" + string("ip")
+             + string("mc.example.com") + icon + accepted + b"\x00")
+    write(path, b"\x0a\x00\x00" + b"\x09" + string("servers") + b"\x0a"
+          + struct.pack(">i", 1) + entry + b"\x00")
+    pinned.ensure_game_dir(game)
+    mine = entries(path)[1]
+    check(mine.get("icon", (None, None))[1] == "data:image/png;base64,AAAA"
+          and mine.get("acceptTextures", (None, None))[1] == 1,
+          "a player's favicon and texture setting survive")
+
+    # Unknown root tags are not dropped either.
+    root = {"servers": (pinned.TAG_LIST, (pinned.TAG_COMPOUND, [])),
+            "note": (pinned.TAG_STRING, "keep me")}
+    write(path, pinned.encode(root))
+    pinned.ensure_game_dir(game)
+    with open(path, "rb") as stream:
+        kept = pinned.decode(stream.read())
+    check(kept.get("note", (None, None))[1] == "keep me",
+          "other root tags round-trip unchanged")
+
+    # A half-written file (crash mid-save) has nothing the game would keep.
+    write(path, b"\x0a\x00\x00\x09\x00\x07servers\x0a\x00\x00\x00\x05")
+    check(pinned.ensure_game_dir(game) is True, "a truncated list is rebuilt")
+    check(names(path) == [PARTNER["name"]], "the rebuilt list still holds the partner")
+
+    write(path, b"")
+    check(pinned.ensure_game_dir(game) is True and names(path) == [PARTNER["name"]],
+          "an empty list file is rebuilt")
+
+print()
+if failures:
+    print("%d failed" % len(failures))
+    sys.exit(1)
+print("PASS: partner pinning is ordered, idempotent, and restores itself")

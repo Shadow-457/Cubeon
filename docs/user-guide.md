@@ -567,6 +567,12 @@ Local server hosting runs on your computer. Built-in public tunnels and
 automatic internet world sharing are no longer supported. Players outside
 your local network need a separately configured, reachable server address.
 
+Cubeon's partner server leads the in-game server list of every instance: each
+Play writes **LostSMP (Partner)** (`lostsmps4.playwithbao.com`) before Minecraft
+starts, so it is there on every instance and comes back on your next Play if you
+delete it in game. It cannot be removed from the list permanently. Your own
+servers keep their order, names, favicons and texture setting.
+
 ## Launcher settings
 
 Settings has separate **Account**, **Game**, **Performance**, **Appearance**, **Theme**,

@@ -225,6 +225,16 @@ Consecutive ribbons turn in opposite directions and gently drift farther from
 the player before returning to their authored clearance. The upper ribbons rise
 and the lower ribbons start by drifting down. Older clients can load the same
 geometry with their existing animation.
+
+Math Aura adds `head_gather: true` to an orbital aura. Its `orbit` boxes use one
+pivot per glyph. Every glyph draws its own azimuth, distance and height from one
+seeded scatter (no shared band, ring or helix), so the cloud stays loose instead
+of lining up. The glyphs drift at varied speeds, then gather above the head for
+five seconds once per minute; the gathered halo uses irrational per-index
+strides rather than sinusoids of the golden phase, which aliased into flat rings. The white 8×8 glyphs use
+the same atlas for the base and glow. The existing Cosmetic motion setting
+controls the effect.
+
 An optional `emissive_texture` PNG marks luminous pixels with opaque colour and
 leaves other pixels transparent. It must match the base atlas dimensions and UV
 layout. The client renders most glow masks over the same animated geometry.

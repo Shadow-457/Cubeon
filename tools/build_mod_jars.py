@@ -55,6 +55,11 @@ LOGO_ASSETS = {
     "assets/cubeon-client/textures/gui/startup-logo.png": Path(ROOT, "assets/icon_32.png"),
 }
 STARTUP_LOGO_PIXELS = "assets/cubeon-client/textures/gui/startup-logo.argb"
+VERIFIED_COSMETIC_TEXTURES = (
+    *(f"back_{wing}_wings{size}.png" for wing in ("ember", "frost", "leaf", "void", "aurora")
+      for size in ("", "_small", "_flat")),
+    "aura_math.png",
+)
 
 
 def startup_logo_pixels():
@@ -457,12 +462,10 @@ def verify(jar_path, bracket=None, *, allow_retained_release=False):
         catalog_entry = "assets/cubeon-client/cosmetics/catalog.json"
         if jar.read(catalog_entry) != Path(os.path.join(ROOT, "assets/cosmetics/catalog.json")).read_bytes():
             return "cosmetics catalogue is stale"
-        names = ["back_" + wing + "_wings" + size + ".png"
-                 for wing in ("ember", "frost", "leaf", "void", "aurora") for size in ("", "_small", "_flat")]
-        for name in names:
+        for name in VERIFIED_COSMETIC_TEXTURES:
             entry = "assets/cubeon-client/textures/cosmetics/" + name
             if entry not in jar.namelist() or jar.read(entry) != Path(os.path.join(ROOT, "assets/cosmetics", name)).read_bytes():
-                return "wing texture is missing or stale: " + name
+                return "cosmetic texture is missing or stale: " + name
         if b"cameraMotionBlur" not in jar.read("com/cubeon/client/hud/CubeonHudConfig.class"):
             return "camera blur setting is missing"
         if b"cameraBlurIntensity" not in jar.read("com/cubeon/client/hud/CubeonHudConfig.class"):

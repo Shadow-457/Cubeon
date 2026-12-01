@@ -34,7 +34,8 @@ _sandbox_home.isolate()
 
 from cubeon import cubeonfriends  # noqa: E402
 from build_mod_jars import (  # noqa: E402
-    REQUIRED_ENTRIES, STARTUP_LOGO_PIXELS, removed_feature_entries, startup_logo_pixels, verify,
+    REQUIRED_ENTRIES, STARTUP_LOGO_PIXELS, VERIFIED_COSMETIC_TEXTURES,
+    removed_feature_entries, startup_logo_pixels, verify,
 )
 
 MOD = os.path.join(ROOT, "mod")
@@ -443,9 +444,7 @@ def test_removed_effect_guard():
             entries["com/cubeon/client/hud/CubeonHudKeybinds.class"] = b"wing_flare"
             entries["com/cubeon/client/hud/CubeonHudConfig.class"] = b"wingDepth fullBright cameraMotionBlur cameraBlurIntensity"
             entries["assets/cubeon-client/cosmetics/catalog.json"] = Path(ROOT, "assets/cosmetics/catalog.json").read_bytes()
-            names = ["back_" + wing + "_wings" + size + ".png"
-                     for wing in ("ember", "frost", "leaf", "void", "aurora") for size in ("", "_small", "_flat")]
-            for name in names:
+            for name in VERIFIED_COSMETIC_TEXTURES:
                 entries["assets/cubeon-client/textures/cosmetics/" + name] = Path(ROOT, "assets/cosmetics", name).read_bytes()
             for entry in ("assets/cubeon-client/icon.png", "assets/cubeon-client/font/cubeon_client.json",
                           "assets/cubeon-client/textures/font/cubeon_client.png",
@@ -471,11 +470,12 @@ def test_removed_effect_guard():
             ("assets/cubeon-client/textures/cosmetics/back_ember_wings.png", b"old_texture", "texture is missing or stale"),
             ("assets/cubeon-client/textures/cosmetics/back_ember_wings_small.png", b"old_texture", "texture is missing or stale"),
             ("assets/cubeon-client/textures/cosmetics/back_ember_wings_flat.png", b"old_texture", "texture is missing or stale"),
+            ("assets/cubeon-client/textures/cosmetics/aura_math.png", b"old_texture", "texture is missing or stale"),
             ("com/cubeon/client/hud/CubeonHudConfig.class", b"old_config", "3D wing setting is missing"),
         ):
             write({entry: data})
             error = verify(path)
-            ok(error is not None and why in error, f"verification rejects stale dragon wing entry {entry}")
+            ok(error is not None and why in error, f"verification rejects stale client archive entry {entry}")
         cases = (
             ("com/cubeon/client/mixin/CustomReticleMixin.class", b"fixture"),
             ("com/cubeon/client/hud/ExtraHud$MapRun.class", b"fixture"),

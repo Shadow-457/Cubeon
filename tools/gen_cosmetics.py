@@ -1206,8 +1206,8 @@ def render_item(item):
 
 
 def generated_items():
-    from gen_store_collection import butterfly_aura, fire_aura
-    return [*ITEMS, butterfly_aura(), fire_aura()]
+    from gen_store_collection import butterfly_aura, fire_aura, math_aura
+    return [*ITEMS, butterfly_aura(), fire_aura(), math_aura()]
 
 
 def main():
@@ -1221,6 +1221,7 @@ def main():
 
     catalog = {"version": 1, "anchors": ANCHORS, "items": []}
     from gen_store_collection import glow_texture
+    glow_keys = {"aura_butterfly": "morpho-orbit", "aura_fire-aura": "fire-aura", "aura_math": "math"}
     for item in generated_items():
         image, boxes = render_item(item)
         name = item["id"] + ".png"
@@ -1239,22 +1240,17 @@ def main():
             **({"wing_flare": item["wing_flare"]} if "wing_flare" in item else {}),
             **({"separate_feathers": True} if item.get("separate_feathers") else {}),
         }
-        if item["id"] == "aura_butterfly":
-            glow = glow_texture(image, "morpho-orbit")
-            if glow is not None:
+        glow = glow_texture(image, glow_keys.get(item["id"]))
+        if glow is not None:
+            glow_name = name
+            if glow is not image:
                 glow_name = item["id"] + "_glow.png"
                 for folder in (LAUNCHER_DIR, MOD_TEXTURE_DIR):
                     glow.save(os.path.join(folder, glow_name), optimize=True)
-                entry["emissive_texture"] = glow_name
-        if item["id"] == "aura_fire-aura":
-            glow = glow_texture(image, "fire-aura")
-            if glow is not None:
-                glow_name = item["id"] + "_glow.png"
-                for folder in (LAUNCHER_DIR, MOD_TEXTURE_DIR):
-                    glow.save(os.path.join(folder, glow_name), optimize=True)
-                entry["emissive_texture"] = glow_name
-            if item.get("orbital_burst"):
-                entry["orbital_burst"] = True
+            entry["emissive_texture"] = glow_name
+        for field in ("orbital_burst", "head_gather"):
+            if item.get(field):
+                entry[field] = True
         if item.get("_flat"):
             flat_image, flat_boxes = render_item(item["_flat"])
             flat_name = item["id"] + "_flat.png"

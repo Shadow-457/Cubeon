@@ -154,6 +154,17 @@ class Packages(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Preview pitch"):
             publisher.prepare_model(recipe, "aura")
 
+    def test_head_gather_survives_an_aura_package(self):
+        recipe = self.folder / "auras/math.json"
+        recipe.write_text(json.dumps(dict(id="test-math-aura", name="Math Aura", based_on="aura_math")))
+        prepared = publisher.prepare_model(recipe, "aura")
+        package = packages.read(base64.b64decode(prepared[4]))
+        self.assertIs(package["item"]["head_gather"], True)
+        self.assertEqual(package["item"]["boxes"], cosmetics.get("aura_math")["boxes"])
+        package["item"]["orbital_burst"] = False
+        with self.assertRaisesRegex(ValueError, "Head gathering requires an aura"):
+            packages.validate(package)
+
     def test_butterfly_aura_reuses_bundled_art_and_roundtrips_to_aura_slot(self):
         recipe = self.folder / 'auras/butterfly.json'
         recipe.write_text(json.dumps(dict(id='test-butterfly-aura', name='Butterfly Aura', based_on='aura_butterfly')))

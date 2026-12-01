@@ -100,6 +100,9 @@ def validate(package):
                 raise ValueError("Model texture dimensions do not match its PNG.")
         if "orbital_burst" in entry and (slot != "aura" or type(entry["orbital_burst"]) is not bool):
             raise ValueError("Only auras can opt into an orbital burst.")
+        if "head_gather" in entry and (slot != "aura" or type(entry["head_gather"]) is not bool
+                                       or entry["head_gather"] and entry.get("orbital_burst") is not True):
+            raise ValueError("Head gathering requires an aura with an orbital burst.")
         glow = entry.get("emissive_texture")
         if glow is not None:
             if not isinstance(glow,str) or not _NAME.fullmatch(glow) or glow not in decoded:

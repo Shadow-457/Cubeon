@@ -9,6 +9,7 @@ import java.util.concurrent.ThreadLocalRandom;
 public final class CosmeticAnimation {
     private static final float TAU = (float) (Math.PI * 2);
     private static final float AURA_LAP_SECONDS = 5f;
+    private static final float HEAD_GATHER_INTERVAL_SECONDS = 60f;
     private CosmeticAnimation() { }
 
     /** Seconds come from interpolated entity age, so pause freezes animation. */
@@ -71,12 +72,16 @@ public final class CosmeticAnimation {
                 orbitalAura = null;
                 return null;
             }
-            if (item != orbitalAura || time < previous || time >= nextAuraLap + AURA_LAP_SECONDS) {
+            if (item != orbitalAura || time < previous
+                    || (!item.headGather && time >= nextAuraLap + AURA_LAP_SECONDS)) {
                 orbitalAura = item;
-                nextAuraLap = time + 45 + 30 * ThreadLocalRandom.current().nextFloat();
+                nextAuraLap = time + (item.headGather ? HEAD_GATHER_INTERVAL_SECONDS
+                        : 45 + 30 * ThreadLocalRandom.current().nextFloat());
             }
-            float progress = (time - nextAuraLap) / AURA_LAP_SECONDS;
-            return progress > 0 ? new AuraLap(progress) : null;
+            float elapsed = time - nextAuraLap;
+            if (item.headGather) elapsed %= HEAD_GATHER_INTERVAL_SECONDS;
+            float progress = elapsed / AURA_LAP_SECONDS;
+            return progress > 0 && progress < 1 ? new AuraLap(progress, item.headGather) : null;
         }
 
         /** Null denotes the cached rest pose; no Frame or transforms are allocated. */
@@ -167,9 +172,13 @@ public final class CosmeticAnimation {
             spiralPoses = rigs == 0 || !item.orbitalBurst ? null : new SpiralPose[rigs];
             if (orbitPoses != null)
                 for (int i = 0; i < orbitPoses.length; i++) orbitPoses[i] = new OrbitPose(time, i);
-            if (spiralPoses != null)
-                for (int i = 0; i < spiralPoses.length; i++)
-                    spiralPoses[i] = new SpiralPose(time, i, item.orbitRigs.get(i));
+            if (spiralPoses != null) {
+                for (int i = 0; i < spiralPoses.length; i++) {
+                    var pivot = item.orbitRigs.get(i);
+                    spiralPoses[i] = item.headGather ? SpiralPose.glyph(time, i, pivot, auraLap)
+                            : new SpiralPose(time, i, pivot);
+                }
+            }
             feathers = new float[item.feathers.size() * 3];
             float action = item.wingFlare && Float.isFinite(dragon) && dragon >= 0 && dragon < WingAction.DURATION
                     ? smooth(dragon / .35f) * smooth((WingAction.DURATION - dragon) / .65f) : 0;
@@ -208,9 +217,18 @@ public final class CosmeticAnimation {
     /** Rush through the middle of the lap and coast back into the idle pose. */
     private static final class AuraLap {
         final LapOrb left, right;
+        final float progress, surge;
 
-        AuraLap(float progress) {
+        AuraLap(float progress, boolean headGather) {
+            this.progress = progress;
             float eased = smooth(progress);
+            if (headGather) {
+                // Two extra revolutions end on the uninterrupted idle phase.
+                surge = TAU * 2 * eased;
+                left = right = null;
+                return;
+            }
+            surge = 0;
             float angle = TAU * (.32f * eased + .68f * smooth(eased));
             float pulse = sin(progress * TAU / 2);
             pulse *= pulse;
@@ -236,10 +254,12 @@ public final class CosmeticAnimation {
 
     /** Adjacent spirals counter-rotate and drift between heights without a reset. */
     private static final class SpiralPose {
-        final Transform turn;
-        final float lift, radialOffset;
+        final Transform turn, facing;
+        final float lift, radialOffset, scale;
 
         SpiralPose(float seconds, int rig, CosmeticCatalog.OrbitRig pivot) {
+            facing = null;
+            scale = 1;
             int band = rig % 4;
             float direction = (band & 1) == 0 ? 1 : -1;
             float azimuth = seconds * (.52f + band * .035f);
@@ -251,6 +271,37 @@ public final class CosmeticAnimation {
             float radius = (float) Math.hypot(pivot.x, pivot.z);
             radialOffset = 3.2f * drift * drift / Math.max(1, radius);
             turn = new Transform(0, direction * (azimuth % TAU + .12f * sin(azimuth)), 0, 1);
+        }
+
+        private SpiralPose(float yaw, float facingYaw, float lift, float radialOffset, float scale) {
+            turn = new Transform(0, yaw, 0, 1);
+            facing = new Transform(0, facingYaw, 0, 1);
+            this.lift = lift;
+            this.radialOffset = radialOffset;
+            this.scale = scale;
+        }
+
+        static SpiralPose glyph(float time, int index, CosmeticCatalog.OrbitRig pivot, AuraLap lap) {
+            float phase = index * 2.399963f;
+            float progress = lap == null ? 0 : lap.progress;
+            float lag = .04f * (1 + sin(phase));
+            float gather = smooth((progress - lag) / .32f) * smooth((1 - progress) / (.47f - lag));
+            float surge = lap == null ? 0 : lap.surge;
+            float speed = .55f + .19f * sin(phase * .73f);
+            float direction = (index & 1) == 0 ? 1 : -1;
+            float yaw = direction * (time * speed % TAU + surge);
+            float facing = (float) Math.atan2(pivot.x, pivot.z) + .12f * sin(time + phase);
+            float radius = (float) Math.hypot(pivot.x, pivot.z);
+            // Irrational strides scatter the halo through a volume. Sinusoids of
+            // the golden phase aliased (1.31 * 2.399963 ~= PI) and folded the
+            // gathered glyphs into two flat rings.
+            float cloudRadius = 2.8f + 4.6f * (index * .7548777f % 1);
+            float cloudHeight = -22.5f + 10f * (index * .5698403f % 1);
+            float bob = 1.2f * sin(time * 1.35f + phase);
+            float drift = .65f * sin(time * .92f - phase);
+            float lift = bob * (1 - gather) + (cloudHeight - pivot.y) * gather;
+            float radialShift = drift * (1 - gather) + (cloudRadius - radius) * gather;
+            return new SpiralPose(yaw, facing, lift, radialShift / Math.max(.1f, radius), 1 - .18f * gather);
         }
     }
 
@@ -378,6 +429,10 @@ public final class CosmeticAnimation {
                     }
                 }
                 if (spiral != null) {
+                    if (spiral.facing != null) {
+                        scaleAround(quad.pivotX, quad.pivotY, quad.pivotZ, spiral.scale);
+                        point(spiral.facing, quad.pivotX, quad.pivotY, quad.pivotZ);
+                    }
                     px += quad.pivotX * spiral.radialOffset;
                     pz += quad.pivotZ * spiral.radialOffset;
                     point(spiral.turn, 0, 0, 0);
@@ -415,8 +470,10 @@ public final class CosmeticAnimation {
             if (inner != null) normal(inner);
             if (pet) normal(frame.body);
             if (butterfly != null) normal(butterfly.bank);
-            if (spiral != null) normal(spiral.turn);
-            else if (orbiting) normal(butterfly == null ? frame.orbit : butterfly.orbit);
+            if (spiral != null) {
+                if (spiral.facing != null) normal(spiral.facing);
+                normal(spiral.turn);
+            } else if (orbiting) normal(butterfly == null ? frame.orbit : butterfly.orbit);
             if (lap != null) {
                 normal(lap.tumble);
                 normal(lap.sweep);

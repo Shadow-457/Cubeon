@@ -630,6 +630,7 @@ SUITES = [
     "test_rust_mods.py",
     "test_doctor_consent.py",
     "test_crash.py",
+    "test_partner_servers.py",
     "test_repository_hygiene.py",
 ]
 

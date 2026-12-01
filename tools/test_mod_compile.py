@@ -83,6 +83,7 @@ MOD_SOURCES = [
     "mod/src/main/java/com/cubeon/client/ui/HudMenu.java",
     "mod/src/main/java/com/cubeon/client/ui/HudIcon.java",
     "mod/src/main/java/com/cubeon/client/hud/HudFeatures.java",
+    "mod/src/main/java/com/cubeon/client/hud/RemoveFog.java",
     "mod/src/main/java/com/cubeon/client/ui/HudEditorChrome.java",
     "mod/src/main/java/com/cubeon/client/BadgeNames.java",
     "mod/src/main/java/com/cubeon/client/cosmetics/CosmeticCatalog.java",
@@ -993,6 +994,20 @@ STUBS = {
         public class GameProfile {
             public String getName() {
                 return "";
+            }
+        }
+        """,
+
+    # The HUD config loads through Fabric and Gson. RemoveFog only reads this flag.
+    "com/cubeon/client/hud/CubeonHudConfig.java": """
+        package com.cubeon.client.hud;
+
+        public final class CubeonHudConfig {
+            private static final CubeonHudConfig INSTANCE = new CubeonHudConfig();
+            public boolean removeFog;
+
+            public static CubeonHudConfig get() {
+                return INSTANCE;
             }
         }
         """,

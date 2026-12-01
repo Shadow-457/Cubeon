@@ -8,14 +8,8 @@
    Minecraft hotbar, and depth comes from one method only - the hard shadow -
    used everywhere instead of mixing shadow/blur/glow systems.
 
-   The one exception is the BACKDROP (2026-10-15): the page now sits on the
-   same generated image the launcher paints behind its own UI
-   (assets/bg/glass.jpg -> web/assets/glass.jpg, see tools/make_background.py),
-   and the large slabs above it are translucent so its quiet top-left glow
-   reads through. That is the only reason any rule here uses an rgba fill or
-   backdrop-filter - and the values are the launcher's own (cubeon/theme.py:
-   CARD_FILL is SURFACE at 55%). The backdrop itself is near-black, with no
-   readable detail behind the text, so contrast is unchanged.
+   The site uses a near-black backdrop at web/assets/glass.jpg. Translucent
+   panels let the glow in the upper-left corner show through.
 
    Minecraftia + Inter are self-hosted here (see licenses.html), so a
    visit to this site makes no third-party request at all and sets no

@@ -183,6 +183,55 @@ public class AnimationTest {
         pose.set(red, tracker.sample(301, 0, false, false, -1, aura).forItem(aura));
         near(pose.z[0], 5, "Re-enabling starts a fresh waiting period");
     }
+    static double angularStep(float[] from, float[] to, int vertex) {
+        float x = from[vertex], z = from[vertex + 2];
+        return Math.atan2(x * to[vertex + 2] - z * to[vertex], x * to[vertex] + z * to[vertex + 2]);
+    }
+    static void verifyMathAura(CosmeticCatalog.Catalog catalog) {
+        var item = catalog.orbitalAura("aura_math");
+        check(item != null && item.headGather && item.usesAuraFullbright() && catalog.auraUsesTorso(item.id),
+                "Math Aura uses the glowing torso orbit and head gather");
+        check(item.orbitRigs.size() == 108 && CosmeticGeometry.quads(item, 0).size() == 216,
+                "Each glyph has its own pivot and a lightweight double-sided plane");
+        var tracker = new CosmeticAnimation.Tracker();
+        tracker.sample(100, 0, false, false, -1, item);
+        float[] idle = points(item, tracker.sample(159.8f, 0, false, false, -1, item));
+        float[] idleNext = points(item, tracker.sample(159.9f, 0, false, false, -1, item));
+        check(difference(idleNext, points(item, CosmeticAnimation.sample(159.9f, 0, false))) < .001f,
+                "The gather starts after a minute of orbiting");
+        check(angularStep(idle, idleNext, 0) < 0 && angularStep(idle, idleNext, 24) > 0,
+                "Neighboring glyphs drift in opposite directions");
+        for (int minute = 0; minute < 2; minute++) {
+            float start = 160 + minute * 60;
+            var before = points(item, tracker.sample(start + 2.1f, 0, false, false, -1, item));
+            var halo = points(item, tracker.sample(start + 2.2f, 0, false, false, -1, item));
+            check(Math.abs(angularStep(before, halo, 0)) > 4 * Math.abs(angularStep(idle, idleNext, 0)),
+                    "The glyphs visibly accelerate into the halo");
+            for (int i = 0; i < halo.length; i += 3)
+                check(halo[i+1] < -11 && Math.hypot(halo[i], halo[i+2]) < 8.5,
+                        "Every glyph gathers in a small volume above the head");
+            var levels = new HashSet<Integer>();
+            var radii = new HashSet<Integer>();
+            for (int i = 0; i < halo.length; i += 24) {
+                float x = (halo[i] + halo[i+6]) / 2;
+                float y = (halo[i+1] + halo[i+7]) / 2;
+                float z = (halo[i+2] + halo[i+8]) / 2;
+                levels.add(Math.round(y));
+                radii.add((int) Math.round(Math.hypot(x, z)));
+            }
+            check(levels.size() >= 8 && radii.size() >= 5, "The gather scatters glyphs across heights and radii: "
+                    + levels.size() + " heights, " + radii.size() + " radii");
+            check(difference(halo, points(item, tracker.sample(start + 2.2f, 0, false, false, -1, item))) == 0,
+                    "Pausing holds the halo pose");
+            var last = points(item, tracker.sample(start + 4.999f, 0, false, false, -1, item));
+            var after = points(item, tracker.sample(start + 5, 0, false, false, -1, item));
+            check(difference(last, after) < .03f, "The gather returns without a visible jump");
+            check(difference(after, points(item, CosmeticAnimation.sample(start + 5, 0, false))) < .001f,
+                    "The scattered orbits resume on their original phase");
+        }
+        check(difference(points(item, null), points(item, tracker.disabled())) == 0,
+                "Disabling motion freezes the authored layout");
+    }
     static void verifyAuraSpiral() {
         var catalog = CosmeticCatalog.Catalog.parse("""
             {"items":[{"id":"store_spiral_fixture","slot":"aura","texture":"test.png",
@@ -559,6 +608,7 @@ public class AnimationTest {
         verifyFrames(catalog);
         verifyAmbientAnimations(catalog);
         verifyOrbitalAura();
+        verifyMathAura(catalog);
         verifyAuraSpiral();
         verifyAttachments(catalog.get("back_void_wings"));
         verifyTime(catalog.get("back_void_wings"));
