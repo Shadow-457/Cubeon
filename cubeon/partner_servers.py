@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 # The pinned list. `name` is what the game's server section shows next to the
 # address; `address` is the host[:port] the game connects to.
 PARTNERS = (
+    {"name": "FoundryTale (Partner)", "address": "foundrytale.cc.cd"},
     {"name": "LostSMP (Partner)", "address": "lostsmps4.playwithbao.com"},
 )
 

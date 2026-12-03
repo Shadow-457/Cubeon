@@ -1213,7 +1213,7 @@ def generated_items():
 def main():
     if "--store-collection" in sys.argv:
         from gen_store_collection import generate
-        generate()
+        generate(celestial_only="--celestial" in sys.argv)
         return
     os.makedirs(LAUNCHER_DIR, exist_ok=True)
     os.makedirs(MOD_TEXTURE_DIR, exist_ok=True)

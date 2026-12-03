@@ -143,14 +143,21 @@ public record Identifier(String path) {
     'net/minecraft/client/render/RenderLayer.java': '''
 package net.minecraft.client.render;
 import net.minecraft.util.Identifier;
-public record RenderLayer(Identifier texture) {
-    public static RenderLayer getEntityCutoutNoCull(Identifier texture) { return new RenderLayer(texture); }
+public record RenderLayer(Identifier texture, boolean translucent) {
+    public static RenderLayer getEntityCutoutNoCull(Identifier texture) { return new RenderLayer(texture, false); }
+    public static RenderLayer getEntityTranslucentEmissive(Identifier texture, boolean outline) {
+        if (outline) throw new AssertionError("The halo must not render an entity outline");
+        return new RenderLayer(texture, true);
+    }
 }''',
     'net/minecraft/client/render/RenderLayers.java': '''
 package net.minecraft.client.render;
 import net.minecraft.util.Identifier;
 public class RenderLayers {
-    public static RenderLayer entityCutoutNoCull(Identifier texture) { return new RenderLayer(texture); }
+    public static RenderLayer entityCutoutNoCull(Identifier texture) { return RenderLayer.getEntityCutoutNoCull(texture); }
+    public static RenderLayer entityTranslucentEmissive(Identifier texture, boolean outline) {
+        return RenderLayer.getEntityTranslucentEmissive(texture, outline);
+    }
 }''',
     'net/minecraft/client/render/OverlayTexture.java': '''
 package net.minecraft.client.render;
@@ -162,7 +169,7 @@ import net.minecraft.client.util.math.MatrixStack;
 import probe.Draws;
 public class VertexConsumer {
     public VertexConsumer vertex(MatrixStack.Entry entry, float x, float y, float z) { Draws.vertices++; Draws.points.add(entry.point(x, y, z)); return this; }
-    public VertexConsumer color(int r, int g, int b, int a) { return this; }
+    public VertexConsumer color(int r, int g, int b, int a) { Draws.alphas.add(a); return this; }
     public VertexConsumer texture(float u, float v) { return this; }
     public VertexConsumer overlay(int value) { return this; }
     public VertexConsumer light(int value) { Draws.lights.add(value); return this; }
@@ -173,7 +180,7 @@ package net.minecraft.client.render;
 import probe.Draws;
 public class VertexConsumerProvider {
     public VertexConsumer getBuffer(RenderLayer layer) {
-        Draws.textures.add(layer.texture().path()); return new VertexConsumer();
+        Draws.textures.add(layer.texture().path()); Draws.translucent.add(layer.translucent()); return new VertexConsumer();
     }
 }''',
     'net/minecraft/client/render/command/OrderedRenderCommandQueue.java': '''
@@ -182,15 +189,28 @@ import net.minecraft.client.render.*;
 import net.minecraft.client.util.math.MatrixStack;
 import probe.Draws;
 public class OrderedRenderCommandQueue {
+    private int order;
+    public OrderedRenderCommandQueue getBatchingQueue(int order) {
+        var batch = new OrderedRenderCommandQueue();
+        batch.order = order;
+        return batch;
+    }
     public interface Geometry { void draw(MatrixStack.Entry entry, VertexConsumer consumer); }
     public void submitCustom(MatrixStack matrices, RenderLayer layer, Geometry geometry) {
-        Draws.textures.add(layer.texture().path()); geometry.draw(matrices.peek(), new VertexConsumer());
+        Draws.orders.add(order);
+        Draws.textures.add(layer.texture().path()); Draws.translucent.add(layer.translucent()); geometry.draw(matrices.peek(), new VertexConsumer());
     }
 }''',
     'probe/Draws.java': '''
 package probe;
 import java.util.*;
-public class Draws { public static List<String> textures = new ArrayList<>(); public static int vertices; public static List<float[]> points = new ArrayList<>(); public static List<Integer> lights = new ArrayList<>(); }
+public class Draws {
+    public static List<String> textures = new ArrayList<>();
+    public static List<Boolean> translucent = new ArrayList<>();
+    public static int vertices;
+    public static List<float[]> points = new ArrayList<>();
+    public static List<Integer> lights = new ArrayList<>(), alphas = new ArrayList<>(), orders = new ArrayList<>();
+}
 ''',
     'probe/RendererTest.java': r'''
 package probe;
@@ -212,19 +232,71 @@ public class RendererTest {
                                             "textures/cosmetics/shoulder_star_owl.png");
     static Object renderer;
     static Method render;
-    static void checkGlow() throws Exception {
+    static void checkMathGlyphs(String itemId) throws Exception {
+        var state = new PlayerEntityRenderState();
+        state.id = 42;
+        var pose = new MatrixStack();
+        var output = render.getParameterTypes()[1].getConstructor().newInstance();
+        Draws.textures.clear();
+        Draws.translucent.clear();
+        Draws.lights.clear();
+        Draws.points.clear();
+        Draws.vertices = 0;
+        var item = CosmeticCatalog.get().get(itemId);
+        render.invoke(renderer, pose, output, 9, state, 0f, 0f);
+        if (!Draws.textures.equals(List.of("textures/cosmetics/" + item.texture))
+                || !Draws.translucent.equals(List.of(false)) || Draws.vertices != 216 * 4
+                || Draws.lights.stream().anyMatch(light -> light != 0xF000F0) || pose.depth != 0)
+            throw new AssertionError("Math Aura needs exactly one full-bright pass with all 108 glyphs");
+    }
+    static void checkGlow(String itemId, boolean fullbright, boolean soft) throws Exception {
         PlayerEntityRenderState state = new PlayerEntityRenderState(); state.id=42;
         MatrixStack pose = new MatrixStack();
         Object output=render.getParameterTypes()[1].getConstructor().newInstance();
         Draws.textures.clear();Draws.lights.clear();Draws.points.clear();Draws.vertices=0;
+        Draws.translucent.clear();Draws.alphas.clear();Draws.orders.clear();
         render.invoke(renderer,pose,output,9,state,0f,0f);
-        if(Draws.textures.size()!=2 || !Draws.textures.get(1).endsWith("_glow.png"))
-            throw new AssertionError("Missing emissive texture pass");
-        int count=Draws.lights.size()/2;
-        for(int i=0;i<Draws.lights.size();i++) if(Draws.lights.get(i)!=(i<count?9:0xF000F0))
+        var item = CosmeticCatalog.get().get(itemId);
+        var base = "textures/cosmetics/" + item.texture;
+        var mask = "textures/cosmetics/" + item.emissiveTexture;
+        boolean twoPasses = fullbright || soft;
+        if (!Draws.textures.equals(twoPasses ? List.of(base, mask) : List.of(base, mask, mask))
+                || !Draws.translucent.equals(twoPasses ? List.of(false, true) : List.of(false, false, true)))
+            throw new AssertionError("Expected the halo to blend the emissive mask over the cutout passes");
+        if (soft && !Draws.orders.isEmpty() && !Draws.orders.equals(List.of(0, 1)))
+            throw new AssertionError("The queued renderer must blend the authored light after the base");
+        int count = CosmeticGeometry.quads(item, CosmeticCatalog.get().anchorX(item.slot)).size() * 4;
+        int haloStart = fullbright ? count : 2 * count;
+        int samples = soft ? 0 : 8;
+        if (Draws.vertices != haloStart + samples * count)
+            throw new AssertionError("Unexpected repeated geometry for the glow atlas");
+        for(int i=0;i<Draws.lights.size();i++) if(Draws.lights.get(i)!=(!fullbright&&i<count?9:0xF000F0))
             throw new AssertionError("Glow did not use full-bright lighting");
-        for(int i=0;i<count;i++) if(!Arrays.equals(Draws.points.get(i),Draws.points.get(i+count)))
+        for(int i=0;!fullbright && i<count;i++) if(!Arrays.equals(Draws.points.get(i),Draws.points.get(i+count)))
             throw new AssertionError("Glow detached from its animated surface");
+        for (int start = 0; start < count; start += 4) {
+            for (int sample = 0; sample < samples; sample++) {
+                int index = haloStart + start * samples + sample * 4;
+                for (int i = 0; i < 4; i++) {
+                    var point = Draws.points.get(start + i);
+                    var shifted = Draws.points.get(index + i);
+                    var opposite = Draws.points.get(haloStart + start * samples + (sample ^ 1) * 4 + i);
+                    double distance = 0;
+                    for (int axis = 0; axis < 3; axis++) {
+                        double delta = shifted[axis] - point[axis];
+                        distance += delta * delta;
+                        if (Math.abs(delta + opposite[axis] - point[axis]) > 1e-5)
+                            throw new AssertionError("The halo must spread symmetrically around the posed quad");
+                    }
+                    double radius = sample < 4 ? 0.35 : 0.80;
+                    int alpha = Draws.alphas.get(index + i);
+                    if (Math.abs(Math.sqrt(distance) - radius / 16) > 1e-5
+                            || alpha <= 0 || alpha >= 255
+                            || sample >= 4 && alpha >= Draws.alphas.get(index - 16 + i))
+                        throw new AssertionError("The halo must extend past the source and fade outward");
+                }
+            }
+        }
         if(pose.depth!=0) throw new AssertionError("Glow leaked the native pose");
     }
     static void checkFeet(String itemId) throws Exception {
@@ -438,7 +510,19 @@ public class RendererTest {
         if (Draws.vertices <= flatCount * 10) throw new AssertionError("Depth OFF must reduce geometry work");
         Files.writeString(Path.of(args[0]), "{\"head\":\"store_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}");
         CosmeticSelection.bind(Path.of(args[0]));
-        checkGlow();
+        checkGlow("store_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", false, false);
+        Files.writeString(Path.of(args[0]), "{\"head\":\"store_cccccccccccccccccccccccccccccccc\"}");
+        CosmeticSelection.bind(Path.of(args[0]));
+        checkGlow("store_cccccccccccccccccccccccccccccccc", false, true);
+        Files.writeString(Path.of(args[0]), "{\"aura\":\"aura_fire-aura\"}");
+        CosmeticSelection.bind(Path.of(args[0]));
+        checkGlow("aura_fire-aura", true, false);
+        Files.writeString(Path.of(args[0]), "{\"aura\":\"aura_math\"}");
+        CosmeticSelection.bind(Path.of(args[0]));
+        checkMathGlyphs("aura_math");
+        Files.writeString(Path.of(args[0]), "{\"aura\":\"store_dddddddddddddddddddddddddddddddd\"}");
+        CosmeticSelection.bind(Path.of(args[0]));
+        checkMathGlyphs("store_dddddddddddddddddddddddddddddddd");
         Files.writeString(Path.of(args[0]), "{\"feet\":\"store_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}");
         CosmeticSelection.bind(Path.of(args[0]));
         checkFeet("store_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -540,8 +624,13 @@ public class RenderLayer<S,M>{ private final RenderLayerParent<S,M> parent;
  public RenderLayer(RenderLayerParent<S,M> p){parent=p;} public M getParentModel(){return parent.getModel();}
  public void submit(PoseStack p,SubmitNodeCollector c,int light,S state,float a,float b){} }'''
     fixtures['net/minecraft/resources/Identifier.java'] = 'package net.minecraft.resources; public record Identifier(String path){public static Identifier fromNamespaceAndPath(String n,String p){return new Identifier(p);}}'
-    fixtures['net/minecraft/client/renderer/rendertype/RenderType.java'] = 'package net.minecraft.client.renderer.rendertype; public record RenderType(net.minecraft.resources.Identifier texture){}'
-    fixtures['net/minecraft/client/renderer/rendertype/RenderTypes.java'] = 'package net.minecraft.client.renderer.rendertype; public class RenderTypes{public static RenderType entityCutout(net.minecraft.resources.Identifier t,boolean ignored){return new RenderType(t);}}'
+    fixtures['net/minecraft/client/renderer/rendertype/RenderType.java'] = 'package net.minecraft.client.renderer.rendertype; public record RenderType(net.minecraft.resources.Identifier texture,boolean translucent){}'
+    fixtures['net/minecraft/client/renderer/rendertype/RenderTypes.java'] = '''package net.minecraft.client.renderer.rendertype;
+import net.minecraft.resources.Identifier;
+public class RenderTypes {
+    public static RenderType entityCutout(Identifier t,boolean ignored){return new RenderType(t,false);}
+    public static RenderType breezeEyes(Identifier t){return new RenderType(t,true);}
+}'''
     fixtures['net/minecraft/client/renderer/texture/OverlayTexture.java'] = 'package net.minecraft.client.renderer.texture; public class OverlayTexture{public static final int NO_OVERLAY=0;}'
     vertex = adapt(FIXTURES['net/minecraft/client/render/VertexConsumer.java']).replace('package net.minecraft.client.render;', 'package com.mojang.blaze3d.vertex;').replace('PoseStack.Entry', 'PoseStack.Pose')
     for before, after in (('vertex(', 'addVertex('), ('color(', 'setColor('), ('texture(', 'setUv('), ('overlay(', 'setOverlay('), ('light(', 'setLight('), ('normal(', 'setNormal(')):
@@ -552,8 +641,17 @@ import com.mojang.blaze3d.vertex.*;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import probe.Draws;
 public class SubmitNodeCollector {
+ private int order;
+ public SubmitNodeCollector order(int order){
+     var batch = new SubmitNodeCollector();
+     batch.order = order;
+     return batch;
+ }
  public interface Geometry{void draw(PoseStack.Pose pose,VertexConsumer buffer);}
- public void submitCustomGeometry(PoseStack p,RenderType type,Geometry geometry){Draws.textures.add(type.texture().path());geometry.draw(p.last(),new VertexConsumer());}
+ public void submitCustomGeometry(PoseStack p,RenderType type,Geometry geometry){
+     Draws.orders.add(order);
+     Draws.textures.add(type.texture().path());Draws.translucent.add(type.translucent());geometry.draw(p.last(),new VertexConsumer());
+ }
 }'''
     fixtures['probe/RendererTest.java'] = adapt(FIXTURES['probe/RendererTest.java']).replace('type.getConstructor(AvatarRenderer.class)', 'type.getConstructor(net.minecraft.client.renderer.entity.RenderLayerParent.class)').replace('m.getName().equals("render")', 'm.getName().equals("submit")')
     return fixtures
@@ -603,7 +701,13 @@ class CosmeticRendererTests(unittest.TestCase):
                 glowing = dict(id='store_' + 'b' * 32, slot='head', name=halo['name'],
                     texture='store_' + 'b' * 32 + '.png', emissive_texture='store_' + 'b' * 32 + '_glow.png',
                     tex_w=image.width, tex_h=image.height, boxes=boxes, wing_flare=False)
-                (root / 'cubeon-store.json').write_text(json.dumps({'items': [model,glowing]}))
+                soft = dict(glowing, id='store_' + 'c' * 32, texture='store_' + 'c' * 32 + '.png',
+                            emissive_texture='store_' + 'c' * 32 + '_glow.png', soft_glow=True)
+                catalog = json.loads(resource.read_text())
+                math = next(item for item in catalog['items'] if item['id'] == 'aura_math')
+                downloaded_math = dict(math, id='store_' + 'd' * 32, texture='store_' + 'd' * 32 + '.png',
+                                       emissive_texture='store_' + 'd' * 32 + '_glow.png')
+                (root / 'cubeon-store.json').write_text(json.dumps({'items': [model, glowing, soft, downloaded_math]}))
                 selection.write_text(json.dumps({'version': 1, 'shoulder': 'shoulder_star_owl',
                                                  'back': 'back_void_wings'}), encoding='utf-8')
                 checked = subprocess.run(['java', '-cp', str(classes), 'probe.RendererTest', str(selection)],

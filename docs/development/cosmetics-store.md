@@ -231,19 +231,26 @@ pivot per glyph. Every glyph draws its own azimuth, distance and height from one
 seeded scatter (no shared band, ring or helix), so the cloud stays loose instead
 of lining up. The glyphs drift at varied speeds, then gather above the head for
 five seconds once per minute; the gathered halo uses irrational per-index
-strides rather than sinusoids of the golden phase, which aliased into flat rings. The white 8×8 glyphs use
-the same atlas for the base and glow. The existing Cosmetic motion setting
-controls the effect.
+strides rather than sinusoids of the golden phase, which aliased into flat rings.
+The white 8×8 glyphs in the bundled and Store versions use a single full-bright
+pass to keep each symbol crisp. The existing Cosmetic motion setting controls
+the effect.
 
 An optional `emissive_texture` PNG marks luminous pixels with opaque colour and
 leaves other pixels transparent. It must match the base atlas dimensions and UV
 layout. The client renders most glow masks over the same animated geometry.
-Orbital auras with a glow mask draw the base texture at full brightness in a
-single pass so it stays visible in the dark. The launcher preview includes bloom.
-Minecraft bloom depends on the user's shader setup. Use `flat_emissive_texture`
+Orbital auras with a glow mask draw the base texture at full brightness in one
+opaque pass to avoid overlapping depth writes. In-game halos use the glow mask,
+follow the posed mesh, and are visible in daylight with the default Minecraft
+renderer. The launcher preview includes bloom. Use `flat_emissive_texture`
 for a flat variant's mask. Complete packages allow up to four embedded PNGs.
 Use the exact `emissive_texture` spelling. Opaque black pixels in this overlay
 cover the base artwork; nonluminous mask areas need zero alpha.
+`soft_glow: true` lets a model draw the emissive atlas in one translucent
+pass, using the PNG's authored alpha. Leave transparent padding around the
+base art on those faces so the light can fade beyond the silhouette. The
+Seraph Halo, Morningstar Halo and Seraph Wings recipes use this mode.
+Generate the three recipes with `python tools/gen_cosmetics.py --store-collection --celestial`.
 `separate_feathers: true` preserves each feather's curved rest geometry and rig;
 include it when using per-box `feather` indices. `flat_texture` supplies the optional flat wing variant's PNG.
 The publisher embeds textures and geometry into a data-only package; it never

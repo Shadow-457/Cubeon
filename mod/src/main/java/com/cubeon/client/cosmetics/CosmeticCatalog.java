@@ -114,6 +114,7 @@ public final class CosmeticCatalog {
         public final boolean separateFeathers;
         public final Item flatVariant;
         public final String emissiveTexture;
+        public final boolean softGlow;
         public final boolean floatingHead;
         public final boolean orbitalBurst;
         public final boolean headGather;
@@ -123,6 +124,14 @@ public final class CosmeticCatalog {
              int texWidth, int texHeight, List<Box> boxes, List<Feather> feathers,
              boolean wingFlare, boolean separateFeathers, Item flatVariant,
              String emissiveTexture, boolean orbitalBurst, boolean headGather) {
+            this(id, slot, name, texture, texWidth, texHeight, boxes, feathers, wingFlare,
+                    separateFeathers, flatVariant, emissiveTexture, orbitalBurst, headGather, false);
+        }
+
+        private Item(String id, String slot, String name, String texture,
+                     int texWidth, int texHeight, List<Box> boxes, List<Feather> feathers,
+                     boolean wingFlare, boolean separateFeathers, Item flatVariant,
+                     String emissiveTexture, boolean orbitalBurst, boolean headGather, boolean softGlow) {
             this.id = id;
             this.slot = slot;
             this.name = name;
@@ -135,6 +144,7 @@ public final class CosmeticCatalog {
             this.separateFeathers = separateFeathers;
             this.flatVariant = flatVariant;
             this.emissiveTexture = emissiveTexture;
+            this.softGlow = softGlow && emissiveTexture != null;
             this.orbitalBurst = orbitalBurst && "aura".equals(slot);
             this.headGather = this.orbitalBurst && headGather;
             floatingHead = "head".equals(slot) && boxes.stream().anyMatch(box -> "float".equals(box.motion));
@@ -152,6 +162,13 @@ public final class CosmeticCatalog {
         /** Draw luminous orbital auras in one full-bright pass so the base cannot cover the glow. */
         public boolean usesAuraFullbright() {
             return orbitalBurst && emissiveTexture != null;
+        }
+
+        public int renderPassCount() {
+            if (emissiveTexture == null) return 1;
+            if (softGlow) return 2;
+            // Gathered glyphs need a crisp silhouette, including downloaded Math Aura revisions.
+            return headGather ? 1 : 3;
         }
 
         /** Resolve once before queued rendering so a setting change cannot mix meshes. */
@@ -268,7 +285,7 @@ public final class CosmeticCatalog {
                     texWidth, texHeight, boxes, feathers, Json.bool(raw, "wing_flare", true),
                     Json.bool(raw, "separate_feathers", false), flat,
                     Json.str(raw, "emissive_texture", null), Json.bool(raw, "orbital_burst", false),
-                    Json.bool(raw, "head_gather", false));
+                    Json.bool(raw, "head_gather", false), Json.bool(raw, "soft_glow", false));
         }
 
         private static Box parseBox(Object raw) {

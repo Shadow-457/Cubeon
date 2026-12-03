@@ -347,13 +347,38 @@ public final class CosmeticAnimation {
 
     /** Reusable posed coordinates in model units; source UVs remain on Quad. */
     public static final class PosedQuad {
+        public static final int HALO_SAMPLES = 8;
+        public static final int HALO_TINT = 240;
+
         public final float[] x = new float[4], y = new float[4], z = new float[4];
         public float normalX, normalY, normalZ;
+        public float haloX, haloY, haloZ;
+        public int haloAlpha;
         private float px, py, pz;
         private Frame offsetsFrame;
         private float[] offsets = new float[0];
         private int[] stamps = new int[0];
         private int stamp;
+
+        /** Each ring visits both posed face edges in consecutive opposite pairs. */
+        public void setHaloOffset(int sample) {
+            if ((sample & 1) != 0) {
+                haloX = -haloX;
+                haloY = -haloY;
+                haloZ = -haloZ;
+                return;
+            }
+            boolean inner = sample < 4;
+            haloAlpha = inner ? 96 : 40;
+            int edge = (sample & 2) == 0 ? 1 : 3;
+            float dx = x[edge] - x[0], dy = y[edge] - y[0], dz = z[edge] - z[0];
+            float length = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            float radius = inner ? 0.35f : 0.80f;
+            float scale = length > 0.0001f ? radius / length : 0;
+            haloX = dx * scale;
+            haloY = dy * scale;
+            haloZ = dz * scale;
+        }
 
         public void set(CosmeticGeometry.Quad quad, Frame frame) {
             if (frame == null) {

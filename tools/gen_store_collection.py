@@ -214,7 +214,9 @@ def feather_layers(style,base,trim,glow):
     raven=['#080d13','#0d151f','#15202a','#1b2a34','#233742','#2d424c','#354e57','#415c65','#506b71','#71888d','#9aacad']
     gold=['#151720','#24232c','#32313b','#40404b','#51515c','#64646d','#787a80','#929398','#aaa8a2','#c4bdac','#ece0ba']
     mech=['#28131e','#402330','#633243','#8a4056','#aa5165','#bc6573','#d18784','#dfb095','#e7c69d','#f4dfac','#fff3d0']
-    ramp=white if style in ('feather','fan') else raven if style=='raven' else gold if style=='seraph' else mech
+    pearl=['#7c747a','#9b8f91','#aca1a0','#c3b6ae','#d8c9b9','#e8dacc',
+           '#eee5da','#f9eee0','#fff5e8','#fffaf1','#ffffff']
+    ramp=pearl if style=='celestial' else white if style in ('feather','fan') else raven if style=='raven' else gold if style=='seraph' else mech
     primaries=[((12,60),(53,166),16,-9),((17,56),(83,158),17,-13),((21,50),(111,136),17,-15),
                ((25,44),(139,108),16,-12),((29,39),(153,77),15,-10),((31,35),(150,43),14,-7),
                ((30,32),(126,13),13,-5)]
@@ -229,7 +231,7 @@ def feather_layers(style,base,trim,glow):
     coverts=[((7,56),(39,104),12,-4),((11,47),(62,85),13,-5),((15,38),(80,55),12,-4),((19,30),(79,23),11,-3)]
     guides=[];layers=[]
     for i,(s,e,w,c) in enumerate(primaries+coverts):
-        edge='#ffd864' if style=='seraph' else '#d4ab68' if style=='mecha' else None
+        edge='#ffd78a' if style=='celestial' else '#ffd864' if style=='seraph' else '#d4ab68' if style=='mecha' else None
         image=tinted_feather(s,e,w,c,ramp,i,edge)
         guides.append((s,e,w,c,2.8+i*.23 if i<len(primaries) else .6+i*.12))
         # Coverts genuinely overlap the primary roots, leaving tips independent.
@@ -237,15 +239,150 @@ def feather_layers(style,base,trim,glow):
         layers.append((image,i,3 if style=='mecha' else 2,offset))
     root=Image.new('RGBA',art.WING_SIZE)
     d=ImageDraw.Draw(root)
-    color='#e0e5e4' if style in ('feather','fan') else '#23323c' if style=='raven' else '#cdb36d' if style=='seraph' else '#c79d66'
+    color='#ffdf9c' if style=='celestial' else '#e0e5e4' if style in ('feather','fan') else '#23323c' if style=='raven' else '#cdb36d' if style=='seraph' else '#c79d66'
     d.polygon([(2,47),(10,32),(20,24),(33,31),(31,46),(20,63),(5,65)],fill=art.C(art.shade(color,-.25)),outline=art.C(color),width=2)
     d.polygon([(7,45),(15,34),(23,30),(29,35),(22,48),(12,57)],fill=art.C(color))
     d.line([(8,45),(18,36),(25,35)],fill=art.C(art.shade(color,.4)),width=2)
-    if style in ('seraph','mecha'):
+    if style in ('celestial','seraph','mecha'):
         d.polygon([(13,44),(20,37),(25,44),(20,52)],fill=art.C(glow))
         d.line([(15,44),(20,40),(22,44)],fill='#fff6cb',width=1)
     layers.append((root,-1,5,2.25))
     return layers,guides
+
+
+def celestial_panel(item, art_tile, light, origin, px, *, horizontal=False, feather=None, fill=None):
+    """Pack aligned base and glow faces with room for the light beyond the silhouette."""
+    # Leave an extra two model units around every silhouette for the soft falloff.
+    pad = px * 2
+    x0, y0, x1, y1 = art_tile.getchannel("A").getbbox()
+    bounds = (x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+    base = art_tile.crop(bounds)
+    source = light.crop(bounds)
+    broad = source.filter(ImageFilter.GaussianBlur(px * .58)).point(lambda a: round(a * .58))
+    narrow = source.filter(ImageFilter.GaussianBlur(px * .23)).point(lambda a: round(a * .94))
+    glow = Image.new("RGBA", base.size, "#ffc365")
+    glow.putalpha(broad)
+    if fill is not None:
+        glow.alpha_composite(fill.crop(bounds))
+    inner = Image.new("RGBA", base.size, "#fff3d5")
+    inner.putalpha(ImageChops.lighter(narrow, source))
+    glow.alpha_composite(inner)
+
+    def tiles(image):
+        blank = Image.new("RGBA", (1, 1))
+        if horizontal:
+            return art.faces(blank, blank, blank, blank, image,
+                             image.transpose(Image.Transpose.FLIP_TOP_BOTTOM))
+        return art.faces(image, image.transpose(Image.Transpose.FLIP_LEFT_RIGHT),
+                         blank, blank, blank, blank)
+
+    width, height = base.width / px, base.height / px
+    thickness = 1 / px
+    x, y, z = origin
+    x += bounds[0] / px
+    if horizontal:
+        z += bounds[1] / px
+        size, faces = (width, thickness, height), ["top", "bottom"]
+    else:
+        y += bounds[1] / px
+        size, faces = (width, height, thickness), ["front", "back"]
+    is_wing = item["slot"] == "back"
+    box = dict(origin=[x, y, z], size=list(size), px=px, faces=faces,
+               part=len(item["_faces"]), mirror=is_wing, motion="wing" if is_wing else "float",
+               pivot=[2, 2, 2.25] if is_wing else [0, 0, 0])
+    if feather is not None:
+        box["feather"] = feather
+    item["boxes"].append(box)
+    item["_faces"].append(tiles(base))
+    item["_glow_faces"].append(tiles(glow))
+
+
+def seraph_feather_fill(image):
+    """Light the inner vanes while retaining the painted grain and gold edging."""
+    fill = Image.blend(image, Image.new("RGBA", image.size, "#fff2d9"), .24)
+    alpha = Image.new("L", (image.width, 1))
+    edge_start, edge_end = 38, 136
+    strength = []
+    for x in range(image.width):
+        t = min(1, max(0, (x - edge_start) / (edge_end - edge_start)))
+        strength.append(round(216 - 112 * t * t * (3 - 2 * t)))
+    alpha.putdata(strength)
+    fill.putalpha(ImageChops.multiply(image.getchannel("A"), alpha.resize(image.size)))
+    return fill
+
+
+def celestial():
+    def model(slot, key, name, blurb):
+        return dict(id=key, slot=slot, name=name, blurb=blurb,
+                    boxes=[], feathers=[], _faces=[], _glow_faces=[], soft_glow=True)
+
+    halo = model("head", "seraph-halo", "Seraph Halo",
+                 "Two floating ivory rings edged in warm gold, with little starlights above the brow.")
+    # A narrow upper ring floats over a wider lower ring. Lit side profiles keep
+    # the halo legible at eye level, where the horizontal rings flatten.
+    for y, radius, width in ((-11.6, 52, 8), (-12.075, 46, 4)):
+        image = Image.new("RGBA", (120, 120))
+        mask = Image.new("L", image.size)
+        draw = ImageDraw.Draw(image)
+        ellipse = (60 - radius, 60 - radius, 60 + radius, 60 + radius)
+        draw.ellipse(ellipse, outline="#bc843b", width=width)
+        draw.ellipse(tuple(v + (1 if i < 2 else -1) for i, v in enumerate(ellipse)),
+                     outline="#ffe5a0", width=max(2, width - 2))
+        draw.ellipse(tuple(v + (2 if i < 2 else -2) for i, v in enumerate(ellipse)),
+                     outline="#fffaf0", width=max(1, width // 3))
+        ImageDraw.Draw(mask).ellipse(ellipse, outline=235, width=width)
+        celestial_panel(halo, image, mask, (-6, y, -6), 10, horizontal=True)
+    for z in (-4.75, 4.55):
+        image = Image.new("RGBA", (110, 32))
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((9, 15, 101, 20), radius=3, fill="#c88b38")
+        draw.line((12, 16, 98, 16), fill="#fff5dc", width=2)
+        for x, top, radius in ((28, 10, 3), (55, 6, 4), (82, 10, 3)):
+            draw.polygon(((x, top-radius), (x+radius, top), (x, top+radius), (x-radius, top)),
+                         fill="#fff5da")
+            draw.point((x, top), fill="#ffffff")
+        celestial_panel(halo, image, image.getchannel("A"), (-5.5, -13.55, z), 10)
+    halo["preview_pitch"] = 28
+
+    star = model("head", "morningstar-halo", "Morningstar Halo",
+                 "An ivory sunburst with fine gold filigree and a bright star above the head.")
+    image = Image.new("RGBA", (160, 160))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((27, 27, 133, 133), outline="#bf8542", width=5)
+    draw.ellipse((28, 28, 132, 132), outline="#fff4d7", width=2)
+    for index in range(12):
+        a = index * math.tau / 12
+        def point(radius, offset=0):
+            return (round(80 + math.sin(a) * radius + math.cos(a) * offset),
+                    round(80 - math.cos(a) * radius + math.sin(a) * offset))
+        reach = 71 if index % 3 == 0 else 64
+        draw.polygon([point(49), point(56, 4), point(reach), point(56, -4)], fill="#ebbd69")
+        draw.line((point(52), point(reach - 1)), fill="#fff6dc", width=2)
+        x, y = point(77)
+        draw.rectangle((x - 1, y - 1, x + 1, y + 1), fill="#fff9e8")
+    celestial_panel(star, image, image.getchannel("A"), (-8, -17.5, 5.25), 10)
+    star["preview_pitch"] = 6
+
+    wing = model("back", "seraph-wings", "Seraph Wings",
+                 "Layered white angel feathers with fine gold edges, pearl highlights and a soft amber glow.")
+    layers, guides = feather_layers("celestial", "#fffaf0", "#ffd78a", "#fff3d3")
+    px, root_x, root_y = 6, 1, -6.75
+    for start, end, width, curve, curl in guides:
+        wing["feathers"].append(dict(
+            start=[root_x + start[0] / px, root_y + start[1] / px],
+            end=[root_x + end[0] / px, root_y + end[1] / px],
+            width=width / px, curve=curve / px, curl=curl / 3, tilt=.02))
+    for image, guide, _, offset in layers:
+        light = Image.new("L", image.size)
+        light.putdata([0 if not a
+                       else 255 if r > 232 and g > 187 and b < 169
+                       else 190 if min(r, g, b) >= 228
+                       else 115 if r >= 216 and g >= 202 and b >= 182
+                       else 0 for r, g, b, a in image.getdata()])
+        celestial_panel(wing, image, light, (root_x, root_y, 2.25 + offset), px,
+                        feather=guide if guide >= 0 else None, fill=seraph_feather_fill(image))
+    wing.update(wing_flare=True, separate_feathers=True)
+    return [halo, star, wing]
 
 
 def painted_mask(mask,base,trim,light,grain='membrane'):
@@ -1057,9 +1194,11 @@ def footwear():
     return [shoe.item()]
 
 
-def generate(folder=None):
+def generate(folder=None, *, celestial_only=False):
     folder=Path(folder) if folder else ROOT/"cosmetics"
-    items=[*wings(),*pets(),*headwear(),*footwear(),fire_aura(),math_aura()]
+    items=celestial()
+    if not celestial_only:
+        items += [*wings(),*pets(),*headwear(),*footwear(),fire_aura(),math_aura()]
     for item in items:
         directory=folder/{"back":"wings","shoulder":"pets","head":"head","feet":"feet","aura":"auras"}[item["slot"]]
         if item["slot"] != "aura":
@@ -1077,7 +1216,11 @@ def generate(folder=None):
                 model[field] = True
         from cubeon.cosmetic_packages import normalize_wing_attachment
         model=normalize_wing_attachment(model)
-        glow=glow_texture(image,key)
+        if item.get("soft_glow"):
+            glow, _ = art.render_item({**item, "_faces": item["_glow_faces"]})
+            model["soft_glow"] = True
+        else:
+            glow=glow_texture(image,key)
         if glow is not None:
             glow_name = texture
             if glow is not image:
@@ -1085,6 +1228,8 @@ def generate(folder=None):
                 glow.save(directory / glow_name, optimize=True)
             model["emissive_texture"] = glow_name
         recipe=dict(id="cubeon-"+key,name=item["name"],description=item["blurb"],model=model)
+        if "preview_pitch" in item:
+            recipe["preview_pitch"] = item["preview_pitch"]
         (directory/(key+".json")).write_text(json.dumps(recipe,indent=2)+"\n")
     print(f"Generated {len(items)} original cosmetics in {folder}. Validate and publish with publish-cosmetics.sh.")
     return items

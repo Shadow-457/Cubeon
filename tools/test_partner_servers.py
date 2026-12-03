@@ -7,8 +7,9 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from cubeon import partner_servers as pinned
 
-PARTNER = pinned.PARTNERS[0]
-ADDRESS = PARTNER["address"]
+PARTNER_NAMES = ["FoundryTale (Partner)", "LostSMP (Partner)"]
+PARTNER_ADDRESSES = ["foundrytale.cc.cd", "lostsmps4.playwithbao.com"]
+ADDRESS = PARTNER_ADDRESSES[0]
 failures = []
 
 
@@ -57,10 +58,8 @@ with tempfile.TemporaryDirectory() as folder:
     path = os.path.join(game, "servers.dat")
 
     check(pinned.ensure_game_dir(game) is True, "a fresh instance gets a server list")
-    check(names(path) == [PARTNER["name"]] and addresses(path) == [ADDRESS],
-          "the partner is the only entry at first")
-    check("Partner" in PARTNER["name"] and PARTNER["name"].isascii(),
-          "the entry reads as a partner without non-ASCII the game font may drop")
+    check(names(path) == PARTNER_NAMES and addresses(path) == PARTNER_ADDRESSES,
+          "FoundryTale is first and LostSMP is second in a fresh instance")
 
     before = open(path, "rb").read()
     check(pinned.ensure_game_dir(game) is False, "an already-pinned list reports no change")
@@ -68,37 +67,38 @@ with tempfile.TemporaryDirectory() as folder:
 
     write(path, vanilla_dat([("Mine", "mc.example.com"), ("Second", "two.example.com:25566")]))
     check(pinned.ensure_game_dir(game) is True, "a vanilla list is extended")
-    check(names(path) == [PARTNER["name"], "Mine", "Second"],
-          "the partner leads and the player's own order is kept")
-    check(addresses(path) == [ADDRESS, "mc.example.com", "two.example.com:25566"],
+    check(names(path) == [*PARTNER_NAMES, "Mine", "Second"],
+          "the partners lead and the player's own order is kept")
+    check(addresses(path) == [*PARTNER_ADDRESSES, "mc.example.com", "two.example.com:25566"],
           "the player's addresses are untouched")
 
     # Deleting the entry in game writes the list without it.
     write(path, vanilla_dat([("Mine", "mc.example.com")]))
-    check(pinned.ensure_game_dir(game) is True and names(path)[0] == PARTNER["name"],
-          "a partner deleted in game returns on the next launch")
+    check(pinned.ensure_game_dir(game) is True and names(path) == [*PARTNER_NAMES, "Mine"],
+          "partners deleted in game return on the next launch")
 
     # Renaming it in game keeps the address, so the pin replaces the copy.
-    write(path, vanilla_dat([("My favourite server", ADDRESS), ("Mine", "mc.example.com")]))
+    write(path, vanilla_dat([(PARTNER_NAMES[1], PARTNER_ADDRESSES[1]),
+                            ("Mine", "mc.example.com"), ("My favourite server", ADDRESS)]))
     pinned.ensure_game_dir(game)
-    check(names(path) == [PARTNER["name"], "Mine"],
-          "a renamed partner copy is replaced by the pinned entry")
+    check(names(path) == [*PARTNER_NAMES, "Mine"],
+          "an existing list moves FoundryTale above LostSMP and replaces the renamed copy")
     check(addresses(path).count(ADDRESS) == 1, "a partner appears once, never twice")
 
     # The game compares addresses case-insensitively, with 25565 defaulted.
     write(path, vanilla_dat([("Copy", ADDRESS.upper() + ":25565")]))
     pinned.ensure_game_dir(game)
-    check(addresses(path).count(ADDRESS) == 1 and names(path) == [PARTNER["name"]],
+    check(addresses(path) == PARTNER_ADDRESSES and names(path) == PARTNER_NAMES,
           "the same host in another case or with an explicit port is the same server")
 
     write(path, vanilla_dat([("Copy", ADDRESS.upper() + ":25566")]))
     pinned.ensure_game_dir(game)
-    check(names(path) == [PARTNER["name"], "Copy"],
+    check(names(path) == [*PARTNER_NAMES, "Copy"],
           "a partner on another port is a different entry")
 
     write(path, vanilla_dat([("Other", ADDRESS + ".eu")]))
     pinned.ensure_game_dir(game)
-    check(names(path) == [PARTNER["name"], "Other"],
+    check(names(path) == [*PARTNER_NAMES, "Other"],
           "a look-alike host is not mistaken for the partner")
 
     # Fields the game adds (favicon, texture prompt) survive the rewrite.
@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory() as folder:
     write(path, b"\x0a\x00\x00" + b"\x09" + string("servers") + b"\x0a"
           + struct.pack(">i", 1) + entry + b"\x00")
     pinned.ensure_game_dir(game)
-    mine = entries(path)[1]
+    mine = entries(path)[len(PARTNER_NAMES)]
     check(mine.get("icon", (None, None))[1] == "data:image/png;base64,AAAA"
           and mine.get("acceptTextures", (None, None))[1] == 1,
           "a player's favicon and texture setting survive")
@@ -127,10 +127,10 @@ with tempfile.TemporaryDirectory() as folder:
     # A half-written file (crash mid-save) has nothing the game would keep.
     write(path, b"\x0a\x00\x00\x09\x00\x07servers\x0a\x00\x00\x00\x05")
     check(pinned.ensure_game_dir(game) is True, "a truncated list is rebuilt")
-    check(names(path) == [PARTNER["name"]], "the rebuilt list still holds the partner")
+    check(names(path) == PARTNER_NAMES, "the rebuilt list still holds both partners in order")
 
     write(path, b"")
-    check(pinned.ensure_game_dir(game) is True and names(path) == [PARTNER["name"]],
+    check(pinned.ensure_game_dir(game) is True and names(path) == PARTNER_NAMES,
           "an empty list file is rebuilt")
 
 print()

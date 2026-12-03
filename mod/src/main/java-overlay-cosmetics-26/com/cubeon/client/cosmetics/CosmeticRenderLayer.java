@@ -87,26 +87,40 @@ public final class CosmeticRenderLayer
         }
         final CosmeticAnimation.Frame itemAnimation = view.animation() == null ? null : view.animation().forItem(item);
         boolean fullbright = item.usesAuraFullbright();
-        for (int pass = 0; pass < (item.emissiveTexture == null || fullbright ? 1 : 2); pass++) {
+        for (int pass = 0; pass < item.renderPassCount(); pass++) {
+            if (fullbright && pass == 1 && !item.softGlow) continue;
+            final boolean halo = pass == 2;
+            final boolean blended = halo || (pass == 1 && item.softGlow);
+            final int samples = halo ? CosmeticAnimation.PosedQuad.HALO_SAMPLES : 1;
+            final int tint = halo ? CosmeticAnimation.PosedQuad.HALO_TINT : 255;
             final int passLight = pass == 0 && !fullbright ? light : 0xF000F0;
             Identifier texture = Identifier.fromNamespaceAndPath("cubeon-client",
                     "textures/cosmetics/" + (pass == 0 ? item.texture : item.emissiveTexture));
-            RenderType type = RenderTypes.entityCutout(texture, false);
-            collector.submitCustomGeometry(pose, type, (entry, buffer) -> {
-
+            // breezeEyes uses the translucent emissive layer with outlines disabled.
+            RenderType type = blended ? RenderTypes.breezeEyes(texture)
+                    : RenderTypes.entityCutout(texture, false);
+            // Custom batches group layers by type. Blend authored light after the opaque base.
+            (item.softGlow && blended ? collector.order(1) : collector)
+                    .submitCustomGeometry(pose, type, (entry, buffer) -> {
                 for (CosmeticGeometry.Quad quad : CosmeticGeometry.quads(
                         item, catalog.anchorX(item.slot))) {
                     if (leg != null && !leg.equals(quad.motion)) continue;
                     posed.set(quad, itemAnimation);
-                    for (int i = 0; i < 4; i++) {
-                        buffer.addVertex(entry, posed.x[i] / 16.0f, posed.y[i] / 16.0f,
-                                        posed.z[i] / 16.0f)
-                                .setColor(255, 255, 255, 255)
-                                .setUv(quad.u[i], quad.v[i])
-                                .setOverlay(OverlayTexture.NO_OVERLAY)
-                                .setLight(passLight)
-                                .setNormal(entry, posed.normalX, posed.normalY,
-                                        posed.normalZ);
+                    for (int sample = 0; sample < samples; sample++) {
+                        if (halo) posed.setHaloOffset(sample);
+                        float dx = halo ? posed.haloX : 0;
+                        float dy = halo ? posed.haloY : 0;
+                        float dz = halo ? posed.haloZ : 0;
+                        for (int i = 0; i < 4; i++) {
+                            buffer.addVertex(entry, (posed.x[i] + dx) / 16.0f, (posed.y[i] + dy) / 16.0f,
+                                            (posed.z[i] + dz) / 16.0f)
+                                    .setColor(tint, tint, tint, halo ? posed.haloAlpha : 255)
+                                    .setUv(quad.u[i], quad.v[i])
+                                    .setOverlay(OverlayTexture.NO_OVERLAY)
+                                    .setLight(passLight)
+                                    .setNormal(entry, posed.normalX, posed.normalY,
+                                            posed.normalZ);
+                        }
                     }
                 }
             });

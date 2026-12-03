@@ -104,6 +104,9 @@ def validate(package):
                                        or entry["head_gather"] and entry.get("orbital_burst") is not True):
             raise ValueError("Head gathering requires an aura with an orbital burst.")
         glow = entry.get("emissive_texture")
+        if "soft_glow" in entry and (type(entry["soft_glow"]) is not bool
+                                     or entry["soft_glow"] and glow is None):
+            raise ValueError("Soft glow requires an emissive atlas.")
         if glow is not None:
             if not isinstance(glow,str) or not _NAME.fullmatch(glow) or glow not in decoded:
                 raise ValueError("Missing model glow texture.")

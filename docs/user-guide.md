@@ -567,11 +567,11 @@ Local server hosting runs on your computer. Built-in public tunnels and
 automatic internet world sharing are no longer supported. Players outside
 your local network need a separately configured, reachable server address.
 
-Cubeon's partner server leads the in-game server list of every instance: each
-Play writes **LostSMP (Partner)** (`lostsmps4.playwithbao.com`) before Minecraft
-starts, so it is there on every instance and comes back on your next Play if you
-delete it in game. It cannot be removed from the list permanently. Your own
-servers keep their order, names, favicons and texture setting.
+Cubeon's partner servers lead the in-game multiplayer list in every instance.
+Each Play pins **FoundryTale (Partner)** (`foundrytale.cc.cd`) first, followed by
+**LostSMP (Partner)** (`lostsmps4.playwithbao.com`). If you delete a partner in
+game, it returns the next time you press Play. Your own servers keep their order,
+names, favicons and texture settings.
 
 ## Launcher settings
 

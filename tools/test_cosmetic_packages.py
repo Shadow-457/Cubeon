@@ -14,6 +14,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from PIL import Image, ImageChops
+
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import _sandbox_home
 _sandbox_home.isolate()
@@ -164,6 +166,27 @@ class Packages(unittest.TestCase):
         package["item"]["orbital_burst"] = False
         with self.assertRaisesRegex(ValueError, "Head gathering requires an aura"):
             packages.validate(package)
+
+    def test_celestial_models_preserve_smooth_light_outside_the_base_atlas(self):
+        from gen_store_collection import generate
+        generate(self.folder, celestial_only=True)
+        for key, kind, directory in (("seraph-halo", "head", "head"),
+                                     ("morningstar-halo", "head", "head"),
+                                     ("seraph-wings", "wing", "wings")):
+            with self.subTest(key=key):
+                values = publisher.prepare_model(self.folder / directory / "collection" / (key + ".json"), kind)
+                package = packages.read(base64.b64decode(values[4]))
+                item = package["item"]
+                self.assertIs(item["soft_glow"], True)
+                textures = packages.validate(package)
+                with Image.open(io.BytesIO(textures[item["texture"]])) as art:
+                    with Image.open(io.BytesIO(textures[item["emissive_texture"]])) as glow:
+                        self.assertEqual(art.size, glow.size)
+                        outside = ImageChops.subtract(glow.getchannel("A"), art.getchannel("A"))
+                        self.assertGreater(sum(n > 0 for n in outside.histogram()[26:255]), 24)
+                item.pop("emissive_texture")
+                with self.assertRaisesRegex(ValueError, "Soft glow requires an emissive atlas"):
+                    packages.validate(package)
 
     def test_butterfly_aura_reuses_bundled_art_and_roundtrips_to_aura_slot(self):
         recipe = self.folder / 'auras/butterfly.json'

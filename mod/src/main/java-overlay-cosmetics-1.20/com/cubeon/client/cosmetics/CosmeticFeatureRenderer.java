@@ -113,12 +113,18 @@ public final class CosmeticFeatureRenderer
         }
         final CosmeticAnimation.Frame itemAnimation = view.animation() == null ? null : view.animation().forItem(item);
         boolean fullbright = item.usesAuraFullbright();
-        for (int pass = 0; pass < (item.emissiveTexture == null || fullbright ? 1 : 2); pass++) {
+        for (int pass = 0; pass < item.renderPassCount(); pass++) {
+            if (fullbright && pass == 1 && !item.softGlow) continue;
+            final boolean halo = pass == 2;
+            final boolean blended = halo || (pass == 1 && item.softGlow);
+            final int samples = halo ? CosmeticAnimation.PosedQuad.HALO_SAMPLES : 1;
+            final int tint = halo ? CosmeticAnimation.PosedQuad.HALO_TINT : 255;
             final int passLight = pass == 0 && !fullbright ? light : 0xF000F0;
             Identifier texture = Identifier.of("cubeon-client",
                     "textures/cosmetics/" + (pass == 0 ? item.texture : item.emissiveTexture));
             VertexConsumer buffer = vertexConsumers.getBuffer(
-                    RenderLayer.getEntityCutoutNoCull(texture));
+                    blended ? RenderLayer.getEntityTranslucentEmissive(texture, false)
+                    : RenderLayer.getEntityCutoutNoCull(texture));
             MatrixStack.Entry entry = matrices.peek();
             Matrix4f position = entry.getPositionMatrix();
             Matrix3f normalMatrix = entry.getNormalMatrix();
@@ -133,15 +139,21 @@ public final class CosmeticFeatureRenderer
                 if (normal.lengthSquared() > 1.0e-8f) {
                     normal.normalize();
                 }
-                for (int i = 0; i < 4; i++) {
-                    buffer.vertex(position, posed.x[i] / 16.0f, posed.y[i] / 16.0f,
-                                    posed.z[i] / 16.0f)
-                            .color(255, 255, 255, 255)
-                            .texture(quad.u[i], quad.v[i])
-                            .overlay(OverlayTexture.DEFAULT_UV)
-                            .light(passLight)
-                            .normal(normal.x, normal.y, normal.z);
-                    buffer.next();
+                for (int sample = 0; sample < samples; sample++) {
+                    if (halo) posed.setHaloOffset(sample);
+                    float dx = halo ? posed.haloX : 0;
+                    float dy = halo ? posed.haloY : 0;
+                    float dz = halo ? posed.haloZ : 0;
+                    for (int i = 0; i < 4; i++) {
+                        buffer.vertex(position, (posed.x[i] + dx) / 16.0f, (posed.y[i] + dy) / 16.0f,
+                                        (posed.z[i] + dz) / 16.0f)
+                                .color(tint, tint, tint, halo ? posed.haloAlpha : 255)
+                                .texture(quad.u[i], quad.v[i])
+                                .overlay(OverlayTexture.DEFAULT_UV)
+                                .light(passLight)
+                                .normal(normal.x, normal.y, normal.z);
+                        buffer.next();
+                    }
                 }
             }
         }
