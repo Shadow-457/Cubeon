@@ -16,7 +16,7 @@ _sandbox_home.isolate()
 from PIL import Image
 
 from cubeon import screenshot_gallery as gallery
-from cubeon import paths, storage
+from cubeon import desktop_runtime, paths, storage
 
 
 def check(label, condition):
@@ -79,16 +79,16 @@ class FolderTests(unittest.TestCase):
         for replacement in (
             patch.object(gallery, "SCREENSHOTS_DIR", self.folder),
             patch.object(storage, "enabled", return_value=False),
-            patch.object(gallery.sys, "platform", "linux"),
-            patch.object(gallery.sys, "frozen", False, create=True),
+            patch.object(sys, "platform", "linux"),
+            patch.object(sys, "frozen", False, create=True),
         ):
             replacement.start()
             self.addCleanup(replacement.stop)
 
     def test_windows_uses_shell_folder_association(self):
-        with patch.object(gallery.sys, "platform", "win32"), \
-             patch.object(gallery.os, "startfile", create=True) as startfile, \
-             patch.object(gallery.subprocess, "Popen") as popen:
+        with patch.object(sys, "platform", "win32"), \
+             patch.object(os, "startfile", create=True) as startfile, \
+             patch.object(desktop_runtime.subprocess, "Popen") as popen:
             self.assertEqual(gallery.open_screenshots_folder(), self.folder)
         startfile.assert_called_once_with(self.folder)
         popen.assert_not_called()
@@ -97,15 +97,15 @@ class FolderTests(unittest.TestCase):
     def test_unix_helpers_receive_whole_folder_path(self):
         for platform, helper in (("linux", "xdg-open"), ("darwin", "open")):
             with self.subTest(platform=platform), \
-                 patch.object(gallery.sys, "platform", platform), \
-                 patch.object(gallery.subprocess, "Popen", return_value=self.process) as popen:
+                 patch.object(sys, "platform", platform), \
+                 patch.object(desktop_runtime.subprocess, "Popen", return_value=self.process) as popen:
                 self.assertEqual(gallery.open_screenshots_folder(), self.folder)
                 self.assertEqual(popen.call_args.args[0], [helper, self.folder])
 
     def test_active_instance_is_used_without_selection(self):
         with patch.object(storage, "enabled", return_value=True), \
              patch.object(paths, "active_game_dir", return_value=self.temp.name), \
-             patch.object(gallery.subprocess, "Popen", return_value=self.process):
+             patch.object(desktop_runtime.subprocess, "Popen", return_value=self.process):
             self.assertEqual(gallery.open_screenshots_folder(),
                              os.path.join(self.temp.name, "screenshots"))
 
@@ -114,7 +114,7 @@ class FolderTests(unittest.TestCase):
         os.makedirs(selected)
         Image.new("RGB", (3, 3)).save(os.path.join(selected, "same.png"))
         with patch.object(gallery, "_folders", return_value={"other": selected}), \
-             patch.object(gallery.subprocess, "Popen", return_value=self.process) as popen:
+             patch.object(desktop_runtime.subprocess, "Popen", return_value=self.process) as popen:
             self.assertEqual(gallery.open_screenshots_folder("@other@same.png"), selected)
             self.assertEqual(popen.call_args.args[0][-1], selected)
             with self.assertRaises(ValueError):
@@ -124,20 +124,20 @@ class FolderTests(unittest.TestCase):
             self.assertEqual(popen.call_count, 1)
 
     def test_helper_failure_reports_real_stderr(self):
-        real_popen = gallery.subprocess.Popen
+        real_popen = desktop_runtime.subprocess.Popen
 
         def failing_helper(command, **kwargs):
             return real_popen([sys.executable, "-c",
                                "import sys; sys.stderr.write('File manager rejected folder'); sys.exit(4)"],
                               **kwargs)
 
-        with patch.object(gallery.subprocess, "Popen", side_effect=failing_helper):
+        with patch.object(desktop_runtime.subprocess, "Popen", side_effect=failing_helper):
             with self.assertRaisesRegex(OSError, "File manager rejected folder"):
                 gallery.open_screenshots_folder()
 
     def test_long_lived_manager_is_left_open(self):
-        self.process.wait.side_effect = gallery.subprocess.TimeoutExpired("xdg-open", 10)
-        with patch.object(gallery.subprocess, "Popen", return_value=self.process):
+        self.process.wait.side_effect = desktop_runtime.subprocess.TimeoutExpired("xdg-open", 10)
+        with patch.object(desktop_runtime.subprocess, "Popen", return_value=self.process):
             self.assertEqual(gallery.open_screenshots_folder(), self.folder)
         self.process.kill.assert_not_called()
         self.process.terminate.assert_not_called()
@@ -146,8 +146,8 @@ class FolderTests(unittest.TestCase):
         for original in (None, "", "/system/lib"):
             with self.subTest(original=original), \
                  patch.dict(os.environ, {}, clear=True), \
-                 patch.object(gallery.sys, "frozen", True, create=True), \
-                 patch.object(gallery.subprocess, "Popen", return_value=self.process) as popen:
+                 patch.object(sys, "frozen", True, create=True), \
+                 patch.object(desktop_runtime.subprocess, "Popen", return_value=self.process) as popen:
                 os.environ["LD_LIBRARY_PATH"] = "/cubeon/bundled/lib"
                 if original is not None:
                     os.environ["LD_LIBRARY_PATH_ORIG"] = original

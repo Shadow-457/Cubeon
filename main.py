@@ -3144,7 +3144,7 @@ async def main(page: ft.Page):
                     if state["mod_loader"] in LOADER_IDS else 0
                 loader_status_text.value = f"{core.SUPPORTED_LOADERS[new_loader]} isn't available for this version."
                 loader_status_text.visible = True
-                page.update()
+                thread_safe_ui.refresh(loader_toggle, loader_status_text)
                 return
             state["pending_loader_install"] = {"version_id": version_id,
                                                "loader": new_loader}
@@ -3169,7 +3169,7 @@ async def main(page: ft.Page):
                 if state["mod_loader"] in LOADER_IDS else 0
             loader_status_text.value = f"{core.SUPPORTED_LOADERS[new_loader]} isn't available for this version."
             loader_status_text.visible = True
-            page.update()
+            thread_safe_ui.refresh(loader_toggle, loader_status_text)
             return
         loader_status_text.visible = False
         state["mod_loader"] = new_loader
@@ -6077,13 +6077,27 @@ async def main(page: ft.Page):
                 control.opacity = opacity
                 thread_safe_ui.refresh(control)
 
-    # "Folder" on the hero card: the answer to "where is my Minecraft folder"
-    # without leaving the Play tab (2026-10-23). Opens the game directory
-    # (not the Cubeon data dir) and always stays clickable - it is harmless
-    # when nothing is installed and is still the right folder to tidy up.
+    folder_open_lock = threading.Lock()
+
     def _open_minecraft_folder(e=None):
-        from cubeon.paths import game_dir_for
-        _open_any_folder(game_dir_for(state.get("selected_version")), "Minecraft folder")
+        if not folder_open_lock.acquire(blocking=False):
+            return
+        version_id = state.get("selected_version")
+
+        def _open():
+            try:
+                from cubeon import desktop_runtime, paths
+                desktop_runtime.open_folder(paths.game_dir_for(version_id), windows_explorer=True)
+            except Exception as error:
+                _show_snack(f"Couldn't open Minecraft folder: {error}", duration=6000)
+            finally:
+                folder_open_lock.release()
+
+        try:
+            threading.Thread(target=_open, daemon=True, name="cubeon-minecraft-folder").start()
+        except RuntimeError as error:
+            folder_open_lock.release()
+            _show_snack(f"Couldn't open Minecraft folder: {error}", duration=6000)
 
     folder_instance_btn = theme.attach_hover(
         ft.Container(
@@ -7170,24 +7184,6 @@ async def main(page: ft.Page):
         padding=ft.padding.Padding.symmetric(vertical=12),
         alignment=ft.Alignment.CENTER, ink=False, on_click=open_backups_folder, expand=True,
     )
-
-    # ------------------------------------------------------------------
-    # Desktop folder actions used by the Play card.
-    # ------------------------------------------------------------------
-    def _open_any_folder(folder, label):
-        import subprocess
-        import sys as _sys
-        try:
-            os.makedirs(folder, exist_ok=True)
-            if _sys.platform == "win32":
-                os.startfile(folder)  # noqa
-            elif _sys.platform == "darwin":
-                subprocess.Popen(["open", folder])
-            else:
-                subprocess.Popen(["xdg-open", folder])
-            set_status(f"Opened {label}")
-        except Exception as ex:
-            set_status(f"Couldn't open {label}: {ex}")
 
     minecraft_files_pane = ft.Column([
         section_label("Minecraft files"),

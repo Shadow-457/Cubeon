@@ -340,7 +340,16 @@ class ModsView:
         self.browse_source = "modrinth"
         self.provider_buttons = {
             source: ft.TextButton(
-                content=mod_catalogue.LABELS[source], height=32,
+                content=ft.Row(
+                    [
+                        ft.Image(src=f"icons/{source}.svg", width=15, height=15),
+                        ft.Text(mod_catalogue.LABELS[source]),
+                    ],
+                    spacing=6,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                height=32,
                 style=self.selector_style(source == self.browse_source),
                 data=f"mods-provider-{source}",
                 on_click=lambda event, value=source: self._choose_browse_source(value),

@@ -57,11 +57,11 @@ import launcher_core as core
 DEFAULT_CAPE_PREVIEW_SRC = "capes/cubeon_cape_preview.png"
 DEFAULT_SKIN_PREVIEW_SRC = "skins/steve-preview.png"
 
-# Low-res thumbnails: smaller renders, smaller files, smaller decoded bitmaps.
-COSMETIC_THUMB_SIZE = (48, 48)   # was (64, 64)
-SKIN_THUMB_SCALE = 2             # was 3
-CAPE_THUMB_SCALE = 2             # was 3
-THUMB_CACHE_WIDTH = 64           # max decode width Flutter keeps per tile
+# Ultra-low-res thumbnails: minimal renders, tiny files, minimal decoded bitmaps.
+COSMETIC_THUMB_SIZE = (24, 24)
+SKIN_THUMB_SCALE = 1
+CAPE_THUMB_SCALE = 1
+THUMB_CACHE_WIDTH = 32           # max decode width Flutter keeps per tile
 
 TILE_FILL = ft.Colors.with_opacity(0.6, ft.Colors.BLACK)
 TILE_EDGE = ft.Colors.with_opacity(0.10, ft.Colors.WHITE)
@@ -182,9 +182,12 @@ class StatusLine:
         return self.text.value or ""
 
     def set(self, message: str = ""):
+        text = message or ""
         with tree_lock():
-            self.text.value = message or ""
-            self.text.tooltip = hover_hint(message or None)
+            if self.text.value == text:
+                return
+            self.text.value = text
+            self.text.tooltip = hover_hint(text or None)
         ui_refresh(self.text)
 
 

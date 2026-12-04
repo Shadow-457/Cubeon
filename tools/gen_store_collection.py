@@ -612,91 +612,90 @@ def math_aura():
     return {**aura.item(), "orbital_burst": True, "head_gather": True}
 
 
+def _hex_rgba(col):
+    return (int(col[1:3], 16), int(col[3:5], 16), int(col[5:7], 16), 255)
+
+
+def _flame_sprite(size, seed=0):
+    """Pixel-art rising flame particle sprite (transparent background)."""
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    mid = (size - 1) / 2.0
+    for y in range(size):
+        t = 1.0 - (y / max(1, size - 1))  # 0 at bottom, 1 at top
+        sway = math.sin(t * 4.5 + seed) * (size * 0.12)
+        half_w = max(0.6, (size * 0.42) * math.sin(max(0.05, t) * math.pi * 0.85) * (1.0 - 0.35 * t))
+        for x in range(size):
+            dx = abs(x - (mid + sway))
+            if dx <= half_w:
+                core = dx / max(0.5, half_w)
+                if t < 0.35 and core < 0.45:
+                    col = '#fff6cc'
+                elif t < 0.55 and core < 0.7:
+                    col = '#ffbe2e'
+                elif core < 0.85:
+                    col = '#ff6a14'
+                else:
+                    col = '#d42608'
+                img.putpixel((x, y), _hex_rgba(col))
+    return img
+
+
+def _ember_sprite(size=6, hot=True):
+    """Pixel-art glowing ember spark."""
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    mid = (size - 1) / 2.0
+    for y in range(size):
+        for x in range(size):
+            d = math.hypot(x - mid, y - mid)
+            if d <= size * 0.25:
+                img.putpixel((x, y), _hex_rgba('#fff6cc' if hot else '#ffe57f'))
+            elif d <= size * 0.45:
+                img.putpixel((x, y), _hex_rgba('#ff941a' if hot else '#e0310c'))
+    return img
+
+
 def fire_aura():
     aura = Model("aura", "fire-aura", "Blazing Fire Aura",
-        "Four counter-rotating helical fire ribbons, rising flame tongues and glowing shoulder embers swirl around your body.")
-    # 4 continuous counter-rotating helical fire ribbons (rigs 0..3).
-    core_colors = ['#fff6cc', '#ffe37a', '#ffbe2e', '#ff6a14', '#e0310c']
-    outer_colors = ['#ff5510', '#d42608', '#9e1708']
-    for r_idx in range(4):
-        base_a = r_idx * (math.tau / 4)
-        twist_dir = 1 if r_idx % 2 == 0 else -1
-        y_start = 22.0 - (r_idx % 2) * 2.0
-        y_end = -0.5 - (r_idx % 2) * 1.5
-        r_base = 14.0 + (r_idx % 2) * 1.2
-        steps = 30
-        pts = []
-        for s in range(steps):
-            t = s / (steps - 1)
-            ang = base_a + twist_dir * t * 1.75
-            rad = r_base + 1.8 * math.sin(t * math.pi)
-            y = y_start + (y_end - y_start) * t
-            pts.append((math.cos(ang) * rad, y, math.sin(ang) * rad))
-        px = round(sum(p[0] for p in pts) / len(pts), 3)
-        py = round(sum(p[1] for p in pts) / len(pts), 3)
-        pz = round(sum(p[2] for p in pts) / len(pts), 3)
-        piv = (px, py, pz)
-        for s, (x, y, z) in enumerate(pts):
-            t = s / (steps - 1)
-            thick = 1.0 if t < 0.3 else (0.75 if t < 0.65 else (0.5 if t < 0.88 else 0.375))
-            c_idx = min(len(core_colors) - 1, int(t * len(core_colors)))
-            aura.box((round(x - thick / 2, 3), round(y - thick * 0.625, 3), round(z - thick / 2, 3)),
-                     (thick, thick * 1.25, thick), core_colors[c_idx], motion="orbit", pivot=piv)
-            if s < steps - 6 and s % 3 == 0:
-                ang = base_a + twist_dir * t * 1.75
-                ox = x + math.cos(ang) * 0.45
-                oz = z + math.sin(ang) * 0.45
-                o_idx = min(len(outer_colors) - 1, int(t * 1.3 * len(outer_colors)))
-                aura.box((round(ox - 0.375, 3), round(y - 0.375, 3), round(oz - 0.375, 3)),
-                         (0.625, 0.875, 0.625), outer_colors[o_idx], motion="orbit", pivot=piv)
-        # Trailing ember sparks above the ribbon tip.
-        tx, ty, tz = pts[-1]
-        for k, (dy, dr, col, sz) in enumerate(((-1.25, 0.4, '#ffe57f', 0.375), (-2.5, -0.3, '#ff6814', 0.25))):
-            aura.box((round(tx + dr, 3), round(ty + dy, 3), round(tz + (k - 0.5) * 0.4, 3)),
-                     (sz, sz, sz), col, motion="orbit", pivot=piv)
+        "Swirling flame particles, rising fire wisps and glowing ember sparks dance around your body.")
+    flame_lg = _flame_sprite(12, seed=0.4)
+    flame_md = _flame_sprite(10, seed=1.9)
+    flame_sm = _flame_sprite(8, seed=3.1)
+    ember_hot = _ember_sprite(6, hot=True)
+    ember_dim = _ember_sprite(5, hot=False)
 
-    # 4 sculpted S-curved rising flame-tongue plumes (rigs 4..7).
-    for p_idx in range(4):
-        ang = (p_idx + 0.5) * (math.tau / 4)
-        rad = 13.8 + (p_idx % 2) * 0.9
-        cx = round(math.cos(ang) * rad, 3)
-        cz = round(math.sin(ang) * rad, 3)
-        cy = 14.5 - (p_idx % 2) * 5.5
-        piv = (cx, cy, cz)
-        tx_dir, tz_dir = -math.sin(ang), math.cos(ang)
-        flame_steps = (
-            (0.0, 1.0, 1.5, 1.25, '#9e1708'),
-            (0.15, 0.0, 1.375, 1.375, '#d92b0c'),
-            (0.3, -1.0, 1.125, 1.375, '#ff5e14'),
-            (0.15, -2.0, 0.875, 1.25, '#ff941a'),
-            (-0.15, -3.0, 0.625, 1.125, '#ffbd2e'),
-            (-0.4, -3.9, 0.375, 0.875, '#ffe57f'),
-        )
-        for sway, dy, w, h, col in flame_steps:
-            fx = round(cx + tx_dir * sway - w / 2, 3)
-            fz = round(cz + tz_dir * sway - w / 2, 3)
-            aura.box((fx, cy + dy, fz), (w, h, w), col, motion="orbit", pivot=piv)
-        # Incandescent white-hot inner heart
-        aura.box((cx - 0.375, cy - 0.75, cz - 0.375), (0.75, 1.25, 0.75), '#fff6cc', motion="orbit", pivot=piv)
-        # Floating ember sparks above the tip
-        aura.box((round(cx - tx_dir * 0.5, 3), cy - 4.9, round(cz - tz_dir * 0.5, 3)),
-                 (0.375, 0.375, 0.375), '#fff0a8', motion="orbit", pivot=piv)
-        aura.box((round(cx + tx_dir * 0.3, 3), cy - 5.9, round(cz + tz_dir * 0.3, 3)),
-                 (0.25, 0.25, 0.25), '#ff7818', motion="orbit", pivot=piv)
+    # 36 swirling flame & ember particles arranged in rising helical streams.
+    for i in range(36):
+        t = i / 35.0
+        ang = i * 0.72 + (i % 3) * (math.tau / 3)
+        rad = 12.5 + 3.2 * math.sin(t * math.pi * 2.0 + i)
+        y = 22.0 - t * 26.0 + math.sin(i * 1.7) * 1.4
+        x = math.cos(ang) * rad
+        z = math.sin(ang) * rad
+        piv = (round(x * 0.85, 3), round(y, 3), round(z * 0.85, 3))
+        if i % 4 == 0:
+            sprite, px = flame_lg, 12
+        elif i % 4 == 1:
+            sprite, px = flame_md, 10
+        elif i % 4 == 2:
+            sprite, px = flame_sm, 8
+        else:
+            sprite, px = (ember_hot if i % 8 == 3 else ember_dim), (6 if i % 8 == 3 else 5)
+        half = px / 32.0
+        aura.panel(sprite, (round(x - half, 3), round(y - half, 3), round(z - 0.0625, 3)),
+                   px=px, depth=0.125, motion="orbit", pivot=piv, flip=(i % 2 == 1))
 
-    # 2 sleek blazing shoulder flame-wisps (aura motion + orbital_burst lap).
-    for side in (-1, 1):
-        px, py, pz = side * 10.5, -4.5, 5.5
-        piv = (px, py, pz)
-        # Curved teardrop flame-wisp silhouette
-        aura.box((px - 0.75, py - 0.5, pz - 0.75), (1.5, 1.375, 1.5), '#d92b0c', motion="aura", pivot=piv)
-        aura.box((px - 0.625, py - 1.125, pz - 0.625), (1.25, 1.5, 1.25), '#ff5e14', motion="aura", pivot=piv)
-        aura.box((px - 0.5, py - 0.75, pz - 0.5), (1.0, 1.125, 1.0), '#ffbd2e', motion="aura", pivot=piv)
-        aura.box((px - 0.375, py - 0.5, pz - 0.375), (0.75, 0.75, 0.75), '#fff8d6', motion="aura", pivot=piv)
-        # Tapered licking flame tail curving inward/upward
-        aura.box((px - side * 0.25 - 0.375, py - 2.0, pz - 0.375), (0.75, 1.0, 0.75), '#ff8814', motion="aura", pivot=piv)
-        aura.box((px - side * 0.5 - 0.25, py - 2.75, pz - 0.25), (0.5, 0.75, 0.5), '#ffe073', motion="aura", pivot=piv)
-        aura.box((px - side * 0.625 - 0.125, py - 3.625, pz - 0.125), (0.25, 0.25, 0.25), '#fff6cc', motion="aura", pivot=piv)
+    # 8 high rising ember sparks near the shoulders & head.
+    for k in range(8):
+        ang = k * (math.tau / 8) + 0.3
+        rad = 10.5 + (k % 2) * 2.0
+        x = math.cos(ang) * rad
+        z = math.sin(ang) * rad
+        y = -4.0 - (k % 3) * 2.2
+        sprite = ember_hot if k % 2 == 0 else ember_dim
+        px = 6 if k % 2 == 0 else 5
+        half = px / 32.0
+        aura.panel(sprite, (round(x - half, 3), round(y - half, 3), round(z - 0.0625, 3)),
+                   px=px, depth=0.125, motion="orbit", pivot=(round(x, 3), round(y, 3), round(z, 3)))
 
     item = aura.item()
     item["orbital_burst"] = True

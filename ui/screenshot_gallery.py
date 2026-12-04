@@ -137,6 +137,9 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
 
     def _select_locked(item):
         filename = item["filename"]
+        previous = state.get("selected")
+        if previous == filename:
+            return
         state["selected"] = filename
         state["generation"] += 1
         generation = state["generation"]
@@ -151,10 +154,14 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
         selected_image.visible = False
         selected_empty.visible = True
         copy_button.disabled = False
-        for name, (card, _img, _loading) in thumb_refs.items():
+        for name, selected in ((previous, False), (filename, True)):
+            ref = thumb_refs.get(name) if name else None
+            if ref is None:
+                continue
+            card = ref[0]
             card.border = ft.border.Border.all(
-                1, ACCENT if name == filename else CARD_BORDER)
-            card.bgcolor = ACCENT_TINT if name == filename else CARD_FILL
+                1, ACCENT if selected else CARD_BORDER)
+            card.bgcolor = ACCENT_TINT if selected else CARD_FILL
             thread_safe_ui.refresh(card)
         thread_safe_ui.refresh(selected_name)
         thread_safe_ui.refresh(selected_meta)
@@ -303,11 +310,15 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
         def _confirm(_e=None):
             try:
                 store.delete_screenshot(filename)
+                with thread_safe_ui.TREE_LOCK:
+                    if state.get("selected") == filename:
+                        state["selected"] = None
                 dialogs.close_dialog(page, confirm)
                 _refresh()
             except Exception as ex:
-                status.value = f"Couldn't delete screenshot: {ex}"
-                thread_safe_ui.refresh(status)
+                with thread_safe_ui.TREE_LOCK:
+                    status.value = f"Couldn't delete screenshot: {ex}"
+                    thread_safe_ui.refresh(status)
 
         confirm = ft.AlertDialog(
             modal=True,

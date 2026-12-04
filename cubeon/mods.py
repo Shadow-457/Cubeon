@@ -1148,7 +1148,10 @@ def delete_mod(mc_version: str | None, loader: str | None, filename: str,
     # Play automatically fills the performance suite. Remember an explicit
     # removal before unlinking, otherwise the next Play silently brings it back.
     from .perf_mods import remember_removal
-    remember_removal(profile_dir, filename, _read_meta(profile_dir, filename), loader)
+    from . import account_switcher
+    metadata = _read_meta(profile_dir, filename)
+    remember_removal(profile_dir, filename, metadata, loader)
+    account_switcher.remember_removal(profile_dir, filename, metadata, loader)
     # lexists, not exists: a profile entry may be a dangling link into the
     # global mods store (the store's copy was deleted/moved). os.path.exists
     # is False for a dead link, so removing "the file" used to do nothing -
@@ -2291,6 +2294,13 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
             if descriptor == "quilt.mod.json":
                 d = json.loads(descriptor_bytes("quilt.mod.json").decode("utf-8", "replace"))
                 q = d.get("quilt_loader") or {}
+                version = str(q.get("version") or "")
+                provided = {}
+                for alias in q.get("provides") or []:
+                    if isinstance(alias, str):
+                        provided[alias.lower()] = version
+                    elif isinstance(alias, dict) and isinstance(alias.get("id"), str):
+                        provided[alias["id"].lower()] = str(alias.get("version") or version)
                 def _pairs(items):
                     out = {}
                     for it in items or []:
@@ -2299,11 +2309,12 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                     return out
                 return {
                     "id": q.get("id"),
-                    "version": str(q.get("version") or ""),
+                    "version": version,
                     "name": q.get("id") or "",
                     "depends": _pairs(q.get("depends")),
                     "breaks": _pairs(q.get("breaks")),
                     "loaders": ["quilt"],
+                    "provided": provided,
                 }
             if descriptor:
                 import tomllib
@@ -2455,7 +2466,10 @@ def _doctor_runtime_versions(mc_version: str, loader: str, version_id: str | Non
                                             version, f"{artifact}-{version}.jar")
                     loader_path = os.path.realpath(os.path.join(library_root, relative))
                     if os.path.commonpath((library_root, loader_path)) == library_root:
-                        _, bundled = _doctor_metadata(loader_path, loader)
+                        metadata, bundled = _doctor_metadata(loader_path, loader)
+                        # Quilt declares the version of Fabric Loader it provides.
+                        if loader == "quilt" and metadata:
+                            runtime["fabricloader"] = (metadata.get("provided") or {}).get("fabricloader")
                         runtime.update({identity: bundled_version
                                         for identity, bundled_version in bundled.items()
                                         if identity not in DOCTOR_RUNTIME_IDS and bundled_version})

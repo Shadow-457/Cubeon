@@ -260,7 +260,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         install_status.color = TEXT
         install_cancel_btn.disabled = False
         install_cancel_btn.visible = True
-        page.update()
+        thread_safe_ui.refresh(install_bar, install_status, install_cancel_btn)
 
     def _end_install_ok(meta):
         preparing["value"] = False
@@ -272,7 +272,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         install_status.value = f"Installed {meta.get('name', 'modpack')} ✓"
         install_status.color = ACCENT
         install_bar.value = 1
-        page.update()
+        thread_safe_ui.refresh(install_bar, install_status, install_cancel_btn)
         # Phase 7: a local OS toast. A modpack install is the longest thing the
         # launcher does, so this is the one people actually walk away from.
         # Best-effort by construction (see cubeon/osnotify.py).
@@ -315,7 +315,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         install_status.value = status_text.human(message)
         install_status.color = DANGER
         install_bar.value = 0
-        page.update()
+        thread_safe_ui.refresh(install_bar, install_status, install_cancel_btn)
 
     def _end_install_cancelled():
         """A cancelled install is a choice, not a failure - report it calmly.
@@ -331,7 +331,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         install_status.value = "Install cancelled - nothing was marked as installed."
         install_status.color = TEXT_DIM
         install_bar.value = 0
-        page.update()
+        thread_safe_ui.refresh(install_bar, install_status, install_cancel_btn)
 
     def run_install(*, url=None, file_path=None, cf_file=None, icon_url=None,
                     source_id=None, preclaimed=False, feedback=None):
@@ -1208,7 +1208,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         if busy["value"]:
             install_status.value = "Wait for the current install to finish before playing this pack."
             install_status.color = DANGER
-            page.update()
+            thread_safe_ui.refresh(install_status)
             return
         go_to_pack(m)
 
@@ -1240,7 +1240,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
             if busy["value"]:
                 install_status.value = "Wait for the current install to finish before deleting packs."
                 install_status.color = DANGER
-                page.update()
+                thread_safe_ui.refresh(install_status)
                 return
             version_id = m.get("version_id")
             name = m.get("name", "Modpack")
@@ -1274,7 +1274,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                         if "no longer exists" not in str(ve).lower():
                             delete_status.value = f"Couldn't delete {name}: {ve}"
                             delete_status.color = DANGER
-                            page.update()
+                            thread_safe_ui.refresh(delete_status)
                             return
                 # 2) Remove the modpack-tracking record so it stops being
                 #    listed here, regardless of whether step 1 found a
@@ -1318,7 +1318,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                 else:
                     delete_status.value = f"{name} had nothing left to delete."
                     delete_status.color = TEXT_DIM
-                page.update()
+                thread_safe_ui.refresh(delete_status)
 
             content_lines = [
                 ft.Text(f"This permanently deletes '{name}' and its Minecraft "

@@ -2,6 +2,7 @@
 import inspect
 from pathlib import Path
 import sys
+import threading
 from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
@@ -9,7 +10,7 @@ import _sandbox_home
 _sandbox_home.isolate()
 import _fuzz_common as fz
 import app_driver
-from cubeon import config, mods, paths, storage, versions
+from cubeon import config, desktop_runtime, dialogs, mods, paths, storage, versions
 from cubeon.atomicio import write_json
 
 
@@ -60,6 +61,9 @@ def main():
     controls = fz.every_control(page)
     select = callback(controls, '_pick_version')
     play = callback(controls, 'on_play_click')
+    folder_button = next(control for control in controls
+                         if getattr(getattr(control, 'content', None), 'label', None)
+                         == 'Open Minecraft folder')
     scope = inspect.getclosurevars(play).nonlocals
     state = scope['state']
     assert state['selected_version'] == damaged
@@ -76,6 +80,36 @@ def main():
         select(damaged)
         assert play() is False
         assert not launch.called and not install.called
+
+    folder_workers = []
+    finished = threading.Event()
+
+    def record_worker(*args, **kwargs):
+        folder_workers.append(threading.current_thread())
+        finished.set()
+
+    def wait_for_folder_worker():
+        assert finished.wait(3), 'Folder click did not finish'
+        worker = folder_workers[-1]
+        assert worker is not threading.current_thread()
+        worker.join(timeout=3)
+        assert not worker.is_alive()
+        finished.clear()
+
+    with patch.object(desktop_runtime, 'open_folder', side_effect=record_worker) as opener, \
+         patch.object(dialogs, 'show_snack', side_effect=record_worker) as notice:
+        folder_button.on_click(None)
+        wait_for_folder_worker()
+        opener.assert_not_called()
+        assert "Couldn't open Minecraft folder" in notice.call_args.args[1]
+        assert 'Instance metadata is missing' in notice.call_args.args[1]
+        notice.reset_mock()
+        select(healthy)
+        folder_button.on_click(None)
+        wait_for_folder_worker()
+        opener.assert_called_once_with(healthy_game, windows_explorer=True)
+        notice.assert_not_called()
+
     callback(controls, 'switch_tab')('settings')
     assert any(getattr(c, 'data', None) == 'replay-onboarding' for c in fz.every_control(page))
     assert not metadata.exists()

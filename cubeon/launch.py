@@ -1646,12 +1646,13 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
     # would make the game a background-job SIGTTIN casualty.
     return _spawn_game(command, game_dir, version_id, username, mc_version,
                        loader, status_cb=status_cb, log_cb=log_cb, on_exit=on_exit,
-                       configured_java=(cfg or {}).get("java_path"))
+                       configured_java=(cfg or {}).get("java_path"),
+                       install_account_switcher=cfg is not None)
 
 
 def _spawn_game(command, game_dir, version_id, username, mc_version, loader, *,
                 status_cb=None, log_cb=None, on_exit=None, stage_java=True, game_env=None,
-                configured_java=None):
+                configured_java=None, install_account_switcher=False):
     """Shared detached process/log/liveness lifecycle for Java and native games."""
     session_id = uuid.uuid4().hex
     set_active_game_dir(game_dir)
@@ -1754,6 +1755,14 @@ def _spawn_game(command, game_dir, version_id, username, mc_version, loader, *,
                     from .content_checks import remember_runtime
                     remember_runtime(("mod", mc_version, loader, version_id), command[0],
                                      runtime_versions["java"], configured_java)
+                if install_account_switcher:
+                    try:
+                        from . import account_switcher
+                        account_switcher.ensure_installed(mc_version, loader, version_id,
+                                                          runtime_versions, status_cb=status_cb)
+                    except Exception:
+                        logging.getLogger(__name__).info(
+                            "In-Game Account Switcher setup skipped", exc_info=True)
                 dependency_report = run_dependency_doctor(
                     mc_version, loader, version_id=version_id, status_cb=status_cb,
                     check_online=False, auto_fix=False,

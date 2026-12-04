@@ -1017,11 +1017,14 @@ def get_skin_face_url(username: str) -> str:
 
 
 def get_discord_face_url(username: str) -> str | None:
-    """Return a confirmed immutable public face; never advertise a pending upload."""
+    """Return a public face URL for Discord RPC, preferring the immutable texture hash."""
+    clean = (username or "").strip()
+    if not clean:
+        return None
     state = _load_publish_state()
     face = state.get("face_hash")
-    if (state.get("base") != csl.CUBEON_API_BASE
-            or str(state.get("username", "")).lower() != (username or "").strip().lower()
-            or not isinstance(face, str) or not re.fullmatch(r"[a-f0-9]{64}", face)):
-        return None
-    return csl.CUBEON_API_BASE + "/textures/" + face
+    if (state.get("base") == csl.CUBEON_API_BASE
+            and str(state.get("username", "")).lower() == clean.lower()
+            and isinstance(face, str) and re.fullmatch(r"[a-f0-9]{64}", face)):
+        return csl.CUBEON_API_BASE + "/textures/" + face
+    return get_skin_face_url(clean)

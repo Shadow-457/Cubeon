@@ -18,7 +18,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent),
                 str(Path(__file__).resolve().parents[1])]
 import _sandbox_home
 _sandbox_home.isolate()
-from cubeon import mod_dependencies as deps, mods, net, perf_mods
+from cubeon import account_switcher, mod_dependencies as deps, mods, net, perf_mods
 
 
 def jar(identity, version, depends=None, nested=None, breaks=None):
@@ -51,6 +51,8 @@ def launch_gate(fixture, loader="fabric"):
     scope = dict(_spawn_lock=Lock(), mc_version=fixture.mc, loader=loader, version_id=fixture.instance,
                  status_cb=None, command=["fixture-java"], game_dir=str(fixture.profile), log_fh=None, log_path="unused",
                  configured_java="configured-java", java_major_version=lambda executable:21,
+                 install_account_switcher=False,
+                 logging=logging,
                  popen_kwargs={}, session_id="test", username="test", stage_java=True, _active_logs=set(),
                  _prune_game_logs=lambda: None, subprocess=SimpleNamespace(Popen=spawn, DEVNULL=-1, STDOUT=-2),
                  _check_game_available=_check_game_available, _game_spawn_command=_game_spawn_command,
@@ -380,6 +382,24 @@ class DependencyTests(unittest.TestCase):
         self.assertIn("installed: 0.5.4", report["unfixed"][0]["detail"])
         self.assertEqual(self.lookups, [])
 
+    def test_quilt_runtime_reads_its_declared_fabric_loader_version(self):
+        game = Path(self.temp.name) / "game"
+        profile = game / "versions" / self.instance
+        profile.mkdir(parents=True)
+        profile.joinpath(self.instance + ".json").write_text(json.dumps({
+            "libraries": [{"name": "org.quiltmc:quilt-loader:0.30.2"}]}))
+        loader = game / "libraries/org/quiltmc/quilt-loader/0.30.2/quilt-loader-0.30.2.jar"
+        loader.parent.mkdir(parents=True)
+        with zipfile.ZipFile(loader, "w") as archive:
+            archive.writestr("quilt.mod.json", json.dumps({"schema_version": 1, "quilt_loader": {
+                "id": "quilt_loader", "group": "org.quiltmc", "version": "0.30.2",
+                "provides": [{"id": "fabricloader", "version": "0.19.5"}],
+            }}))
+        with patch.object(mods, "MINECRAFT_DIR", str(game)):
+            runtime = mods._doctor_runtime_versions(self.mc, "quilt", self.instance)
+        self.assertEqual(runtime["quilt_loader"], "0.30.2")
+        self.assertEqual(runtime["fabricloader"], "0.19.5")
+
     def test_explicit_newer_mixinextras_can_satisfy_old_loader_bundle(self):
         with self.loader_fixture("0.5.4"):
             self.profile.joinpath("mixinextras.jar").write_bytes(jar("mixinextras", "0.5.5"))
@@ -422,6 +442,83 @@ class DependencyTests(unittest.TestCase):
         perf_lookup.assert_not_called()
         self.assertIn("repaired dependencies: cloth-config", report["detail"])
         self.assertFalse(self.run_doctor()["unfixed"])
+
+    def account_switcher_releases(self):
+        self.profile.joinpath("moreculling-1.6.2.jar").unlink()
+        api = self.remote_jar("fabric-api", "1.0", nested={
+            "screen": jar("fabric-screen-api-v1", "2.0")})
+        ias = self.remote_jar("ias", "9.0", depends={
+            "minecraft": self.mc, "java": ">=21", "fabric-screen-api-v1": ">=2.0"})
+        api.update(compatible=True, version_type="release", id="api-build")
+        ias.update(compatible=True, version_type="release", id="ias-build", dependencies=[{
+            "project_id": "P7dR8mSH", "version_id": "api-build", "dependency_type": "required"}])
+        return {"cudtvDnd": [ias], "P7dR8mSH": [api]}
+
+    def test_play_installs_the_switcher_and_its_api_before_spawning(self):
+        from cubeon import content, content_checks
+
+        releases = self.account_switcher_releases()
+        pack_jar = jar("pack-mod", "1.0")
+        self.profile.joinpath("pack-mod.jar").write_bytes(pack_jar)
+        self.profile.joinpath("_modpack.json").write_text("{}")
+        module, scope, events = launch_gate(self)
+        scope["install_account_switcher"] = True
+        with patch.object(mods, "get_mod_versions", side_effect=lambda project, *a, **kw: releases[project]) as lookup, \
+             patch.object(net, "download_to", side_effect=self.download), \
+             patch.object(content_checks, "remember_runtime"), \
+             patch.object(content, "sync_content_to_game"):
+            exec(compile(module, "<actual Play gate with the account switcher>", "exec"), scope)
+            self.assertEqual(events, ["sync", "spawn"])
+            self.assertEqual(lookup.call_args_list[1].args, ("P7dR8mSH", self.mc, "fabric"))
+            self.assertEqual(lookup.call_args_list[1].kwargs["file_id"], "api-build")
+            self.assertEqual(self.profile.joinpath("pack-mod.jar").read_bytes(), pack_jar)
+            self.assertEqual(mods._read_meta(str(self.profile), "ias-9.0.jar")["project_id"], "cudtvDnd")
+            self.assertTrue(self.profile.joinpath("fabric-api-1.0.jar").is_file())
+            self.assertFalse(account_switcher.ensure_installed(self.mc, "fabric", self.instance, {"java": 21}))
+            self.assertEqual(lookup.call_count, 2)
+
+    def test_switcher_setup_failure_does_not_block_play_or_leave_a_partial_install(self):
+        from cubeon import content, content_checks
+
+        releases = self.account_switcher_releases()
+        module, scope, events = launch_gate(self)
+        scope["install_account_switcher"] = True
+        write_meta = mods._write_meta
+
+        def fail_ias_metadata(profile, filename, *args, **kwargs):
+            if filename == "ias-9.0.jar":
+                raise OSError("Could not write IAS metadata")
+            return write_meta(profile, filename, *args, **kwargs)
+
+        with patch.object(mods, "get_mod_versions", side_effect=lambda project, *a, **kw: releases[project]), \
+             patch.object(net, "download_to", side_effect=self.download), \
+             patch.object(mods, "_write_meta", side_effect=fail_ias_metadata), \
+             patch.object(content_checks, "remember_runtime"), \
+             patch.object(content, "sync_content_to_game"):
+            exec(compile(module, "<actual Play gate after account switcher setup fails>", "exec"), scope)
+        self.assertEqual(events, ["sync", "spawn"])
+        self.assertFalse(list(self.profile.glob("*.jar*")))
+
+    def test_account_switcher_rejects_conflicts_and_keeps_a_deliberate_removal(self):
+        releases = self.account_switcher_releases()
+        conflicting = self.profile / "conflicting.jar"
+        conflicting.write_bytes(jar("conflicting", "1.0", breaks={"ias": "*"}))
+        with patch.object(mods, "get_mod_versions", side_effect=lambda project, *a, **kw: releases[project]), \
+             patch.object(net, "download_to", side_effect=self.download):
+            self.assertFalse(account_switcher.ensure_installed(self.mc, "fabric", self.instance, {"java": 21}))
+        self.assertEqual(list(self.profile.glob("*.jar*")), [conflicting])
+        conflicting.unlink()
+
+        manually_disabled = self.profile / "renamed.jar.disabled"
+        manually_disabled.write_bytes(jar("ias", "1.0"))
+        with patch.object(mods, "get_mod_versions") as lookup:
+            self.assertFalse(account_switcher.ensure_installed(self.mc, "fabric", self.instance, {"java": 21}))
+            mods.delete_mod(self.mc, "fabric", manually_disabled.name, version_id=self.instance)
+            self.assertFalse(account_switcher.ensure_installed(self.mc, "fabric", self.instance, {"java": 21}))
+            self.assertFalse(account_switcher.ensure_installed(self.mc, "vanilla", self.instance, {"java": 21}))
+            self.assertFalse(account_switcher.ensure_installed(self.mc, "rust", self.instance, {"java": 21}))
+            lookup.assert_not_called()
+        self.assertFalse(manually_disabled.exists())
 
     def test_pack_launch_uses_loader_resolution_and_still_blocks_bad_archives(self):
         from cubeon import content, content_checks

@@ -1,9 +1,11 @@
-"""Select shipped desktop clients and follow macOS LaunchServices processes."""
+"""Run Cubeon's native desktop client and hand off folders to the system."""
 import asyncio
 import logging
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -12,6 +14,43 @@ _DISTROS = {
     "ubuntu22.04": (2, 35), "debian12": (2, 36), "ubuntu24.04": (2, 39),
 }
 _ARCHIVE = re.compile(r"^flet-linux-([\w.]+)(-light)?-([\w]+)\.tar\.gz$")
+
+
+def open_folder(folder: str, *, windows_explorer: bool = False) -> str:
+    """Create and open a folder on a worker, raising when the handoff fails."""
+    folder = os.path.abspath(folder)
+    os.makedirs(folder, exist_ok=True)
+    if sys.platform == "win32":
+        if windows_explorer:
+            # A replacement folder handler can accept a request without opening
+            # a window. Give Explorer the full path as one quoted argument.
+            explorer = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")
+            os.startfile(explorer, arguments=f'"{folder}"')  # type: ignore[attr-defined]
+        else:
+            os.startfile(folder)  # type: ignore[attr-defined]
+        return folder
+    if sys.platform.startswith("linux"):
+        command = ["xdg-open", folder]
+    elif sys.platform == "darwin":
+        command = ["open", folder]
+    else:
+        raise OSError(f"Opening folders is unsupported on {sys.platform}")
+
+    from .incident import client_environment
+
+    # A file avoids pipe backpressure if the helper stays attached to the file manager.
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
+                                   start_new_session=True, env=client_environment(os.environ))
+        try:
+            code = process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            return folder  # Leave the file manager running.
+        if code:
+            errors.seek(0)
+            detail = errors.read(1024).decode("utf-8", errors="replace").strip()
+            raise OSError(detail or f"{command[0]} exited with status {code}")
+    return folder
 
 
 async def wait_window_ready(window, *, platform=None, timeout=5.0):

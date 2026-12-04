@@ -76,7 +76,13 @@ The first launch downloads missing game components and can take longer.
 In **Instances → New instance**, you can choose a Java version and loader you
 already have. **Create & Play** reuses the game files and starts a separate
 instance with its own worlds, mods, and settings. Use **Rename** on Play to
-give either instance a name.
+give either instance a name. **Folder** opens the selected instance's game
+directory. On Windows it opens directly in File Explorer.
+
+Cubeon adds **In-Game Account Switcher** on the first successful setup for each
+compatible Java instance. Play checks the Minecraft version, loader, and required
+mods. If a compatible set is unavailable, Play continues with the existing mods.
+You can disable or remove the switcher in **Mods → Installed** for that instance.
 
 While a game is open, **Play Another** starts the selected inactive instance.
 If you've selected a running instance, it opens the instance picker. **Quit

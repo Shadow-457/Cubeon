@@ -12,9 +12,22 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from cubeon.desktop_runtime import configure, wait_macos_client, wait_window_ready
+from cubeon.desktop_runtime import configure, open_folder, wait_macos_client, wait_window_ready
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class FolderOpeningTests(unittest.TestCase):
+    def test_direct_explorer_gets_the_full_quoted_path(self):
+        with tempfile.TemporaryDirectory() as work, \
+             patch.object(sys, "platform", "win32"), \
+             patch.dict(os.environ, {"SystemRoot": work}), \
+             patch.object(os, "startfile", create=True) as startfile:
+            folder = str(Path(work) / "Instance, café worlds")
+            self.assertEqual(open_folder(folder, windows_explorer=True), folder)
+            self.assertTrue(os.path.isdir(folder))
+            startfile.assert_called_once_with(os.path.join(work, "explorer.exe"),
+                                              arguments=f'"{folder}"')
 
 
 class DesktopRuntimeTests(unittest.TestCase):

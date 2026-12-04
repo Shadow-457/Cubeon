@@ -24,13 +24,11 @@ from __future__ import annotations
 import base64
 import io
 import os
-import subprocess
-import sys
-import tempfile
 from datetime import datetime
 
 from PIL import Image, ImageOps
 
+from .desktop_runtime import open_folder
 from .paths import CACHE_DIR, MINECRAFT_DIR
 
 
@@ -248,40 +246,4 @@ def open_screenshots_folder(filename: str | None = None) -> str:
         folder = os.path.dirname(clipboard_path(filename))
     else:
         folder = os.path.join(paths.active_game_dir(), "screenshots") if storage.enabled() else SCREENSHOTS_DIR
-    folder = os.path.abspath(folder)
-    os.makedirs(folder, exist_ok=True)
-    if sys.platform == "win32":
-        os.startfile(folder)  # type: ignore[attr-defined]
-        return folder
-    elif sys.platform.startswith("linux"):
-        command = ["xdg-open", folder]
-    elif sys.platform == "darwin":
-        command = ["open", folder]
-    else:
-        raise OSError(f"Opening folders is unsupported on {sys.platform}")
-
-    env = os.environ.copy()
-    if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
-        # PyInstaller prepends its bundled libraries; system file managers need
-        # the original search path rather than Cubeon's bundled libraries.
-        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
-        if original is not None:
-            env["LD_LIBRARY_PATH"] = original
-        else:
-            env.pop("LD_LIBRARY_PATH", None)
-
-    # A file avoids pipe backpressure if a helper keeps the file manager alive.
-    with tempfile.TemporaryFile() as errors:
-        process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
-                                   stderr=errors, start_new_session=True, env=env)
-        try:
-            code = process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            # Some desktop helpers remain attached to the open file manager.
-            # Leave it running; opening a folder must never close its window.
-            return folder
-        if code:
-            errors.seek(0)
-            detail = errors.read(1024).decode("utf-8", errors="replace").strip()
-            raise OSError(detail or f"{command[0]} exited with status {code}")
-    return folder
+    return open_folder(folder)
