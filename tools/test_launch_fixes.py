@@ -585,6 +585,21 @@ with tempfile.TemporaryDirectory() as directory:
         bundle.write_bytes(cache.read_bytes())
         check(cubeonfriends.find_jar("26.1") == str(cache),
               "identical artifacts keep cache-first ordering")
+        # A preserved cache can have later ZIP timestamps than the
+        # reproducible JAR bundled in an update.
+        make_jar(cache, 2026, "old local build")
+        make_jar(bundle, 1980, "current release")
+        profile = root / "profile"
+        profile.mkdir()
+        shutil.copyfile(cache, profile / name)
+        with patch.object(sys, "frozen", True, create=True):
+            check(cubeonfriends.ensure_installed("26.1", "fabric", str(profile), automatic=True),
+                  "packaged launcher refreshes an existing managed client")
+            check((profile / name).read_bytes() == bundle.read_bytes(),
+                  "packaged launcher installs the bundled bytes despite the older ZIP timestamp")
+            bundle.write_bytes(b"invalid jar")
+            check(cubeonfriends.find_jar("26.1") == str(cache),
+                  "packaged launcher can recover from a valid cache if the bundle is invalid")
 
 # ---------------------------------------------------------------------- L2 ---
 print("\n9b. stale exit cannot clear a newer live session (L2)")

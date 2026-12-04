@@ -146,6 +146,8 @@ class LauncherInstallers(unittest.TestCase):
             exe = source / "Cubeon.exe"
             exe.write_bytes(b"old executable")
             (source / "_internal/old.dll").write_bytes(b"old runtime")
+            runtime = source / "_internal/runtime.dll"
+            runtime.write_bytes(b"runtime v1")
             target = root / "Games with spaces" / "Cubeon"
             def wine(*args):
                 result = subprocess.run(command(*args), env=env, capture_output=True, timeout=90)
@@ -182,27 +184,33 @@ class LauncherInstallers(unittest.TestCase):
             self.assertEqual((target / "Cubeon.exe").read_bytes(), b"old executable")
             self.assertEqual((target / ".cubeon-update-base.exe").read_bytes(), setup.read_bytes())
             (target / "user-file.keep").write_text("keep me")
-            timestamp = exe.stat().st_mtime
-            exe.write_bytes(b"new executable")
-            os.utime(exe, (timestamp, timestamp))
+            # Build an intermediate release with a changed, added and removed
+            # file. Skip it and install the latest release over 2.0.0 directly.
+            runtime.write_bytes(b"runtime v2")
             (source / "_internal/old.dll").unlink()
             (source / "_internal/new.dll").write_bytes(b"new runtime")
             build("2.0.1")
+            timestamp = exe.stat().st_mtime
+            exe.write_bytes(b"new executable")
+            os.utime(exe, (timestamp, timestamp))
+            build("2.0.2")
             # No /D: the existing custom installation must be rediscovered.
             install("/S")
             self.assertEqual((target / "Cubeon.exe").read_bytes(), b"new executable")
             self.assertEqual((target / ".cubeon-update-base.exe").read_bytes(), setup.read_bytes())
             self.assertFalse((target / "_internal/old.dll").exists())
-            self.assertTrue((target / "_internal/new.dll").is_file())
+            self.assertEqual((target / "_internal/new.dll").read_bytes(), b"new runtime")
+            self.assertEqual((target / "_internal/runtime.dll").read_bytes(), b"runtime v2")
             version = wine("reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cubeon",
                            "/v", "DisplayVersion")
-            self.assertIn("2.0.1", version)
+            self.assertIn("2.0.2", version)
             # An incomplete installer must fail before replacing any program
             # files, leave the old launcher intact, and remove its stage.
             runtime = target / "_internal/new.dll"
-            (source / "_internal/new.dll").unlink()
-            (source / "_internal").rmdir()
-            build("2.0.2")
+            complete_runtime = source / "_internal"
+            saved_runtime = root / "complete-runtime"
+            complete_runtime.rename(saved_runtime)
+            build("2.0.3")
             blocked = subprocess.run(setup_command('/S'),
                                      env=env, capture_output=True, timeout=30)
             self.assertNotEqual(blocked.returncode, 0)
@@ -211,9 +219,7 @@ class LauncherInstallers(unittest.TestCase):
             self.assertEqual({p.name for p in target.iterdir()},
                              {"Cubeon.exe", "_internal", "Uninstall Cubeon.exe", "user-file.keep",
                               "Cubeon-Setup.log", ".cubeon-update-base.exe"})
-            (source / "_internal").mkdir()
-            (source / "_internal/new.dll").write_bytes(b"new runtime")
-            build("2.0.1")
+            saved_runtime.rename(complete_runtime)
             # Compile a small program with the actual MoveProgramEntry body.
             # Wine does not emulate Windows directory-handle locking faithfully;
             # a file handle does enforce the same native sharing-violation code.
@@ -308,7 +314,7 @@ SectionEnd
             collision_script = root / 'collision.nsi'
             collision_script.write_text(original_script.replace('place_internal:\n',
                 'place_internal:\n  CreateDirectory "${APP_EXE}"\n', 1))
-            build('2.0.2', collision_script)
+            build('2.0.3', collision_script)
             blocked = subprocess.run(setup_command('/S'),
                                      env=env, capture_output=True, timeout=30)
             self.assertNotEqual(blocked.returncode, 0)
@@ -329,7 +335,7 @@ SectionEnd
             missing_script = root / 'missing.nsi'
             missing_script.write_text(original_script.replace('place_internal:\n',
                 'place_internal:\n  Delete "$StageDir\\Cubeon.exe"\n', 1))
-            build('2.0.2', missing_script)
+            build('2.0.3', missing_script)
             blocked = subprocess.run(setup_command('/S'),
                                      env=env, capture_output=True, timeout=30)
             self.assertNotEqual(blocked.returncode, 0)
@@ -338,7 +344,7 @@ SectionEnd
             self.assertEqual((target / 'user-file.keep').read_text(), 'keep me')
             self.assertFalse(list(target.glob('ns*.tmp')))
             self.assertIn('Windows error: 2', (target / 'Cubeon-Setup.log').read_text())
-            build('2.0.1')
+            build('2.0.2')
             # An interrupted setup can leave an empty runtime directory.
             empty_target = root / 'empty Cubeon'
             (empty_target / '_internal').mkdir(parents=True)

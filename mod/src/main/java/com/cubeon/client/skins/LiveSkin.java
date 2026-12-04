@@ -4,6 +4,7 @@ import com.cubeon.client.Json;
 
 import java.util.Arrays;
 import java.util.Map;
+import java.util.UUID;
 
 /** The selected local skin, consumed by the native adapter on the game thread. */
 public final class LiveSkin {
@@ -15,6 +16,11 @@ public final class LiveSkin {
     private LiveSkin() { }
 
     public static Applied get() { return applied; }
+
+    /** Use the active Minecraft profile while the game has a signed-in session. */
+    public static UUID accountProfile(String accessToken, UUID profileId) {
+        return accessToken == null || accessToken.isBlank() || "0".equals(accessToken) ? null : profileId;
+    }
 
     public static synchronized void apply(SkinLibrary.Skin skin) {
         managed = false;

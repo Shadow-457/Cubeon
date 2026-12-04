@@ -17,11 +17,10 @@ the API ships as a bundle of nested module jars - which javac cannot read and
 loom can. So Gradle builds all 24, and the first build of each version needs a
 network to fetch that Minecraft, its Yarn mappings and Fabric API.
 
-Jars land in ~/.cubeon_launcher/cache/, which is the first place
-cubeon/cubeonfriends.py looks, so a freshly built jar is live on the next launch
-without reinstalling the launcher. Every jar is verified before being copied:
-a jar missing fabric.mod.json is one Fabric silently ignores, and the symptom of
-that is a Friends button that just isn't there.
+Jars land in ~/.cubeon_launcher/cache/ and assets/jars/. A fresh build is
+available the next time the launcher runs from source. Packaged launchers use
+their bundled JAR when available. Every JAR is verified before being copied
+because Fabric silently ignores JARs missing fabric.mod.json.
 
 Gradle itself has to run on JVM 25 or newer (loom 1.18 needs it) while the mod
 still emits Java 17 bytecode. This script finds a 25+ JDK and points JAVA_HOME at

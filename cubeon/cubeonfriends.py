@@ -43,6 +43,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import zipfile
 
 from .paths import CUBEON_HOME
@@ -53,7 +54,6 @@ _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def _resource_path(*parts: str) -> str:
     """Find a bundled resource in source, PyInstaller onedir, or AppImage."""
-    import sys
     candidates = []
     if hasattr(sys, "_MEIPASS"):
         candidates.append(os.path.join(sys._MEIPASS, *parts))
@@ -242,14 +242,11 @@ _jar_info_cache = {}
 
 
 def find_jar(mc_version: str | None, loader: str | None = None) -> str | None:
-    """The built jar for mc_version, looked up in the shipped layouts.
+    """Find the client JAR for the exact Minecraft bracket and loader.
 
-    Order: the launcher's runtime cache (what a previous run installed), then
-    the repo's assets/jars (the distributable copy - build_mod_jars.py puts
-    every fresh build there too, and a packaged launcher has ONLY this), then
-    the gradle output. Deliberately no fallback to some other jar: the jars
-    differ by namespace, not by features, and installing the 26.x one into a
-    1.21 profile is a crash on class load rather than a missing button.
+    Packaged launchers prefer their validated bundle. Source checkouts can use
+    a newer locally built JAR. A valid cache can supply a missing or damaged
+    bundle, and source checkouts also have the Gradle output as a fallback.
     """
     loader = loader or ("forge" if "forge" in str(mc_version).lower() and "neoforge" not in str(mc_version).lower() else "fabric")
     if loader == "forge":
@@ -263,17 +260,21 @@ def find_jar(mc_version: str | None, loader: str | None = None) -> str | None:
         name = jar_name(bracket)
     else:
         return None
-    candidates = [os.path.join(CUBEON_HOME, "cache", name),
-                  _resource_path("assets", "jars", name),
-                  os.path.join(_REPO, "assets", "jars", name),
-                  os.path.join(_REPO, "mod", "build", "libs", name)]
+    cache = os.path.join(CUBEON_HOME, "cache", name)
+    bundles = (_resource_path("assets", "jars", name), os.path.join(_REPO, "assets", "jars", name))
+    gradle_output = os.path.join(_REPO, "mod", "build", "libs", name)
+    if getattr(sys, "frozen", False):
+        # Reproducible JARs can have ZIP timestamps older than the cache.
+        candidates = (*bundles, cache, gradle_output)
+    else:
+        candidates = (cache, *bundles, gradle_output)
     valid = [(path, info) for path in dict.fromkeys(candidates)
              if (info := _jar_info(path, loader)) is not None]
     if not valid:
         return None
     path, info = valid[0]
-    if path == candidates[0]:
-        bundled = next(((p, i) for p, i in valid if p in candidates[1:3]), None)
+    if path == cache:
+        bundled = next(((p, i) for p, i in valid if p in bundles), None)
         if bundled and info[0] != bundled[1][0] and info[1] <= bundled[1][1]:
             return bundled[0]
     return path

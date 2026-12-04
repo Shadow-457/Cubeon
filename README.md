@@ -47,7 +47,9 @@ Skins, shoulder companions, and back items, together in game.
 Friends-enabled builds also include chat, presence, and in-game integration.
 Feature availability can differ between development and public builds.
 
-Cubeon uses local/offline player profiles, not Microsoft account sign-in.
+Cubeon starts with a local player profile. On compatible modded Java instances,
+In-Game Account Switcher lets you sign in with a Microsoft account that has
+Minecraft Java Edition before joining a server.
 Mods require a compatible loader; Vanilla supports resource packs but does
 not run mods or shader packs on its own.
 

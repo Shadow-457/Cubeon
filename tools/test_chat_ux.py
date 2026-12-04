@@ -368,6 +368,30 @@ class ChatUXTests(unittest.TestCase):
         field.on_change(None)
         self.assertIs(self.friends['_friend_rows']['alice']['row'], row)
 
+    def test_poll_moves_latest_conversation_above_older_unread_chat(self):
+        alice, bob = self.roster['friends']
+        alice.update(last_ts=1000, last_text='Older unread message')
+        bob.update(last_ts=900, last_text='Earlier message')
+        self.refresh()
+        rows = self.friends['_friend_rows']
+        friends_col = self.friends['friends_col']
+        alice_row, bob_row = rows['alice']['row'], rows['bob']['row']
+        self.assertIs(friends_col.controls[0], alice_row)
+
+        state = scope(scope(self.composer.on_focus)['_composer_focus'])['state']
+        state['active_tab'] = 'mods'
+        # The in-game chat can mark the new message read before this poll.
+        bob.update(last_ts=2000, last_text='Latest message', last_dir='in', unread=0)
+        thread_safe_ui.refresh.reset_mock()
+        self.refresh()
+        self.assertIs(friends_col.controls[0], bob_row)
+        self.assertIs(friends_col.controls[1], alice_row)
+        self.assertEqual(rows['bob']['preview'].value, 'Latest message')
+        self.assertTrue(rows['alice']['badge'].visible)
+        self.assertIsNone(self.controls['selected']['name'])
+        thread_safe_ui.refresh.assert_any_call(friends_col)
+        self.assertEqual(self.page.update_calls, 0)
+
     def test_latest_follow_and_resize_without_jump_button(self):
         for i in range(60):
             self.service.echo(f'message {i} ' + 'long text ' * 10)

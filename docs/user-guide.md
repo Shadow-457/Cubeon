@@ -55,8 +55,7 @@ First-time setup walks through **Welcome → Player name → Start**. Your name
 is saved when you select **Open launcher**; **Back** keeps your draft. **Skip**
 uses your existing valid name, or Steve. You can replay setup from Settings.
 
-1. Set a player name during setup or in Settings → Account. Cubeon uses local/offline profiles rather
-   than Microsoft account sign-in.
+1. Set your local player name during setup or in **Settings → Account**.
 2. Open **Instances** in Play and select **New instance**.
 3. Fabric is selected by default. Choose another loader if needed, then choose
    a compatible Minecraft version and a block or mob icon.
@@ -83,6 +82,17 @@ Cubeon adds **In-Game Account Switcher** on the first successful setup for each
 compatible Java instance. Play checks the Minecraft version, loader, and required
 mods. If a compatible set is unavailable, Play continues with the existing mods.
 You can disable or remove the switcher in **Mods → Installed** for that instance.
+
+To play on a server that requires a Minecraft account, open **In-Game Account
+Switcher** in Minecraft and sign in with a Microsoft account that has Java
+Edition before connecting. The server checks that account and applies its
+usual access rules.
+
+On supported Fabric and Quilt builds, Cubeon Client uses the active Minecraft
+profile's skin when Mojang supplies one. Your equipped Cubeon accessories still
+show on your screen when Cubeon Client is enabled. Other Cubeon players look up
+published cosmetics by your in-game name. They can see your published
+accessories when you join with the name Cubeon published them under.
 
 While a game is open, **Play Another** starts the selected inactive instance.
 If you've selected a running instance, it opens the instance picker. **Quit

@@ -151,8 +151,11 @@ class IncrementalDownloadTests(unittest.TestCase):
         self.cache = self.root / "cache"
         self.cache.mkdir()
         self.old = random.Random(31).randbytes(4 * 1024 * 1024)
-        # Change code and insert bytes, shifting the otherwise identical payload.
-        self.new = self.old[:450_000] + b"changed code" * 3500 + self.old[480_000:1_700_000] + b"inserted" * 113 + self.old[1_700_000:]
+        # 1.4.10 changes and inserts bytes in the installed 1.4.9 package.
+        # 1.4.11 keeps those changes and changes a different part of the package.
+        intermediate = (self.old[:450_000] + b"changed code" * 3500
+                        + self.old[480_000:1_700_000] + b"inserted" * 113 + self.old[1_700_000:])
+        self.new = intermediate[:2_750_000] + b"latest change" * 1200 + intermediate[2_780_000:]
         self.prepare("linux")
 
     def prepare(self, kind):
@@ -208,10 +211,10 @@ class IncrementalDownloadTests(unittest.TestCase):
         local = blocks.index(io.BytesIO(self.original))
         self.assertTrue(any(local.get((block.size, block.sha256)) not in (None, block.offset) for block in parsed))
 
-    def test_linux_reuses_shifted_blocks_and_cache(self):
+    def test_linux_skips_a_release_and_reuses_shifted_blocks(self):
         self.assert_incremental()
 
-    def test_windows_uses_retained_setup_baseline(self):
+    def test_windows_skips_a_release_using_retained_setup(self):
         self.prepare("windows")
         self.assertEqual(update._base_package(self.target, self.cache), self.base)
         self.assert_incremental()

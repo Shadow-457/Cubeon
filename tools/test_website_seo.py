@@ -275,7 +275,7 @@ class SEOTests(unittest.TestCase):
                          [ORIGIN + '/', ORIGIN + '/docs', guide.canonicals[0]])
         self.assertEqual([entry['position'] for entry in breadcrumbs], [1, 2, 3])
         source = (WEB / 'minecraft-launcher.html').read_text()
-        for fact in ('does not provide Microsoft sign-in', 'Bedrock is not supported',
+        for fact in ('In-Game Account Switcher', 'Bedrock is not supported',
                      'cannot guarantee higher FPS', 'free launcher does not include a Minecraft license'):
             self.assertIn(fact, source)
 
@@ -345,7 +345,7 @@ class SEOTests(unittest.TestCase):
         self.assertTrue(guide.startswith('# Cubeon Launcher\n'))
         self.assertIn('GPL-3.0', guide)
         self.assertIn('local/offline', guide)
-        self.assertIn('Microsoft account sign-in is not available', guide)
+        self.assertIn('In-Game Account Switcher', guide)
         self.assertIn('/llms.txt', self.pages['about'].links)
         urls = re.findall(r'\]\((https://[^)]+)\)', guide)
         self.assertGreaterEqual(len(urls), 15)

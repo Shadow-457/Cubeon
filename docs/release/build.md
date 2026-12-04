@@ -228,9 +228,11 @@ only missing blocks through GitHub HTTP Range requests. The client verifies the
 block map against GitHub's SHA-256 digest, then verifies the reassembled package's
 full size, SHA-256 and executable header before the existing installer handoff.
 Missing maps or baselines, unsupported ranges, invalid bytes, or savings below
-10% use the full verified download. Cancellation stops both paths. Installation
-still applies the complete verified package with the existing consent and
-rollback behavior; this reduces network transfer, not the installed file set.
+10% use the full verified download. Cancellation stops both paths. A direct
+upgrade installs the complete latest package, including any additions and
+changes carried forward from skipped releases. Both paths use the same consent
+and rollback behavior. On Play, packaged launchers refresh the managed Cubeon
+Client from the bundled JAR when it is valid.
 
 Windows setup uses independent LZMA file streams and retains one setup executable
 as `.cubeon-update-base.exe` in the installed program directory. Copying the

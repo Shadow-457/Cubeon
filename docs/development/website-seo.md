@@ -152,7 +152,8 @@ reviewers. A concise listing description is:
 > Cubeon Launcher is a free, GPL-3.0 open-source desktop launcher for
 > Minecraft Java Edition on Windows, Linux and macOS. It manages game versions,
 > compatible modded instances, mods, modpacks, skins, friends and local servers.
-> It uses local/offline player profiles and does not provide Microsoft sign-in.
+> It starts with a local player profile. In-Game Account Switcher provides
+> Microsoft sign-in inside compatible modded Java instances.
 > Official website: https://www.ylet.online/ . Source and releases:
 > https://github.com/Shadow-457/Cubeon .
 

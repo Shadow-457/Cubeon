@@ -1343,7 +1343,7 @@ def _check_mixin_wiring():
 
 
 def main():
-    javac, _java = find_jdk()
+    javac, java = find_jdk()
     if not javac:
         print("SKIP  no working JDK found; the mod's Minecraft-facing code was "
               "not compile-checked (the Python suite is unaffected)")
@@ -1400,6 +1400,39 @@ def main():
             print(output)
         for source in MOD_SOURCES:
             print("  ok  " + os.path.basename(source))
+        session_check = Path(work, "SessionCheck.java")
+        session_check.write_text("""
+            import java.util.UUID;
+            import com.cubeon.client.mixin.YggdrasilSessionServiceMixin;
+            import com.cubeon.client.skins.LiveSkin;
+            import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+            public class SessionCheck extends YggdrasilSessionServiceMixin {
+                static class Probe extends CallbackInfo {
+                    boolean cancelled;
+                    @Override public void cancel() { cancelled = true; }
+                }
+
+                public static void main(String[] args) throws Exception {
+                    var method = YggdrasilSessionServiceMixin.class.getDeclaredMethod(
+                        "cubeon$skipSessionCheck", UUID.class, String.class, String.class, CallbackInfo.class);
+                    method.setAccessible(true);
+                    var profile = new UUID(1, 2);
+                    for (String token : new String[] {"0", "", null, "signed-in-test-token"}) {
+                        var callback = new Probe();
+                        method.invoke(new SessionCheck(), profile, token, "test-server", callback);
+                        if (callback.cancelled != "0".equals(token))
+                            throw new AssertionError("Only the launcher offline placeholder may cancel the join");
+                        var expected = "signed-in-test-token".equals(token) ? profile : null;
+                        if (!java.util.Objects.equals(expected, LiveSkin.accountProfile(token, profile)))
+                            throw new AssertionError("Skin should follow the active account");
+                    }
+                }
+            }
+            """, encoding="utf-8")
+        subprocess.run([java, "--source", RELEASE, "-cp", os.pathsep.join((mod_out, stub_out)),
+                        str(session_check)], cwd=ROOT, check=True, timeout=20)
+        print("  ok  signed-in sessions keep the normal join and select the Minecraft profile skin")
         print("\nall mod sources compile clean against the version-stable API subset")
         return 0
     except subprocess.TimeoutExpired:

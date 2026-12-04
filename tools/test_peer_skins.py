@@ -234,6 +234,23 @@ public final class PeerSkinTest {
             }
         }
 
+        int signIn = trace.size();
+        var profile = java.util.UUID.fromString("11111111-1111-1111-1111-111111111111");
+        RemoteSkins.getOfficial(profile); settled(UUID);
+        var accountSkin = RemoteSkins.getOfficial(profile);
+        List<String> accountCalls = trace.subList(signIn, trace.size());
+        if (accountSkin == null || accountSkin.slim() || !accountCalls.equals(List.of(
+                "https://sessionserver.mojang.com/session/minecraft/profile/" + UUID,
+                "https://textures.minecraft.net/texture/official")))
+            throw new AssertionError("Signed-in skin must use only the active profile's official texture: " + accountCalls);
+        RemoteSkins.context(new Object());
+        if (RemoteSkins.getOfficial(profile) != accountSkin || trace.size() != signIn + 2)
+            throw new AssertionError("Changing worlds should reuse the signed-in skin");
+        var other = java.util.UUID.fromString("22222222-2222-2222-2222-222222222222");
+        RemoteSkins.getOfficial(other); settled("2".repeat(32));
+        if (RemoteSkins.getOfficial(other) != null || trace.size() != signIn + 3)
+            throw new AssertionError("A different account cannot reuse a cached texture or a mismatched profile");
+
         clock.addAndGet(TimeUnit.MINUTES.toNanos(2));
         RemoteSkins.get("Limited"); settled("Limited");
         int limited = requests.get();

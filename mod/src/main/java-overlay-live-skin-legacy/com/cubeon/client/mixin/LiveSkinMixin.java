@@ -21,28 +21,36 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class LiveSkinMixin {
     private boolean cubeon$local() { return (Object)this==MinecraftClient.getInstance().player; }
     private String cubeon$name() { return ((AbstractClientPlayerEntity)(Object)this).getName().getString(); }
-    private RemoteSkins.Skin cubeon$remote() {
+    private java.util.UUID cubeon$account() {
+        if (!cubeon$local()) return null;
+        var session = MinecraftClient.getInstance().getSession();
+        return LiveSkin.accountProfile(session.getAccessToken(), session.getUuidOrNull());
+    }
+    private RemoteSkins.Skin cubeon$remote(java.util.UUID account) {
         var client=MinecraftClient.getInstance(); RemoteSkins.context(client.world);
-        return RemoteSkins.get(cubeon$name());
+        return cubeon$local() ? RemoteSkins.getOfficial(account) : RemoteSkins.get(cubeon$name());
     }
     @Inject(method="getSkinTexture",at=@At("RETURN"),cancellable=true,require=1)
     private void cubeon$skin(CallbackInfoReturnable<Identifier> callback) {
         var player=(AbstractClientPlayerEntity)(Object)this;
-        var texture=cubeon$local()&&LiveSkin.get()!=null?LiveSkinTexture.texture():null;
-        if(!cubeon$local()) texture=RemoteSkinTexture.texture(cubeon$name(),cubeon$remote());
+        var account = cubeon$account();
+        var texture = cubeon$local() && account == null ? LiveSkinTexture.texture()
+                : RemoteSkinTexture.texture(account == null ? cubeon$name() : account.toString(), cubeon$remote(account));
         var source=texture==null?callback.getReturnValue():texture;
         var body=CosmeticSkinTexture.texture(source,this,CosmeticPlayers.selection(player),"slim".equals(player.getModel()));
         if(body!=null&&!body.equals(callback.getReturnValue())) callback.setReturnValue(body);
     }
     @Inject(method="getModel",at=@At("RETURN"),cancellable=true,require=1)
     private void cubeon$model(CallbackInfoReturnable<String> callback) {
-        var skin=LiveSkin.get();
-        if(cubeon$local()&&skin!=null&&LiveSkinTexture.texture()!=null) {
-            callback.setReturnValue(skin.slim()?"slim":"default"); return;
+        var account = cubeon$account();
+        if (cubeon$local() && account == null) {
+            var skin = LiveSkin.get();
+            if (skin != null && LiveSkinTexture.texture() != null)
+                callback.setReturnValue(skin.slim() ? "slim" : "default");
+            return;
         }
-        if(cubeon$local()) return;
-        var remote=cubeon$remote();
-        if(RemoteSkinTexture.texture(cubeon$name(),remote)!=null)
+        var remote = cubeon$remote(account);
+        if (RemoteSkinTexture.texture(account == null ? cubeon$name() : account.toString(), remote) != null)
             callback.setReturnValue(remote.slim()?"slim":"default");
     }
     @Inject(method="getElytraTexture",at=@At("RETURN"),cancellable=true,require=1)

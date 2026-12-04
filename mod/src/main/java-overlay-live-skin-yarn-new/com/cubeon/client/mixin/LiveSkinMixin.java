@@ -29,21 +29,19 @@ public abstract class LiveSkinMixin {
         }
         return cubeon$vanillaElytra;
     }
-    private boolean cubeon$local() { return (Object)this==MinecraftClient.getInstance().player; }
     private String cubeon$name() { return ((AbstractClientPlayerEntity)(Object)this).getName().getString(); }
-    private RemoteSkins.Skin cubeon$remote() {
-        var client=MinecraftClient.getInstance(); RemoteSkins.context(client.world);
-        return RemoteSkins.get(cubeon$name());
-    }
     @Inject(method="getSkinTextures",at=@At("RETURN"),cancellable=true,require=1)
     private void cubeon$skin(CallbackInfoReturnable<SkinTextures> callback) {
         var original=callback.getReturnValue(); if(original==null) return;
-        boolean local=cubeon$local();
-        var skin=local?LiveSkin.get():null; var cape=local?LiveCape.get():null;
-        // The local result belongs to the Wardrobe or CSL. Username
-        // fallbacks apply to peers and cannot replace a local selection.
-        var remote=local?null:cubeon$remote();
-        var remoteTexture=RemoteSkinTexture.texture(cubeon$name(),remote);
+        var client = MinecraftClient.getInstance();
+        boolean local = (Object)this == client.player;
+        var session = client.getSession();
+        var account = local ? LiveSkin.accountProfile(session.getAccessToken(), session.getUuidOrNull()) : null;
+        var skin = local && account == null ? LiveSkin.get() : null;
+        var cape = local ? LiveCape.get() : null;
+        RemoteSkins.context(client.world);
+        var remote = local ? RemoteSkins.getOfficial(account) : RemoteSkins.get(cubeon$name());
+        var remoteTexture = RemoteSkinTexture.texture(account == null ? cubeon$name() : account.toString(), remote);
         boolean visible=SkinNative.capeVisible();
         var texture=skin==null?remoteTexture:LiveSkinTexture.texture();
         boolean slim=texture==null?original.model()==SkinTextures.Model.SLIM:(skin!=null?skin.slim():remote.slim());

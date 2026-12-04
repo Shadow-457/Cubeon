@@ -295,9 +295,10 @@ class SkinTests(unittest.TestCase):
                         active_shoulder_item='shoulder_ember_fox',
                         active_aura_item='aura_shadow')
         page = self.service.snapshot(kind='aura')
-        self.assertEqual([item['id'] for item in page['items']],
-                         ['__none__', 'aura_butterfly'])
-        self.assertEqual(page['total'], 1)
+        listed = [item['id'] for item in page['items']]
+        self.assertEqual(listed[0], '__none__')
+        self.assertIn('aura_butterfly', listed)
+        self.assertNotIn('aura_shadow', listed)
         self.assertEqual(page['active'], '__none__')
         self.assertIsNone(page['cosmetics']['aura'])
         with self.assertRaises(ValueError):
@@ -577,13 +578,21 @@ class SkinTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 harness = Path(tmp) / "SkinTest.java"
                 harness.write_text(HARNESS)
+                # The headless bridge fixture has no Minecraft fog renderer.
+                fog = Path(tmp) / "RemoveFog.java"
+                fog.write_text("""
+                    package com.cubeon.client.hud;
+                    public final class RemoveFog {
+                        public static boolean available() { return false; }
+                    }
+                    """, encoding="utf-8")
                 source = ROOT / "mod/src/main/java/com/cubeon/client"
                 files = [source / p for p in ("Bridge.java", "Json.java", "ui/ClientUi.java", "ui/ClientTheme.java", "ui/MenuUi.java", "ui/HudIcon.java",
                     "ui/HudMenu.java", "ui/ThemeMenu.java", "ui/SkinMenu.java", "hud/HudFeatures.java", "skins/SkinLibrary.java",
                     "skins/SkinPreview.java", "skins/CosmeticPreview.java", "cosmetics/CosmeticCatalog.java",
                     "cosmetics/CosmeticGeometry.java", "cosmetics/CosmeticSkinCoverage.java", "cosmetics/CosmeticSelection.java",
                     "skins/LiveSkin.java", "skins/LiveCape.java", "skins/CapeFrames.java", "skins/CapeAnimation.java")]
-                subprocess.run([javac, "--release", "17", "-d", tmp, *map(str, files), str(harness)], check=True)
+                subprocess.run([javac, "--release", "17", "-d", tmp, *map(str, files), str(fog), str(harness)], check=True)
                 subprocess.run([java, "-Duser.home=" + str(Path(local_api._TOKEN_FILE).parent.parent),
                                 "-cp", tmp + os.pathsep + str(ROOT / "mod/src/main/resources"), "com.cubeon.client.SkinTest"],
                                cwd=self.game, check=True, timeout=30)

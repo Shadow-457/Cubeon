@@ -340,6 +340,8 @@ Chat
 ```
 
 **Key behaviors:**
+- The conversation list follows the newest message time on each roster
+  refresh. Unread conversations have badges and their own filter.
 - The transcript is a bounded reversed lazy list: newest messages are first,
   with latest at offset zero. Manual scrolling uses the native viewport without
   a Python scroll callback or a latest button. Opening or sending requests
@@ -355,7 +357,8 @@ Chat
   build `service is None` and the tab returns a static notice.
 - Polls on its own daemon thread (`_POLL_SECONDS = 1.5`) via
   `cubeon/thread_safe_ui.py`, never calls Flet from the service's threads.
-- `refresh()` (the on-open hook) reconciles immediately instead of waiting a tick.
+- Opening the retained Chat tab wakes its poll worker to refresh the roster and
+  fetch any new messages for the selected conversation.
 - The Cubeon name is automatic: `friends.ensure_identity()` mints a deterministic
   `Player_<sha256(secret)[:8]>` handle; there is no claim prompt. See
   [the launcher identity reference](launcher.md#configpy) for the identity model.

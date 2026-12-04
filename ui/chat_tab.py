@@ -1188,7 +1188,7 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
                             "No friend matches that name or ID.", size=12,
                             color=TEXT_FAINT))
             friends.sort(key=lambda f: (
-                -bool(f.get("unread")), -int(f.get("last_ts") or 0),
+                -int(f.get("last_ts") or 0), -bool(f.get("unread")),
                 -bool(f.get("online")), _identity_label(f)[0].casefold()))
             for f in friends:
                 rows.append(_friend_row(f))

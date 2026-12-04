@@ -13,6 +13,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -34,6 +35,8 @@ public final class RemoteSkins {
     private static final int MAX_SKIN_BYTES = 24 * 1024;
     private static LongSupplier clock = System::nanoTime;
     private enum Source { CUBEON, TLAUNCHER, ELYBY, MOJANG }
+    private static final Source[] PEER_SOURCES = Source.values();
+    private static final Source[] ACCOUNT_SOURCES = {Source.MOJANG};
     private static final long[] retryAt = new long[Source.values().length];
     private static final int[] failures = new int[Source.values().length];
     private static long budgetTime;
@@ -77,7 +80,16 @@ public final class RemoteSkins {
     /** Cached skin or {@code null}; a miss queues one non-blocking lookup. */
     public static synchronized Skin get(String username) {
         if (world == null || username == null || !username.matches("[A-Za-z0-9_]{3,16}")) return null;
-        String key = username.toLowerCase(Locale.ROOT);
+        return lookup(username.toLowerCase(Locale.ROOT), false);
+    }
+
+    /** Mojang's public skin for the active account UUID, even when a name-based mod overrides it. */
+    public static synchronized Skin getOfficial(UUID profileId) {
+        if (world == null || profileId == null) return null;
+        return lookup(profileId.toString().replace("-", ""), true);
+    }
+
+    private static Skin lookup(String key, boolean officialProfile) {
         long now = clock.getAsLong();
         Entry found = CACHE.get(key);
         if (found != null && (found.pending || now < found.expires)) return found.skin;
@@ -98,18 +110,18 @@ public final class RemoteSkins {
         boolean previousIdentity = found != null && found.cubeonPlayer;
         CACHE.put(key, new Entry(previous, previousIdentity, now + TTL, true));
         long requestGeneration = generation;
-        try { WORKERS.execute(() -> fetch(key, requestGeneration)); }
+        try { WORKERS.execute(() -> fetch(key, officialProfile, requestGeneration)); }
         catch (java.util.concurrent.RejectedExecutionException full) {
             CACHE.put(key, new Entry(previous, previousIdentity, now + TimeUnit.MINUTES.toNanos(1), false));
         }
         return previous;
     }
 
-    private static void fetch(String key, long requestGeneration) {
+    private static void fetch(String key, boolean officialProfile, long requestGeneration) {
         Skin skin = null;
         boolean cubeonPlayer = false;
         boolean failed = false;
-        for (Source source : Source.values()) {
+        for (Source source : officialProfile ? ACCOUNT_SOURCES : PEER_SOURCES) {
             int index = source.ordinal();
             synchronized (RemoteSkins.class) {
                 if (generation != requestGeneration) return;
@@ -138,34 +150,13 @@ public final class RemoteSkins {
                         if (id != null) skin = download(BASE + "/skins/textures/" + id, slim);
                     }
                 } else if (source == Source.MOJANG) {
-                    Map<String, Object> account = object("https://api.mojang.com/users/profiles/minecraft/" + key);
-                    if (account != null) {
-                        String id = Json.str(account, "id", "");
-                        if (!id.matches("[a-fA-F0-9]{32}") || !key.equalsIgnoreCase(Json.str(account, "name", "")))
-                            throw new IllegalArgumentException("Invalid Mojang account");
-                        Map<String, Object> profile = object("https://sessionserver.mojang.com/session/minecraft/profile/" + id);
-                        if (profile != null) {
-                            if (!id.equalsIgnoreCase(Json.str(profile, "id", "")))
-                                throw new IllegalArgumentException("Mojang UUID mismatch");
-                            Object properties = profile.get("properties");
-                            if (properties instanceof java.util.List<?> list) for (Object item : list) {
-                                Map<?, ?> property = map(item);
-                                if (!"textures".equals(property.get("name"))) continue;
-                                Object value = property.get("value");
-                                if (!(value instanceof String encoded) || encoded.length() > MAX_PROFILE_BYTES)
-                                    throw new IllegalArgumentException("Invalid Mojang textures");
-                                Map<String, Object> decoded = Json.parseObject(new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8));
-                                skin = texture(map(decoded.get("textures")));
-                                break;
-                            }
-                        }
-                    }
+                    skin = mojangSkin(officialProfile ? key : mojangId(key));
                 } else {
                     String root = source == Source.TLAUNCHER
                             ? "https://auth.tlauncher.org/skin/profile/texture/login/"
                             : "https://skinsystem.ely.by/textures/";
                     Map<String, Object> profile = object(root + key);
-                    if (profile != null) skin = texture(profile);
+                    if (profile != null) skin = texture(profile, null);
                 }
                 synchronized (RemoteSkins.class) { failures[index] = 0; }
             } catch (Exception error) {
@@ -197,6 +188,34 @@ public final class RemoteSkins {
 
     private static Map<?, ?> map(Object value) { return value instanceof Map<?, ?> result ? result : Map.of(); }
 
+    private static String mojangId(String username) throws Exception {
+        Map<String, Object> account = object("https://api.mojang.com/users/profiles/minecraft/" + username);
+        if (account == null) return null;
+        String id = Json.str(account, "id", "");
+        if (!id.matches("[a-fA-F0-9]{32}") || !username.equalsIgnoreCase(Json.str(account, "name", "")))
+            throw new IllegalArgumentException("Invalid Mojang account");
+        return id;
+    }
+
+    private static Skin mojangSkin(String id) throws Exception {
+        if (id == null) return null;
+        Map<String, Object> profile = object("https://sessionserver.mojang.com/session/minecraft/profile/" + id);
+        if (profile == null) return null;
+        if (!id.equalsIgnoreCase(Json.str(profile, "id", "")))
+            throw new IllegalArgumentException("Mojang UUID mismatch");
+        if (profile.get("properties") instanceof java.util.List<?> list) {
+            for (Object item : list) {
+                Map<?, ?> property = map(item);
+                if (!"textures".equals(property.get("name"))) continue;
+                if (!(property.get("value") instanceof String encoded) || encoded.length() > MAX_PROFILE_BYTES)
+                    throw new IllegalArgumentException("Invalid Mojang textures");
+                Map<String, Object> decoded = Json.parseObject(new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8));
+                return texture(map(decoded.get("textures")), "textures.minecraft.net");
+            }
+        }
+        return null;
+    }
+
     private static Map<String, Object> object(String url) throws Exception {
         byte[] bytes = request(url, MAX_PROFILE_BYTES);
         if (bytes == null) return null;
@@ -205,13 +224,14 @@ public final class RemoteSkins {
         return Json.parseObject(new String(bytes, StandardCharsets.UTF_8));
     }
 
-    private static Skin texture(Map<?, ?> textures) throws Exception {
+    private static Skin texture(Map<?, ?> textures, String expectedHost) throws Exception {
         Map<?, ?> skin = map(textures.get("SKIN"));
         Object value = skin.get("url");
         if (value == null) return null;
         if (!(value instanceof String url)) throw new IllegalArgumentException("Invalid skin URL");
         URI uri = URI.create(url);
         if (uri.getHost() == null || uri.getUserInfo() != null
+                || (expectedHost != null && !expectedHost.equalsIgnoreCase(uri.getHost()))
                 || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())))
             throw new IllegalArgumentException("Invalid skin URL");
         // These services publish HTTP texture URLs too; their texture hosts

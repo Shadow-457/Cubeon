@@ -1297,13 +1297,9 @@ def build_launch_command(version_id: str, username: str, ram_mb: int,
 
     # minecraft_launcher_lib 8.0's replace_arguments() does NOT know
     # ${clientid} / ${auth_xuid} (vanilla placeholders tied to Microsoft
-    # account plumbing). Cubeon is offline-only, so those tokens are never
-    # substituted and ship through as the LITERAL strings "${clientid}" /
-    # "${auth_xuid}". They are not what causes "Invalid session" (that is
-    # the offline accessToken "0" being rejected by an online-mode server's
-    # session check, which no launcher can fix) - but leaving them means the
-    # game is handed garbage where a real clientId/xuid would go. Drop the
-    # flag+placeholder pairs so the game never sees them.
+    # account plumbing). Play starts with an offline profile, so drop these
+    # unresolved argument pairs. In-Game Account Switcher can replace that
+    # game session after launch.
     scrub = re.compile(r"^\$\{.+\}$")
     cleaned: list[str] = []
     i = 0
