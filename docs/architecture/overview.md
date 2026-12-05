@@ -81,10 +81,11 @@ repaint only changed artwork holders. The public builder still returns four
 values: root, installed refresh, entry hook and profile refresh.
 
 Downloads and service polling must not block UI handlers. Background tree
-mutations use `thread_safe_ui.TREE_LOCK`, and repaint requests go through
-`thread_safe_ui.refresh()` so they reach Flet's event loop safely. Worker bursts
-coalesce per control and event loop; pending keys clear before diffing so a
-mutation during a paint can request another delivery.
+mutations use `thread_safe_ui.TREE_LOCK`. Pass one changed control or its
+containing panel to `thread_safe_ui.refresh(control)` to repaint it on Flet's
+event loop. Worker bursts coalesce per control and event loop, with pending
+keys cleared before diffing so a mutation during a paint can request another
+delivery.
 
 Refreshing a label, unread count, or presence ring should not recreate its
 parent row or retransmit unchanged artwork. Existing controls can be updated

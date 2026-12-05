@@ -3144,7 +3144,8 @@ async def main(page: ft.Page):
                     if state["mod_loader"] in LOADER_IDS else 0
                 loader_status_text.value = f"{core.SUPPORTED_LOADERS[new_loader]} isn't available for this version."
                 loader_status_text.visible = True
-                thread_safe_ui.refresh(loader_toggle, loader_status_text)
+                thread_safe_ui.refresh(loader_toggle)
+                thread_safe_ui.refresh(loader_status_text)
                 return
             state["pending_loader_install"] = {"version_id": version_id,
                                                "loader": new_loader}
@@ -3169,7 +3170,8 @@ async def main(page: ft.Page):
                 if state["mod_loader"] in LOADER_IDS else 0
             loader_status_text.value = f"{core.SUPPORTED_LOADERS[new_loader]} isn't available for this version."
             loader_status_text.visible = True
-            thread_safe_ui.refresh(loader_toggle, loader_status_text)
+            thread_safe_ui.refresh(loader_toggle)
+            thread_safe_ui.refresh(loader_status_text)
             return
         loader_status_text.visible = False
         state["mod_loader"] = new_loader
@@ -4948,7 +4950,6 @@ async def main(page: ft.Page):
                 # click handler, cancellable, and before any game-file writes.
                 _check_cancel()
                 mc_version = core.resolve_mc_version(version_id)
-                java_version_id = mc_version + "-forge" if loader_id == "forge" and mc_version == "1.8.9" else mc_version
                 installed_choice = instance_info.describe(
                     version_id, (state.get("installed_meta") or {}).get(version_id),
                     with_mods=False, play_store={})
@@ -5043,7 +5044,7 @@ async def main(page: ft.Page):
                 thread_safe_ui.refresh(progress_stage)
                 max_cb(1)
                 resolved_java = core.jre.ensure_java_for_version(
-                    java_version_id, cfg.get("java_path"),
+                    mc_version, cfg.get("java_path"), loader=loader_id,
                     progress_cb=lambda done, total: progress_cb(done / (total or 1)),
                     status_cb=status_cb, cancel_check=_check_cancel)
                 _check_cancel()
@@ -8253,8 +8254,7 @@ async def main(page: ft.Page):
             selected = version_dropdown.value or state.get("selected_version")
             if not selected:
                 return
-            core.jre.java_status(core.resolve_mc_version(selected),
-                                 cfg.get("java_path"))
+            core.jre.java_status(selected, cfg.get("java_path"))
         except Exception:
             pass
 

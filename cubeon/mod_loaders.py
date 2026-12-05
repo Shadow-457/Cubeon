@@ -162,20 +162,20 @@ def loader_java(mc_version: str, loader_id: str = "", *, progress_cb=None,
     """Prepare a runnable, compatible Java before executing a loader installer.
 
     Use installed Java when possible, otherwise download a verified managed
-    runtime. Forge 1.8.9 needs exact Java 8; modern loaders use the game's
+    runtime. LaunchWrapper-era Forge needs Java 8; modern loaders use the game's
     minimum major. Progress and cancellation share the installer's controls.
     """
     # Imported lazily: launch.py pulls in mods/csl/skins, and those import this
     # module. Same pattern as the config read in modpacks._curseforge_api_key.
     from .config import load_config
     from .jre import ensure_java_for_version
-    java_version_id = mc_version + "-forge" if loader_id == "forge" and mc_version == "1.8.9" else mc_version
     try:
         configured = (load_config() or {}).get("java_path") or None
     except Exception:
         configured = None
-    return ensure_java_for_version(java_version_id, configured, progress_cb=progress_cb,
-                                   status_cb=status_cb, cancel_check=cancel_check)
+    return ensure_java_for_version(mc_version, configured, loader=loader_id,
+                                   progress_cb=progress_cb, status_cb=status_cb,
+                                   cancel_check=cancel_check)
 
 
 def install_mod_loader(loader_id: str, mc_version: str, progress_cb, status_cb, max_cb,

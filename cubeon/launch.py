@@ -30,6 +30,7 @@ import threading
 import time
 import uuid
 from functools import wraps
+from pathlib import Path
 
 from .atomicio import write_json
 
@@ -271,8 +272,12 @@ def required_java_major(version_id: str) -> int:
 
 def exact_java_major(version_id: str) -> int | None:
     """Legacy Forge's LaunchWrapper needs Java 8's URLClassLoader runtime."""
-    from .cubeonfriends import parse_mc_version
-    if parse_mc_version(version_id) == (1, 8, 9) and re.search(r"(?:^|-)forge(?:-|$)", version_id.lower()):
+    from .instances import describe
+    from .versions import resolve_mc_version
+
+    base = _parse_version(resolve_mc_version(version_id))
+    if (1, 0, 0) <= base < (1, 13, 0) and describe(
+            version_id, with_mods=False, play_store={})["loader"] == "forge":
         return 8
     return None
 
@@ -430,13 +435,12 @@ def find_java_for_version(version_id: str, java_path: str | None = None, *,
                                           exc_info=True)
 
     fallback = fallback or sys_java or "java"
-    # Honest breadcrumb: we're handing back a Java that may be too old, so
-    # Minecraft's own (cryptic) class-version error has a paper trail in the
-    # launcher log explaining exactly what was required vs. what was found.
+    # Callers use this fallback to report which incompatible Java was found.
     try:
         logging.getLogger(__name__).warning(
-            "no Java >= %s found for %s - falling back to %s (major=%s)",
-            required, version_id, fallback, java_major_version(fallback))
+            "no Java %s found for %s - detected %s (major=%s)",
+            f"== {exact}" if exact is not None else f">= {required}",
+            version_id, fallback, java_major_version(fallback))
     except Exception:
         pass
     return fallback
@@ -1200,6 +1204,23 @@ def _normalize_inherited_client_jar(command: list[str], version_id: str) -> list
     return cleaned
 
 
+def _inherit_legacy_forge_natives(version_id: str) -> str | None:
+    """Find LWJGL 2 natives for a Forge clone without its own extraction."""
+    from . import versions
+
+    folder = versions.version_folder(version_id)
+    if os.path.isdir(os.path.join(folder, "natives")):
+        return None
+    data = versions._load_version_json(folder, version_id + ".json") or {}
+    parent = data.get("inheritsFrom")
+    if parent:
+        parent_folder = Path(versions.version_folder(parent)).resolve()
+        natives = parent_folder / "natives"
+        if natives.is_dir() and natives.resolve().is_relative_to(parent_folder):
+            return str(natives)
+    return None
+
+
 def build_launch_command(version_id: str, username: str, ram_mb: int,
                           width: int, height: int, java_path: str | None = None,
                           custom_jvm_flags: str | None = None,
@@ -1261,6 +1282,10 @@ def build_launch_command(version_id: str, username: str, ram_mb: int,
         raise JreError(f"Java {exact or required} could not be started for this instance. "
                        "Press Play again to prepare a working runtime automatically.")
     options["executablePath"] = java
+    if exact == 8:
+        natives = _inherit_legacy_forge_natives(version_id)
+        if natives:
+            options["nativesDirectory"] = natives
 
     try:
         command = mll.command.get_minecraft_command(version_id, runtime_dir(MINECRAFT_DIR), options)

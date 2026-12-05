@@ -443,9 +443,14 @@ def java_status(mc_version: str, java_path: str | None = None, *,
 
 
 def ensure_java_for_version(mc_version: str, java_path: str | None = None, *,
-                            progress_cb=None, status_cb=None, cancel_check=None) -> str:
+                            loader: str | None = None, progress_cb=None, status_cb=None,
+                            cancel_check=None) -> str:
     """Use verified installed Java, or automatically prepare the required runtime."""
     from .launch import required_java_major
+
+    # Before a Forge profile is installed, carry the loader in the lookup ID.
+    if loader == "forge":
+        mc_version = f"{mc_version}-forge"
 
     def status(text):
         if cancel_check:

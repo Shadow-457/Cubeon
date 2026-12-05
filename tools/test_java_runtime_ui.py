@@ -85,7 +85,7 @@ class JavaRuntimeUi(unittest.TestCase):
         self.run_worker()
         self.describe.assert_called_once_with("Survival 2.0", with_mods=False)
         self.resolve.assert_called_once_with("Survival 2.0")
-        self.assertEqual(self.ensure.call_args.args, ("1.8.9-forge", "/custom/bin/java"))
+        self.assertEqual(self.ensure.call_args.args, ("Survival 2.0", "/custom/bin/java"))
         self.assertEqual(self.ready_paths, ["/verified/bin/java"])
         self.assertEqual(self.claim_changes, [True, False])
         self.assertFalse(self.state["java_runtime_busy"])

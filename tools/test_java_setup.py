@@ -1,6 +1,7 @@
 """Runnable Java selection, automatic fallback and interrupted runtime repair."""
 import os
 import io
+import json
 from pathlib import Path
 import sys
 import tarfile
@@ -11,7 +12,7 @@ from unittest.mock import Mock, patch
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import _sandbox_home
 _sandbox_home.isolate()
-from cubeon import jre, launch
+from cubeon import jre, launch, mod_loaders, mods
 
 
 @unittest.skipIf(os.name == "nt", "POSIX executable fixtures")
@@ -146,6 +147,67 @@ class JavaSelectionTests(unittest.TestCase):
         with patch.object(jre, "install_jre", return_value="managed-java8") as install:
             self.assertEqual(jre.ensure_java_for_version("1.8.9-forge", newer), "managed-java8")
         self.assertEqual(install.call_args.args[0], 8)
+
+    def test_sky_factory_4_prepares_and_launches_with_java_8(self):
+        java9 = self.java("configured", 9)
+        java8 = self.java("managed", 8)
+        version_id = "1.12.2-forge-skyfactory-4"
+        with patch.object(launch, "find_java", return_value=java9), \
+                patch("cubeon.config.load_config", return_value={"java_path": java9}), \
+                patch.object(jre, "install_jre", return_value=java8) as install:
+            self.assertEqual(mod_loaders.loader_java("1.12.2", "forge"), java8)
+            install.assert_called_once()
+            self.assertEqual(install.call_args.args[0], 8)
+            self.assertEqual(jre.java_status(version_id, java9),
+                             {"ok": False, "required": 8, "found": 9, "exact": True})
+            with patch.object(jre, "installed_runtimes", return_value={8: java8}):
+                self.assertEqual(jre.prepare_launch_java(version_id, java9), java8)
+                with patch.object(launch.mll.command, "get_minecraft_command",
+                                  side_effect=lambda _id, _dir, options: [options["executablePath"]]):
+                    command = launch.build_launch_command(version_id, "tester", 4096, 854, 480, java9)
+                self.assertEqual(command[0], java8)
+            install.assert_called_once()
+
+    def test_java_8_pin_follows_legacy_forge_instance_metadata(self):
+        version_id = "Sky Factory 4.2.4"
+        with tempfile.TemporaryDirectory() as game_dir, \
+                patch.object(mods, "MINECRAFT_DIR", game_dir), \
+                patch("cubeon.versions.MINECRAFT_DIR", game_dir):
+            folder = Path(game_dir, "versions", version_id)
+            folder.mkdir(parents=True)
+            (folder / "_cubeon_instance.json").write_text(json.dumps({
+                "mc_version": "1.12.2", "loader": "forge",
+            }))
+            self.assertEqual(launch.exact_java_major(version_id), 8)
+
+    def test_other_loaders_and_newer_forge_keep_minimum_java_selection(self):
+        java9 = self.java("configured", 9)
+        for version_id in ("1.12.2", "1.12.2-fabric", "1.13.2-forge-25.0.223"):
+            with self.subTest(version_id=version_id):
+                self.assertEqual(jre.java_status(version_id, java9),
+                                 {"ok": True, "required": 8, "found": 9, "path": java9})
+
+    def test_legacy_forge_clone_uses_inherited_natives_when_missing_its_own(self):
+        java8 = self.java("configured", 8)
+        version_id = "1.12.2-forge-skyfactory-4"
+        game_dir = str(self.root / "game")
+        inherited = Path(game_dir, "versions", "1.12.2", "natives")
+        inherited.mkdir(parents=True)
+        (inherited / "liblwjgl64.so").touch()
+        child = Path(game_dir, "versions", version_id)
+        child.mkdir()
+        (child / f"{version_id}.json").write_text(json.dumps({
+            "id": version_id, "inheritsFrom": "1.12.2",
+        }))
+        with patch.object(launch, "MINECRAFT_DIR", game_dir), \
+                patch("cubeon.versions.MINECRAFT_DIR", game_dir), \
+                patch.object(launch.mll.command, "get_minecraft_command",
+                             side_effect=lambda _id, _dir, options: [options["executablePath"]]) as command:
+            launch.build_launch_command(version_id, "tester", 4096, 854, 480, java8)
+            self.assertEqual(command.call_args.args[2]["nativesDirectory"], str(inherited))
+            (child / "natives").mkdir()
+            launch.build_launch_command(version_id, "tester", 4096, 854, 480, java8)
+            self.assertNotIn("nativesDirectory", command.call_args.args[2])
 
 
 class LaunchJavaTests(unittest.TestCase):

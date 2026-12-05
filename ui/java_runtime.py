@@ -150,10 +150,8 @@ class JavaRuntimePane:
                     failed = False
                     return
                 mc_version = versions.resolve_mc_version(version_id)
-                java_version = (mc_version + "-forge" if mc_version == "1.8.9"
-                                and info.get("loader") == "forge" else mc_version)
                 self._check_cancel()
-                path = jre.ensure_java_for_version(java_version, java_path,
+                path = jre.ensure_java_for_version(version_id, java_path,
                     status_cb=self._status, progress_cb=self._progress,
                     cancel_check=self._check_cancel)
                 self._check_cancel()

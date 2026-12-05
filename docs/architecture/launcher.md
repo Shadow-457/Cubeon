@@ -218,6 +218,13 @@ This is what makes per-profile mods work: the game only sees `.minecraft/mods/`,
 1. `build_launch_command()` - constructs the full `java -Xmx... -cp ...` command
 2. `launch_game()` - starts the process, sets up stdout draining, starts the exit watcher
 
+Forge versions through Minecraft 1.12.2 use LaunchWrapper and require Java 8.
+Loader installation, Play, and Settings' **Check & repair Java** use that same
+requirement. Cubeon prepares a managed Java 8 runtime when a compatible
+installation is unavailable, including for modpacks that are already installed.
+A legacy Forge instance without its own `natives` directory uses the extracted
+LWJGL libraries from the Minecraft version it inherits from.
+
 **Game process:** `_spawn_game()` redirects stdout/stderr to a per-session file
 and tails it for live output and exit reporting. Detached process groups and
 file-backed logs let Minecraft survive launcher shutdown.

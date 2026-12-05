@@ -247,32 +247,34 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         thread_safe_ui.refresh(install_bar)
 
     def _begin_install():
-        preparing["value"] = False
-        busy["value"] = True
-        installed_refresh_done["done"] = False
-        install_cancel.clear()
-        install_card.visible = True
-        install_bar.value = None  # indeterminate until the first real progress
-        install_bar.data = 1
-        _eta.reset()
-        _status_line["text"] = "Starting..."
-        install_status.value = "Starting..."
-        install_status.color = TEXT
-        install_cancel_btn.disabled = False
-        install_cancel_btn.visible = True
-        thread_safe_ui.refresh(install_bar, install_status, install_cancel_btn)
+        with thread_safe_ui.TREE_LOCK:
+            busy["value"] = True
+            preparing["value"] = False
+            installed_refresh_done["done"] = False
+            install_cancel.clear()
+            install_card.visible = True
+            install_bar.value = None  # indeterminate until the first real progress
+            install_bar.data = 1
+            _eta.reset()
+            _status_line["text"] = "Starting..."
+            install_status.value = "Starting..."
+            install_status.color = TEXT
+            install_cancel_btn.disabled = False
+            install_cancel_btn.visible = True
+            thread_safe_ui.refresh(install_card)
 
     def _end_install_ok(meta):
-        preparing["value"] = False
-        busy["value"] = False
-        if active_feedback["job"]:
-            active_feedback["job"].finish()
-            active_feedback["job"] = None
-        install_cancel_btn.visible = False
-        install_status.value = f"Installed {meta.get('name', 'modpack')} ✓"
-        install_status.color = ACCENT
-        install_bar.value = 1
-        thread_safe_ui.refresh(install_bar, install_status, install_cancel_btn)
+        with thread_safe_ui.TREE_LOCK:
+            if active_feedback["job"]:
+                active_feedback["job"].finish()
+                active_feedback["job"] = None
+            install_cancel_btn.visible = False
+            install_status.value = f"Installed {meta.get('name', 'modpack')} ✓"
+            install_status.color = ACCENT
+            install_bar.value = 1
+            thread_safe_ui.refresh(install_card)
+            preparing["value"] = False
+            busy["value"] = False
         # Phase 7: a local OS toast. A modpack install is the longest thing the
         # launcher does, so this is the one people actually walk away from.
         # Best-effort by construction (see cubeon/osnotify.py).
@@ -306,32 +308,35 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                 exc_info=True)
 
     def _end_install_err(message):
-        preparing["value"] = False
-        busy["value"] = False
-        if active_feedback["job"]:
-            active_feedback["job"].finish(error=message)
-            active_feedback["job"] = None
-        install_cancel_btn.visible = False
-        install_status.value = status_text.human(message)
-        install_status.color = DANGER
-        install_bar.value = 0
-        thread_safe_ui.refresh(install_bar, install_status, install_cancel_btn)
+        with thread_safe_ui.TREE_LOCK:
+            if active_feedback["job"]:
+                active_feedback["job"].finish(error=message)
+                active_feedback["job"] = None
+            install_card.visible = True
+            install_cancel_btn.visible = False
+            install_status.value = status_text.human(message)
+            install_status.color = DANGER
+            install_bar.value = 0
+            thread_safe_ui.refresh(install_card)
+            preparing["value"] = False
+            busy["value"] = False
 
     def _end_install_cancelled():
         """A cancelled install is a choice, not a failure - report it calmly.
         The pack's _modpack.json marker was dropped when the install began (a
         partially downloaded pack must never look installed), so it simply
         won't appear in the list until a completed install writes it back."""
-        preparing["value"] = False
-        busy["value"] = False
-        if active_feedback["job"]:
-            active_feedback["job"].finish(error="Install cancelled")
-            active_feedback["job"] = None
-        install_cancel_btn.visible = False
-        install_status.value = "Install cancelled - nothing was marked as installed."
-        install_status.color = TEXT_DIM
-        install_bar.value = 0
-        thread_safe_ui.refresh(install_bar, install_status, install_cancel_btn)
+        with thread_safe_ui.TREE_LOCK:
+            if active_feedback["job"]:
+                active_feedback["job"].finish(error="Install cancelled")
+                active_feedback["job"] = None
+            install_cancel_btn.visible = False
+            install_status.value = "Install cancelled - nothing was marked as installed."
+            install_status.color = TEXT_DIM
+            install_bar.value = 0
+            thread_safe_ui.refresh(install_card)
+            preparing["value"] = False
+            busy["value"] = False
 
     def run_install(*, url=None, file_path=None, cf_file=None, icon_url=None,
                     source_id=None, preclaimed=False, feedback=None):
@@ -1066,7 +1071,6 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                         # asks for by name could never be installed.
                         file_info = core.get_modpack_file(pack["project_id"])
                     if not file_info or not file_info.get("url"):
-                        preparing["value"] = False
                         _end_install_err(f"{pack['title']} has no installable version.")
                         return
                     if file_info.get("source") == "curseforge":
@@ -1078,7 +1082,6 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                                                if pack.get("project_id") else None),
                                     preclaimed=True)
                 except Exception as ex:
-                    preparing["value"] = False
                     _end_install_err(f"Couldn't start install: {ex}"[:200])
 
             threading.Thread(target=worker, daemon=True).start()

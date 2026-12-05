@@ -70,7 +70,7 @@ class ContentInstallTests(unittest.TestCase):
         self.patches = [patch("threading.Thread", QueuedThread),
                         patch.object(ui_mods, "ThreadPoolExecutor", ImmediateExecutor),
                         patch.object(icons, "prefetch"),
-                        patch.object(thread_safe_ui, "refresh")]
+                        patch.object(thread_safe_ui, "refresh", autospec=True)]
         for p in self.patches:
             p.start()
             self.addCleanup(p.stop)
@@ -196,6 +196,35 @@ class ContentInstallTests(unittest.TestCase):
         self.core.install_modpack_from_url = install
         QueuedThread.jobs.pop()()
         self.assertEqual(text(button), "Installed")
+
+    def test_curseforge_modpack_install_error_can_be_retried(self):
+        handoffs = []
+        self.modpacks_root, refresh, load = build_modpacks_tab(self.page, {}, self.state,
+            section_label=section_label, go_to_pack=handoffs.append, **THEME)
+        fns = functions(refresh, load)
+        row = fns["build_pack_row"]({"project_id": "123", "provider": "curseforge", "title": "Pack"})
+        button = row.content.controls[-1]
+        install_card = env(fns["_begin_install"])["install_card"]
+        self.core.get_modpack_file = lambda *a, **kw: {
+            "source": "curseforge", "project_id": "123", "file_id": "456", "url": "offline"}
+        meta = {"name": "Pack"}
+
+        with patch.object(self.core, "install_modpack_from_cf",
+                          side_effect=[self.core.ModpackError("Download failed"), meta]) as install:
+            for expected in ("Try again", "Installed"):
+                thread_safe_ui.refresh.reset_mock()
+                button.on_click(None)
+                QueuedThread.jobs.pop()()  # Resolve the CurseForge file.
+                self.assertTrue(install_card.visible)
+                thread_safe_ui.refresh.assert_any_call(install_card)
+
+                thread_safe_ui.refresh.reset_mock()
+                QueuedThread.jobs.pop()()  # Run the install worker.
+                self.assertEqual(text(button), expected)
+                thread_safe_ui.refresh.assert_any_call(install_card)
+
+        self.assertEqual(install.call_count, 2)
+        self.assertEqual(handoffs, [meta])
 
     def test_detail_keeps_filtered_empty_release_and_html_overview(self):
         fns = self.build_mods()
