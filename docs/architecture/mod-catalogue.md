@@ -31,6 +31,15 @@ project ID, slug and URL. Identified legacy sidecars default to Modrinth;
 anonymous local JARs stay anonymous. Identical names or IDs from different
 providers do not establish that two projects are the same mod.
 
+Installed artwork works for old imports and disabled JARs. The installed
+snapshot reads the mod descriptor's icon or a conventional icon inside the
+archive. If artwork is unavailable locally, the view uses cached catalogue
+art, known project references, or exact file matches on Modrinth and
+CurseForge. The latter uses the configured CurseForge key and verifies
+matches against the published SHA-1. Providers receive only lookup hashes
+for untracked files. Artwork lookup leaves JARs and install receipts intact.
+Cards without available artwork show a question mark.
+
 CurseForge installation resolves required provider dependencies before publishing
 the main file, with cycle and request limits. Downloads share checksum/host
 verification, the global store, cancellation and captured instance destinations.

@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from io import BytesIO
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -18,7 +19,7 @@ from flet.controls.base_control import BaseControl
 from flet.controls.object_patch import ObjectPatch
 from flet.messaging.protocol import configure_encode_object_for_msgpack
 from cubeon.theme import hint_message
-from cubeon import icons, motion, thread_safe_ui
+from cubeon import icons, motion, net, thread_safe_ui
 from cubeon.theme import THEME, section_label
 from ui.versions import VersionBanner, BANNER_FADE_MS
 
@@ -70,6 +71,14 @@ with tempfile.TemporaryDirectory() as directory, patch.object(icons, "ICON_DIR",
         check("failed downloads can retry", len(QueuedThread.jobs) == 1)
         QueuedThread.jobs.pop(0)()
     check("the encoded icon cache stays bounded", len(icons._sources) <= icons._SOURCE_LIMIT)
+    from PIL import Image
+    green = BytesIO()
+    Image.new("RGB", (2, 2), "green").save(green, "PNG")
+    response = SimpleNamespace(content=green.getvalue(), raise_for_status=lambda: None)
+    with patch.object(net, "_do_get", return_value=response) as download:
+        loaded = icons.load_source(url)
+        check("corrupt cached art is replaced by valid artwork", icons.valid_source(loaded) and loaded != first)
+        check("repaired art loads from the cache", icons.load_source(url) == loaded and download.call_count == 1)
 
 banner = VersionBanner()
 with patch.object(thread_safe_ui, "refresh") as repaint:
@@ -212,23 +221,18 @@ with patch('ui.mods_tab.threading.Thread', NamedQueuedThread), \
     projects = [dict(project_id=str(i), slug=f'demo-{i}', title=f'Demo {i}') for i in range(24)]
     with patch.object(view, '_browse_fetch', return_value=projects):
         enter()
-        check('opening Browse starts only the two catalogue providers',
-              [name for name, job in NamedQueuedThread.jobs] ==
-              ['cubeon-mod-search-modrinth', 'cubeon-mod-search-curseforge'])
+        check('opening Browse starts only the selected catalogue provider',
+              [name for name, job in NamedQueuedThread.jobs] == ['cubeon-mod-search-modrinth'])
         check('building and opening Browse never reads an instance descriptor or archive',
               descriptor.call_count == 0 and scan.call_count == 0)
         with patch.object(thread_safe_ui, 'refresh') as repaint:
             enter()
             check('returning during a fetch adds no worker or repaint',
-                  len(NamedQueuedThread.jobs) == 2 and repaint.call_count == 0)
+                  len(NamedQueuedThread.jobs) == 1 and repaint.call_count == 0)
         NamedQueuedThread.jobs.pop(0)[1]()
         check('the first provider publishes results before the badge scan',
               len(view.browse_state['results']) == 24 and scan.call_count == 0
               and NamedQueuedThread.jobs[-1][0] == 'mods-refresh')
-        generation = view.installed_refresh._generation
-        NamedQueuedThread.jobs.pop(0)[1]()
-        check('the second provider shares the same installed snapshot request',
-              len(NamedQueuedThread.jobs) == 1 and view.installed_refresh._generation == generation)
         NamedQueuedThread.jobs.pop(0)[1]()
     check('the snapshot scans and verifies the selected instance once',
           scan.call_count == 1 and descriptor.call_count == 1 and not view.local_install_btn.disabled)
@@ -237,7 +241,7 @@ with patch('ui.mods_tab.threading.Thread', NamedQueuedThread), \
     mounted = tuple(view.browse_results_view.controls)
     descriptor.reset_mock()
     view._render_browse_page()
-    check('a full two-provider page paints without descriptor reads or remounts',
+    check('a full provider page paints without descriptor reads or remounts',
           descriptor.call_count == 0 and tuple(view.browse_results_view.controls) == mounted)
     with patch.object(thread_safe_ui, 'refresh') as repaint:
         enter()
@@ -266,7 +270,7 @@ with patch('ui.mods_tab.threading.Thread', NamedQueuedThread), \
         loading_state['active_tab'] = 'mods'
         enter()
         check('returning after hidden completion paints the finished cached page',
-              len(view.browse_state['results']) == 48 and not NamedQueuedThread.jobs
+              len(view.browse_state['results']) == 24 and not NamedQueuedThread.jobs
               and view._rendered_browse_results is view.browse_state['pages'][0])
         loading_state['active_tab'] = 'play'
         dropdown.value = 'new-profile'
@@ -277,7 +281,7 @@ with patch('ui.mods_tab.threading.Thread', NamedQueuedThread), \
         enter()
         check('reopening Mods loads the current profile rather than hidden stale results',
               view.browse_state['token'][1][2] == 'new-profile'
-              and len(NamedQueuedThread.jobs) == 2)
+              and len(NamedQueuedThread.jobs) == 1)
     NamedQueuedThread.jobs.clear()
     view.selected_content['value'] = 'modpack'
     snapshot = view._read_installed_snapshot(view._installed_target())

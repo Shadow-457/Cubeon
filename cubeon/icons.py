@@ -24,6 +24,8 @@ import base64
 import io
 import os
 import threading
+import zipfile
+import zlib
 from collections import OrderedDict
 from hashlib import sha1, sha256
 from urllib.parse import urlparse
@@ -50,6 +52,36 @@ _SOURCE_LIMIT = 128
 _SOURCE_BYTES = 16 * 1024 * 1024
 _validated_sources = OrderedDict()
 _VALIDATION_LIMIT = 64
+MAX_EMBEDDED_BYTES = 512 * 1024
+
+
+def thumbnail_source(raw, *, formats=("PNG", "JPEG", "WEBP", "GIF")):
+    """Decode a small embedded image into a bounded Flet-ready thumbnail."""
+    if len(raw) > MAX_EMBEDDED_BYTES:
+        return None
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(raw), formats=formats) as image:
+            if image.width * image.height > 4_194_304:
+                return None
+            image.thumbnail((96, 96))
+            output = io.BytesIO()
+            image.convert("RGBA").save(output, format="PNG")
+        return base64.b64encode(output.getvalue()).decode("ascii")
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
+def archive_thumbnail(archive, name, **options):
+    """Read one named image in place. A malformed entry cannot block other art."""
+    try:
+        info = archive.getinfo(name)
+        if info.file_size <= MAX_EMBEDDED_BYTES and not info.flag_bits & 1:
+            with archive.open(info) as stream:
+                return thumbnail_source(stream.read(MAX_EMBEDDED_BYTES + 1), **options)
+    except (OSError, EOFError, KeyError, RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error):
+        pass
+    return None
 
 
 def _dest(url: str) -> str:
@@ -150,11 +182,15 @@ def load_source(url):
     """Resolve cached/downloaded artwork on a worker, without a second CDN fetch."""
     if not url:
         return None
+    if local_path(url):
+        source = src(url)
+        if valid_source(source):
+            return source
     path = _dest(url)
     owned = False
     with _lock:
         ready = _ready.get(path)
-        if ready is None and not local_path(url):
+        if ready is None:
             _inflight.add(path)
             _ready[path] = ready = threading.Event()
             owned = True
@@ -162,17 +198,17 @@ def load_source(url):
         # IconLoader already owns a bounded worker: fetch here so its pooled
         # session survives for the next image, without a second download thread.
         from . import net
-        _download_icon(url, path, ready, net._do_get)
+        _download_icon(url, path, ready, net._do_get, repair=True)
     elif ready:
         ready.wait(12)
     source = src(url) if local_path(url) else None
     return source if valid_source(source) else None
 
 
-def _download_icon(url, path, ready, get):
+def _download_icon(url, path, ready, get, *, repair=False):
     response = None
     try:
-        if local_path(url):
+        if local_path(url) and (not repair or valid_source(src(url))):
             return
         response = get(url, headers=_HEADERS, timeout=(3, 7))
         response.raise_for_status()

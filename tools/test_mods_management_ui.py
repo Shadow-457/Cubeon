@@ -385,24 +385,52 @@ class ManagementUI(unittest.TestCase):
         self.assertIs(row.content.controls[0], icon)
         self.assertFalse(row.content.controls[2].value)
 
-    def test_installed_pack_and_shader_art_have_cubeon_fallback(self):
+    def test_installed_pack_and_shader_art_have_question_mark_fallback(self):
         from PIL import Image
         stream = io.BytesIO()
         Image.new('RGB', (16, 16), 'green').save(stream, 'PNG')
         source = base64.b64encode(stream.getvalue()).decode('ascii')
         for kind in ('resourcepack', 'shader'):
             row = self.row(kind)
-            self.assertEqual(row.content.controls[0].content.src, 'icon_64.png')
+            self.assertEqual(row.content.controls[0].content.icon, ft.Icons.QUESTION_MARK_ROUNDED)
             self.items[0]['icon_source'] = source
             self.refresh()
             image = self.scope['mods_list_view'].controls[0].content.controls[0].content
             self.assertEqual(image.src, source)
-            self.assertIsInstance(image.error_content, ft.Image)
-            self.assertEqual(image.error_content.src, 'icon_64.png')
+            self.assertEqual(image.error_content.icon, ft.Icons.QUESTION_MARK_ROUNDED)
             self.items[0]['icon_source'] = 'aW52YWxpZA=='
             self.refresh()
             image = self.scope['mods_list_view'].controls[0].content.controls[0].content
-            self.assertEqual(image.src, 'icon_64.png')
+            self.assertEqual(image.icon, ft.Icons.QUESTION_MARK_ROUNDED)
+
+    def test_legacy_mod_artwork_updates_existing_holders_from_id_or_file_hash(self):
+        from PIL import Image
+        self.active['type'] = 'mod'
+        file = ('unused.jar', (1, 2, 3, 4, 5))
+        stream = io.BytesIO()
+        Image.new('RGB', (16, 16), 'green').save(stream, 'PNG')
+        source = base64.b64encode(stream.getvalue()).decode('ascii')
+        url = 'https://cdn.modrinth.com/demo.png'
+        items = [dict(filename='old-local.jar.disabled', display_name='Local', enabled=False, size_kb=2, icon_file=file),
+                 dict(filename='old-pack.jar', display_name='Pack', enabled=True, size_kb=2, project_id='legacyID')]
+        self.core.list_mods = lambda *a, **k: [dict(item) for item in items]
+        view = self.refresh.__self__
+        with (
+            patch.object(ui_mods, 'find_mod_icon_projects', return_value={file: 'modrinth:published'}) as match,
+            patch.object(self.core, 'get_mod_icons', side_effect=lambda refs: dict.fromkeys(refs, url)) as fetch,
+            patch.object(icons, 'peek_src', side_effect=lambda ref: source if ref == url else None),
+        ):
+            self.refresh()
+            rows = tuple(view.mods_list_view.controls[:2])
+            holders = tuple(row.content.controls[0] for row in rows)
+            self.assertTrue(all(holder.content.icon == ft.Icons.QUESTION_MARK_ROUNDED for holder in holders))
+            match.assert_not_called()
+            QueuedThread.jobs.pop(0)()
+            self.assertEqual([call.args[0] for call in fetch.call_args_list], [['legacyID'], ['published']])
+            self.assertEqual([holder.content.src for holder in holders], [source, source])
+            self.refresh()
+            self.assertEqual(tuple(view.mods_list_view.controls[:2]), rows)
+            self.assertEqual(tuple(row.content.controls[0] for row in rows), holders)
 
     def test_enabled_disabled_collision_has_two_distinct_rows(self):
         self.row()
@@ -686,18 +714,20 @@ class ManagementUI(unittest.TestCase):
             host = self.root.controls[1]
             hero = host.controls[1]
             icon = hero.content.controls[0]
-            self.assertEqual(icon.src, 'icon_64.png')
+            self.assertEqual(icon.content.icon, ft.Icons.QUESTION_MARK_ROUNDED)
             QueuedThread.jobs.pop()()
             self.assertIs(hero.content.controls[0], icon)
             reads.assert_not_called()
             self.assertEqual(requested[0][0], 'https://example.invalid/icon.png')
             requested[0][1](source)
-            self.assertEqual(icon.src, source)
+            self.assertEqual(icon.content.src, source)
             self.assertEqual((icon.width, icon.height, hero.height), (58, 58, 120))
             self.root.close_detail()
-            icon.src = 'icon_64.png'
+            previous = icon.content
+            previous.src = 'retired'
             requested[0][1](source)
-            self.assertEqual(icon.src, 'icon_64.png')
+            self.assertIs(icon.content, previous)
+            self.assertEqual(icon.content.src, 'retired')
 
     def test_view_fade_keeps_hosts_and_ignores_superseded_reveals(self):
         import asyncio

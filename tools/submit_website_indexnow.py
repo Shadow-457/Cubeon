@@ -50,6 +50,8 @@ def sitemap_urls(source):
 
 def local_page(url):
     name = urlsplit(url).path.lstrip('/') or 'index'
+    if name == 'cubeon-bench':
+        return WEB / name / 'index.html'
     return WEB / (name + '.html')
 
 

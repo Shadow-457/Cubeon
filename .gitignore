@@ -93,4 +93,5 @@ cubeon/_cf_key.py
 discord-bot/
 
 !tools/prepare_store_gallery.py
+!tools/prepare_bench_site.py
 !tools/test_website_store.cjs

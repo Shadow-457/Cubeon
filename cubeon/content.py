@@ -49,8 +49,6 @@ effect in-game, but the .zip still just lives in shaderpacks/ either way, so
 that's the mod-loader layer's concern, not this module's.
 """
 import json
-import base64
-import io
 from functools import lru_cache
 import os
 import shutil
@@ -63,7 +61,7 @@ from .file_safety import child_directory, download_name, entry_name, inside, rep
 
 from .paths import (APP_NAME, CUBEON_HOME, GLOBAL_CONTENT_DIR, RESOURCEPACKS_DIR,
                     SHADERPACKS_DIR, modrinth_headers)
-from . import global_mod_cache
+from . import global_mod_cache, icons
 from . import local_cache
 from . import net
 from . import storage
@@ -478,26 +476,9 @@ def _read_pack_icon(path, stamp, folder):
     try:
         if folder:
             with open(path, 'rb') as stream:
-                raw = stream.read(512 * 1024 + 1)
-        else:
-            with zipfile.ZipFile(path) as archive:
-                info = archive.getinfo('pack.png')
-                if info.file_size > 512 * 1024 or info.flag_bits & 1:
-                    return None
-                with archive.open(info) as stream:
-                    raw = stream.read(512 * 1024 + 1)
-        if len(raw) > 512 * 1024 or len(raw) < 24 or not raw.startswith(b'\x89PNG\r\n\x1a\n'):
-            return None
-        if int.from_bytes(raw[16:20], 'big') * int.from_bytes(raw[20:24], 'big') > 4_194_304:
-            return None
-        from PIL import Image
-        with Image.open(io.BytesIO(raw)) as image:
-            if image.width * image.height > 4_194_304:
-                return None
-            image.thumbnail((96, 96))
-            output = io.BytesIO()
-            image.convert('RGBA').save(output, format='PNG')
-        return base64.b64encode(output.getvalue()).decode('ascii')
+                return icons.thumbnail_source(stream.read(icons.MAX_EMBEDDED_BYTES + 1), formats=("PNG",))
+        with zipfile.ZipFile(path) as archive:
+            return icons.archive_thumbnail(archive, "pack.png", formats=("PNG",))
     except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile):
         return None
 

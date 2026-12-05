@@ -34,6 +34,7 @@
 - [Cosmetics Store](https://www.ylet.online/store): browse free wings, pets, headwear, footwear and capes to download in Cubeon.
 - [Troubleshooting](https://www.ylet.online/troubleshooting): launch and installation problems.
 - [Cubeon Doctor](https://www.ylet.online/doctor): crash-report analysis.
+- [Cubeon Bench](https://www.ylet.online/cubeon-bench): browser editor for Minecraft Java textures, skins and resource packs.
 - [Benchmarks](https://www.ylet.online/benchmarks): measurements and their comparison limits.
 - [Help](https://www.ylet.online/help): common questions and platform help.
 

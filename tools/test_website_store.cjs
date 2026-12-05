@@ -7,23 +7,13 @@ const web = path.join(root, 'web');
 function response() {
   return {headers: {}, setHeader(key, value) { this.headers[key.toLowerCase()] = value; }, end(body) {this.body = body;}};
 }
-const retired = require('../web/api/retired.js');
-for (const method of ['GET', 'HEAD', 'POST']) {
-  const res = response();
-  retired({url: '/cubeon-bench/workspace?code=200', method}, res);
-  assert.equal(res.statusCode, 410);
-  assert.equal(res.headers['x-robots-tag'], 'noindex');
-  assert.equal(res.headers['cache-control'], 'no-store');
-  if (method === 'HEAD') assert.equal(res.body, undefined);
-  else assert.ok(!res.body.includes('Cubeon Bench'));
-}
 const status = require('../web/api/status.js');
 for (const code of [403, 404, 429, 500, 502, 503]) {
   const res = response();
   status({url: '/api/status?code=' + code, method: 'GET'}, res);
   assert.equal(res.statusCode, code);
 }
-console.log('PASS retired editor returns 410/noindex, HEAD and status pages');
+console.log('PASS status pages preserve HTTP status codes');
 
 async function browserChecks() {
   const {chromium} = require('playwright');

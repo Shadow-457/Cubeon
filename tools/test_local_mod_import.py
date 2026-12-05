@@ -1,6 +1,8 @@
 """Local imports validate actual archives, retain backups and survive UI races."""
 import asyncio
+import base64
 import builtins
+import io
 import json
 import os
 from pathlib import Path
@@ -51,6 +53,50 @@ class LocalImports(unittest.TestCase):
     @property
     def profile(self):
         return Path(mods.resolve_profile_dir('1.21.11', 'fabric'))
+
+    def test_preexisting_imports_read_embedded_art_without_sidecars_or_network(self):
+        from PIL import Image
+        stream = io.BytesIO()
+        Image.new('RGB', (256, 128), 'green').save(stream, 'PNG')
+        png = stream.getvalue()
+        descriptors = {
+            'fabric': ('fabric.mod.json', json.dumps(dict(
+                id='art', version='1.0', icon={'16': 'small.png', '128': '/artwork.png'}))),
+            'quilt': ('quilt.mod.json', json.dumps({'quilt_loader': dict(
+                id='art', version='1.0', metadata={'icon': 'artwork.png'})})),
+            'forge': ('META-INF/mods.toml', '[[mods]]\nmodId="art"\nversion="1.0"\nlogoFile="artwork.png"'),
+            'neoforge': ('META-INF/neoforge.mods.toml', '[[mods]]\nmodId="art"\nversion="1.0"\nlogoFile="artwork.png"'),
+            'legacy': ('mcmod.info', json.dumps([dict(modid='art', version='1.0', logoFile='artwork.png')])),
+        }
+        for loader, (name, descriptor) in descriptors.items():
+            with self.subTest(loader=loader):
+                game_loader = 'forge' if loader == 'legacy' else loader
+                profile = Path(mods.resolve_profile_dir('1.21.11', game_loader))
+                archive_path = profile / f'{loader}.jar.disabled'
+                profile.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(archive_path, 'w') as archive:
+                    archive.writestr(name, descriptor)
+                    archive.writestr('small.png', b'corrupt thumbnail')
+                    archive.writestr('artwork.png', png)
+                before = sorted(profile.iterdir())
+                with patch.object(mods.net, '_session', side_effect=AssertionError('network access')):
+                    items = mods.list_mods('1.21.11', game_loader, include_artwork=True)
+                item = next(item for item in items if item['filename'] == archive_path.name)
+                self.assertFalse(item['enabled'])
+                self.assertEqual(sorted(profile.iterdir()), before)
+                with Image.open(io.BytesIO(base64.b64decode(item['icon_source']))) as icon:
+                    self.assertEqual(icon.size, (96, 48))
+                    self.assertEqual(icon.getpixel((0, 0)), (0, 128, 0, 255))
+
+        archive_path = self.profile / 'fabric.jar.disabled'
+        with zipfile.ZipFile(archive_path, 'w') as archive:
+            archive.writestr('fabric.mod.json', json.dumps(dict(id='art', version='2.0', icon='broken.png')))
+            archive.writestr('broken.png', b'not an image')
+            archive.writestr('assets/art/icon.png', png)
+        [updated] = mods.list_mods('1.21.11', 'fabric', include_artwork=True)
+        self.assertTrue(updated['icon_source'])
+        self.assertEqual(updated['version'], '2.0')
+        self.assertNotIn('icon_source', mods.list_mods('1.21.11', 'fabric')[0])
 
     def test_preview_is_read_only_and_rejects_wrong_loader_version_server_and_nonmods(self):
         files = [self.jar(), self.jar('forge.jar', loader='forge'),

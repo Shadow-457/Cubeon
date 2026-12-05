@@ -68,11 +68,12 @@ class SEOTests(unittest.TestCase):
     def setUp(self):
         self.pages = {path.stem: Page(path.read_text()) for path in WEB.glob('*.html')
                       if not re.fullmatch(r'google[0-9a-f]+', path.stem)}
+        self.bench = Page((WEB / 'cubeon-bench/index.html').read_text())
 
     def test_canonical_inventory_and_sitemap(self):
         expected = set()
         titles, descriptions = [], []
-        for key, page in self.pages.items():
+        for key, page in {**self.pages, 'cubeon-bench': self.bench}.items():
             with self.subTest(page=key):
                 if key.isdigit():
                     self.assertIn('noindex', ','.join(page.meta.get('robots', [])))
@@ -110,7 +111,7 @@ class SEOTests(unittest.TestCase):
         for page in sitemap.findall('s:url', namespace):
             page_url = page.find('s:loc', namespace).text
             page_key = urlsplit(page_url).path.strip('/') or 'index'
-            html = self.pages[page_key]
+            html = self.bench if page_key == 'cubeon-bench' else self.pages[page_key]
             for image in page.findall('image:image', namespace):
                 location = image.find('image:loc', namespace)
                 self.assertIsNotNone(location)
@@ -219,17 +220,31 @@ class SEOTests(unittest.TestCase):
         image = (WEB / 'assets/og.png').read_bytes()
         self.assertEqual(struct.unpack('>II', image[16:24]), (1200, 630))
 
-    def test_bench_is_removed_from_public_files_and_discovery(self):
-        self.assertFalse((WEB / 'cubeon-bench').exists())
-        for path in list(WEB.glob('*.html')) + [WEB / 'sitemap.xml', WEB / 'llms.txt']:
-            self.assertNotIn('/cubeon-bench', path.read_text(), str(path))
+    def test_bench_landing_and_workspace_are_connected(self):
+        bench = WEB / 'cubeon-bench'
+        for key, page in self.pages.items():
+            self.assertIn('/cubeon-bench', page.links, key)
+        self.assertIn('/', self.bench.links)
+        self.assertIn('workspace.html', self.bench.links)
+        self.assertEqual((bench / 'index.html').read_bytes(), (bench / 'landing.html').read_bytes())
+        self.assertEqual(self.bench.favicons[0]['href'], 'icons/bench-32.png')
+        self.assertEqual(self.bench.meta['og:image'], [ORIGIN + '/cubeon-bench/og.png'])
+        self.assertEqual(struct.unpack('>II', (bench / 'og.png').read_bytes()[16:24]), (1200, 630))
+        workspace = Page((bench / 'workspace.html').read_text())
+        self.assertIn('noindex', ','.join(workspace.meta['robots']))
+        self.assertEqual(workspace.canonicals, [ORIGIN + '/cubeon-bench/workspace'])
+        for name in ('index', 'workspace'):
+            source = (bench / f'{name}.html').read_text()
+            self.assertIn('<base href="/cubeon-bench/">', source)
+            self.assertEqual(source.count('/_vercel/insights/script.js'), 1)
+            self.assertIn('window.vaq', source)
         for config_path in (ROOT / 'vercel.json', WEB / 'vercel.json'):
             config = json.loads(config_path.read_text())
-            routes = config['rewrites']
-            for path in ('/cubeon-bench', '/cubeon-bench.html', '/cubeon-bench/:path*'):
-                rule = next(route for route in routes if route['source'] == path)
-                self.assertEqual(rule['destination'], '/api/retired')
-            self.assertFalse(any('/cubeon-bench' in rule['source'] for rule in config['redirects']))
+            self.assertTrue(config['cleanUrls'])
+            self.assertFalse(config['trailingSlash'])
+            self.assertFalse(any('/cubeon-bench' in route['source'] for route in config['rewrites']))
+            self.assertIn({'source': '/cubeon-bench.html', 'destination': '/cubeon-bench', 'permanent': True},
+                          config['redirects'])
 
     def test_product_data_matches_visible_product(self):
         page = self.pages['index']
@@ -354,8 +369,9 @@ class SEOTests(unittest.TestCase):
             self.assertIn(parts.netloc, ('www.ylet.online', 'github.com', 'discord.gg'))
             if parts.netloc == 'www.ylet.online':
                 stem = parts.path.strip('/') or 'index'
-                self.assertIn(stem, self.pages, url)
-                self.assertNotIn('noindex', ','.join(self.pages[stem].meta['robots']))
+                page = self.bench if stem == 'cubeon-bench' else self.pages.get(stem)
+                self.assertIsNotNone(page, url)
+                self.assertNotIn('noindex', ','.join(page.meta['robots']))
 
 
     def test_analytics_is_disclosed_and_wired(self):

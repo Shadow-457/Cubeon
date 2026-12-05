@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
@@ -86,6 +87,55 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual((file["id"], file["filename"]), (FILE, FILENAME))
         self.assertIn("sha1", file["hashes"])
         self.assertEqual(mods.get_mod_details("curseforge:" + PROJECT)["body"], "<p>See through portals.</p>")
+
+    def test_legacy_artwork_resolves_modrinth_id_slug_and_exact_file_hash(self):
+        icon = "https://cdn.modrinth.com/example.png"
+        project_id, slug = "ArtID123", "an-art-project"
+        with patch.object(net, "get_json", return_value=[dict(id=project_id, slug=slug, icon_url=icon)]) as fetch:
+            self.assertEqual(mods.get_mod_icons([project_id]), {project_id: icon})
+            self.assertEqual(mods.get_mod_icons([slug]), {slug: icon})
+            fetch.assert_called_once()
+            self.assertEqual(json.loads(fetch.call_args.kwargs['params']['ids']), [project_id])
+        directory = Path(mods.resolve_profile_dir(MC, LOADER))
+        directory.mkdir(parents=True, exist_ok=True)
+        file = directory / "renamed-local.jar.disabled"
+        file.write_bytes(jar())
+        [item] = [item for item in mods.list_mods(MC, LOADER, include_artwork=True) if item["filename"] == file.name]
+        self.assertIsNone(item["source"])
+        digest = hashlib.sha1(file.read_bytes()).hexdigest()
+        with patch.object(net, "_session") as session:
+            response = session.return_value.post.return_value.__enter__.return_value
+            response.json.return_value = {digest: {"project_id": project_id}}
+            for _ in range(2):
+                self.assertEqual(mods.find_mod_icon_projects([item["icon_file"]]),
+                                 {item["icon_file"]: f"modrinth:{project_id}"})
+            session.return_value.post.assert_called_once()
+            self.assertEqual(session.return_value.post.call_args.kwargs["json"],
+                             {"algorithm": "sha1", "hashes": [digest]})
+
+    def test_curseforge_artwork_fallback_checks_sha1_and_caches_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy.jar"
+            data = b"Cubeon\t icon\n\r bytes"
+            path.write_bytes(data)
+            digest = hashlib.sha1(data).hexdigest()
+            fingerprint = 4034781423
+            self.assertEqual(catalogue._file_fingerprint(path), fingerprint)
+            file = (str(path), (1, 2, len(data), 4, 5))
+            matches = [
+                {"file": {"fileFingerprint": fingerprint, "modId": 100,
+                          "hashes": [{"algo": 1, "value": "0" * 40}]}},
+                {"file": {"fileFingerprint": fingerprint, "modId": int(PROJECT),
+                          "hashes": [{"algo": 1, "value": digest}]}},
+            ]
+            with (
+                patch.object(net, "_session") as session,
+                patch.object(modpacks, "_cf_request", return_value={"data": {"exactMatches": matches}}) as cf,
+            ):
+                session.return_value.post.return_value.__enter__.return_value.json.return_value = {}
+                for _ in range(2):
+                    self.assertEqual(mods.find_mod_icon_projects([file]), {file: f"curseforge:{PROJECT}"})
+                cf.assert_called_once_with("/fingerprints/432", body={"fingerprints": [fingerprint]}, timeout=(3, 7))
 
     def test_plugins_use_bukkit_class_and_preserve_file_hash_and_source(self):
         from cubeon import server

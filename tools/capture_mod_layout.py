@@ -135,10 +135,11 @@ async def main(page):
     detail_host = env(fns['open_mod_detail'])['detail_host']
     hero = detail_host.controls[1]
     icon = hero.content.controls[0]
+    assert icon.content.icon == ft.Icons.QUESTION_MARK_ROUNDED
     await capture('detail-loading')
     detail_gate.set()
     await asyncio.sleep(.7)
-    assert icon.src == source and hero.content.controls[0] is icon and hero.height == 120
+    assert icon.content.src == source and hero.content.controls[0] is icon and hero.height == 120
     await capture('detail-icon')
     root.close_detail()
     from ui.plugins_catalogue import build_plugins_catalogue

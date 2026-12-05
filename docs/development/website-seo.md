@@ -8,7 +8,7 @@ Edition launcher for Windows and Linux. The homepage visibly identifies
 in the introduction, and links to installation, mods, modpacks, multiplayer
 and troubleshooting guides.
 
-`web/sitemap.xml` lists 21 English public pages, including the cosmetics Store, using `/` for the homepage and extensionless paths
+`web/sitemap.xml` lists 22 English public pages, including the cosmetics Store and Cubeon Bench, using `/` for the homepage and extensionless paths
 for other pages. The website is English-only. Former Arabic, Russian and
 Ukrainian routes permanently redirect to the matching English pages; the site
 has no locale catalogues, language picker or browser-language redirect.
@@ -264,13 +264,15 @@ Playwright check intercepts all HTTP traffic and checks the homepage/download/ab
 Set `CUBEON_TEST_CHROMIUM` to an installed Chromium executable if needed.
 Screenshots stay under `archive/ui-captures/`.
 
-## Removed editor
+## Cubeon Bench
 
-The former `/cubeon-bench` editor and all descendants return HTTP 410 with
-`X-Robots-Tag: noindex` through the generic retired-page handler in both hosting
-layouts. No editor HTML, service worker, promotional links, sitemap entry or
-llms entry is shipped. Existing browser data is not deleted. The separate
-`/benchmarks` performance report remains available.
+`/cubeon-bench` serves `web/cubeon-bench/index.html` through Vercel clean URLs.
+The public landing page has its own social card, sitemap entry and website
+navigation link. `/cubeon-bench/workspace` uses `noindex, follow`. Keep the
+production origin, workspace path, storage keys and service worker scope so
+returning users can reopen saved projects. The service worker uses its own
+versioned cache scoped to Bench. Update landing assets with
+`python3 tools/prepare_bench_site.py`.
 
 ## Cosmetics Store and project notes
 

@@ -968,13 +968,14 @@ def is_protected_mod(meta: dict | None = None, filename: str | None = None) -> b
 
 def list_mods(mc_version: str | None, loader: str | None,
               version_id: str | None = None, *,
-              profile_key: str | None = None) -> list[dict]:
+              profile_key: str | None = None, include_artwork: bool = False) -> list[dict]:
     """Mods installed for this specific version+loader profile only.
 
     Pass version_id to read the profile owned by that installed instance (a
     modpack clone has its own); without it the legacy shared profile is used.
     Pass profile_key to read one exact profile folder (the pack export picker
-    knows the folder, not always the instance id).
+    knows the folder, not always the instance id). Artwork is opt-in for
+    the Installed view's worker. Other inventory readers need only metadata.
     """
     from . import rust_engine, rust_mods
     if rust_engine.is_instance(version_id):
@@ -996,20 +997,20 @@ def list_mods(mc_version: str | None, loader: str | None,
             from .file_safety import entry_name
             try:
                 entry_name(fname)
-                size = os.path.getsize(full)
+                stat = os.stat(full)
             except (ValueError, OSError):
                 continue
             enabled = not fname.endswith(".disabled")
             meta = _read_meta(profile_dir, fname) or {}
             descriptor, _provided = _doctor_metadata(full, loader)
             descriptor = descriptor or {}
-            mods.append({
+            item = {
                 "filename": fname,
                 "display_name": descriptor.get("name") or fname.removesuffix(".disabled").removesuffix(".jar"),
                 "mod_id": descriptor.get("id") or "",
                 "version": descriptor.get("version") or "",
                 "enabled": enabled,
-                "size_kb": round(size / 1024, 1),
+                "size_kb": round(stat.st_size / 1024, 1),
                 "slug": meta.get("slug") if isinstance(meta.get('slug'), str) else None,
                 # Modrinth's opaque id. A modpack manifest gives us only this,
                 # so it's often the sole thing identifying a pack-installed mod.
@@ -1022,8 +1023,33 @@ def list_mods(mc_version: str | None, loader: str | None,
                 # the Mods UI hides their controls and the core refuses to
                 # delete/disable them even if asked directly.
                 "protected": is_protected_mod(meta, fname),
-            })
+            }
+            if include_artwork:
+                path = os.path.realpath(full)
+                stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                paths = descriptor.get("_icon_paths", ())
+                if paths:
+                    item["icon_source"] = _embedded_mod_icon(path, stamp, paths)
+                if not item.get("icon_source") and not item["icon_url"] and not (item["project_id"] or item["slug"]):
+                    item["icon_projects"] = descriptor.get("_icon_projects", ())
+                    item["icon_file"] = (path, stamp)
+            mods.append(item)
     return mods
+
+
+@lru_cache(maxsize=128)
+def _embedded_mod_icon(path, stamp, paths):
+    import zipfile
+    from .icons import archive_thumbnail
+    try:
+        with zipfile.ZipFile(path) as archive:
+            for name in paths:
+                source = archive_thumbnail(archive, name)
+                if source:
+                    return source
+    except (OSError, zipfile.BadZipFile):
+        pass
+    return None
 
 
 def set_managed_mod_enabled(directory, marker_name, enabled, active_names, matches_backup):
@@ -1590,57 +1616,80 @@ def search_mods(query: str, mc_version: str | None = None, loader: str | None = 
     )
 
 
-# In-memory slug -> icon URL cache for installed-mod rows. Lives for the
-# process only: the bulk endpoint is one cheap request per session, and
-# re-refreshing the installed list must not re-hit the network per row.
-_icon_url_cache: dict[str, "str | None"] = {}
-
-
-def get_mod_icons(slugs: "list[str]") -> dict[str, "str | None"]:
-    """Returns {slug: icon_url} for the given Modrinth slugs (None where a
-    slug has no icon or can't be resolved).
-
-    Installed mods only store their slug in a sidecar file - not the icon the
-    browse row showed - so the installed list needs this second lookup to
-    render real mod pictures. One bulk GET /projects?ids=[...] covers every
-    slug at once. Three cache layers on top: the per-process dict below, a
-    7-day disk cache (so icons are right on relaunch, no fetch at all), and
-    the disk copy as an offline fallback (installed list still gets its art
-    with the network down)."""
-    resolved: dict[str, "str | None"] = {}
-    missing: list[str] = []
-    for s in sorted({x for x in slugs if x}):
-        if s in _icon_url_cache:
-            resolved[s] = _icon_url_cache[s]
+def get_mod_icons(refs: list[str]) -> dict[str, str | None]:
+    """Resolve both Modrinth project IDs and slugs through the bulk endpoint."""
+    resolved, missing = {}, []
+    for ref in dict.fromkeys(refs):
+        if not ref:
+            continue
+        cached = local_cache.get("mod_icons", ref, max_age=7 * 86400)
+        if cached is not None:
+            resolved[ref] = cached or None
         else:
-            cached = local_cache.get("mod_icons", s, max_age=7 * 86400)
-            if cached is not None:
-                _icon_url_cache[s] = cached
-                resolved[s] = cached
-            else:
-                missing.append(s)
-
-    if missing:
+            missing.append(ref)
+    for start in range(0, len(missing), 50):
+        batch = missing[start:start + 50]
         try:
             projects = net.get_json(
                 f"{MODRINTH_API}/projects",
-                params={"ids": json.dumps(missing)},
-                headers=modrinth_headers(), timeout=10,
+                params={"ids": json.dumps(batch)},
+                headers=modrinth_headers(), timeout=(3, 7), attempts=1,
             )
+            urls = {}
             for project in projects:
-                url = project.get("icon_url") or None
-                slug = project.get("slug")
-                _icon_url_cache[slug] = url
-                local_cache.set("mod_icons", slug, url)
+                url = project.get("icon_url") or ""
+                for alias in (project.get("id"), project.get("slug")):
+                    if alias:
+                        urls[alias] = local_cache.set("mod_icons", alias, url)
+            for ref in batch:
+                resolved[ref] = urls.get(ref) or None
         except Exception:
-            pass  # offline / rate-limited: fall through to the stale tier
-        for s in missing:
-            if s not in _icon_url_cache:
-                # Stale disk copy (last week's lookup) beats a re-fetch per
-                # refresh; only a never-resolved slug stays None.
-                stale = local_cache.get_stale("mod_icons", s)
-                _icon_url_cache[s] = stale
-    return {s: _icon_url_cache.get(s) for s in slugs if s}
+            resolved.update((ref, local_cache.get_stale("mod_icons", ref) or None) for ref in batch)
+    return resolved
+
+
+def find_mod_icon_projects(files):
+    """Identify untracked JARs on the catalogues by exact hash, for artwork only."""
+    by_hash, matches = {}, {}
+    for file in dict.fromkeys(files):
+        path, stamp = file
+        try:
+            digest = global_mod_cache._verified_hash(path, stamp, "sha1")
+        except OSError:
+            continue
+        by_hash.setdefault(digest, []).append(file)
+    missing = []
+    for digest in by_hash:
+        project = local_cache.get("mod_icon_file", digest, max_age=86400)
+        if project is None:
+            missing.append(digest)
+        elif project:
+            matches[digest] = f"modrinth:{project}"
+    for start in range(0, len(missing), 50):
+        batch = missing[start:start + 50]
+        try:
+            with net._session().post(f"{MODRINTH_API}/version_files", headers=modrinth_headers(),
+                                     json={"algorithm": "sha1", "hashes": batch}, timeout=(3, 7),
+                                     allow_redirects=False) as response:
+                response.raise_for_status()
+                versions = response.json()
+            if not isinstance(versions, dict):
+                raise ValueError("Invalid Modrinth file lookup.")
+            for digest in batch:
+                project = (versions.get(digest) or {}).get("project_id") or ""
+                local_cache.set("mod_icon_file", digest, project)
+                if project:
+                    matches[digest] = f"modrinth:{project}"
+        except Exception:
+            for digest in missing[start:]:
+                project = local_cache.get_stale("mod_icon_file", digest)
+                if project:
+                    matches[digest] = f"modrinth:{project}"
+            break
+    curseforge = mod_catalogue.fingerprint_projects({digest: entries[0][0] for digest, entries in by_hash.items()
+                                                     if digest not in matches})
+    matches.update((digest, f"curseforge:{project}") for digest, project in curseforge.items())
+    return {file: project for digest, project in matches.items() for file in by_hash[digest]}
 
 
 # The launch path must not hold the spawn hostage while the route is dead.
@@ -2206,6 +2255,30 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                     raise ValueError('Mod metadata is too large.')
                 return payload
             names = set(z.namelist())
+            def artwork(mod_id, icon, *links):
+                if isinstance(icon, dict):
+                    # Fabric and Quilt accept a size -> path map. Prefer the
+                    # smallest rendition large enough for the detail header.
+                    sizes = [(int(size), path) for size, path in icon.items()
+                             if isinstance(size, str) and re.fullmatch(r"[0-9]{1,5}", size)
+                             and isinstance(path, str)]
+                    icon = [path for size, path in sorted(sizes, key=lambda entry: (entry[0] < 128,
+                            entry[0] if entry[0] >= 128 else -entry[0]))[:8]]
+                else:
+                    icon = [icon]
+                if isinstance(mod_id, str):
+                    icon.extend(f"assets/{mod_id}/{name}" for name in ("icon.png", "logo.png", f"{mod_id}.png"))
+                    icon.append(f"{mod_id}.png")
+                icon.extend(("icon.png", "modicon.png", "logo.png", "pack.png"))
+                paths = [path.removeprefix("/").removeprefix("./") for path in icon if isinstance(path, str)]
+                projects = []
+                for link in links:
+                    ref = mod_catalogue.reference(link) if isinstance(link, str) else None
+                    if ref and ref["source"] in mod_catalogue.SOURCES:
+                        projects.append(f"{ref['source']}:{ref['project']}")
+                return {"_icon_paths": tuple(dict.fromkeys(path for path in paths if path in names)),
+                        "_icon_projects": tuple(dict.fromkeys(projects))}
+
             def manifest_attributes():
                 # Signed JARs can have megabytes of per-entry digest sections.
                 # Identity/version attributes live only in the main section;
@@ -2248,11 +2321,13 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                         and plugin.replace(".", "/") + ".class" in names:
                     title = attributes.get("implementation-title") or plugin
                     identity = attributes.get("automatic-module-name") or title
+                    mod_id = re.sub(r"[^a-z0-9_-]+", "-", identity.lower()).strip("-")
                     return {
-                        "id": re.sub(r"[^a-z0-9_-]+", "-", identity.lower()).strip("-"),
+                        "id": mod_id,
                         "name": title,
                         "version": attributes.get("implementation-version", ""),
                         "depends": {}, "breaks": {}, "loaders": ["forge"],
+                        **artwork(mod_id, None),
                     }
             if descriptor is None:
                 descriptor = next((name for name in ("fabric.mod.json", "quilt.mod.json",
@@ -2270,9 +2345,11 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                     return {"id": entry["modid"], "name": entry.get("name") or entry["modid"],
                             "version": str(entry.get("version") or ""),
                             "depends": {}, "breaks": {}, "loaders": ["forge"]}
-                return dict(legacy_identity(declared[0]),
+                primary = declared[0]
+                return dict(legacy_identity(primary),
                             provided={entry["modid"].lower(): str(entry.get("version") or "") for entry in declared},
-                            _secondary_descriptors=[legacy_identity(entry) for entry in declared[1:]])
+                            _secondary_descriptors=[legacy_identity(entry) for entry in declared[1:]],
+                            **artwork(primary["modid"], primary.get("logoFile"), primary.get("url")))
             if descriptor == "fabric.mod.json":
                 # Fabric's Gson reader accepts literal newlines inside strings
                 # (e.g. BetterGrassify 1.8.7's description). Python's default
@@ -2280,6 +2357,8 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                 d = json.loads(descriptor_bytes("fabric.mod.json").decode("utf-8-sig"), strict=False)
                 if not isinstance(d.get("depends") or {}, dict) or not isinstance(d.get("breaks") or {}, dict):
                     raise ValueError("Invalid mod dependency descriptor")
+                contact = d.get("contact")
+                contact = contact if isinstance(contact, dict) else {}
                 return {
                     "id": d.get("id"),
                     "version": str(d.get("version") or ""),
@@ -2290,10 +2369,15 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                     "environment": d.get("environment"),
                     "provided": {identity.lower(): str(d.get("version") or "")
                                  for identity in d.get("provides", []) if isinstance(identity, str)},
+                    **artwork(d.get("id"), d.get("icon"), contact.get("homepage"), contact.get("sources")),
                 }
             if descriptor == "quilt.mod.json":
                 d = json.loads(descriptor_bytes("quilt.mod.json").decode("utf-8", "replace"))
                 q = d.get("quilt_loader") or {}
+                metadata = q.get("metadata")
+                metadata = metadata if isinstance(metadata, dict) else {}
+                contact = metadata.get("contact")
+                contact = contact if isinstance(contact, dict) else {}
                 version = str(q.get("version") or "")
                 provided = {}
                 for alias in q.get("provides") or []:
@@ -2315,6 +2399,7 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                     "breaks": _pairs(q.get("breaks")),
                     "loaders": ["quilt"],
                     "provided": provided,
+                    **artwork(q.get("id"), metadata.get("icon"), contact.get("homepage"), contact.get("sources")),
                 }
             if descriptor:
                 import tomllib
@@ -2358,6 +2443,8 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                     "provided": {entry["modId"].lower(): mod_version(entry)
                                  for entry in declared if entry.get("modId")},
                     "_secondary_descriptors": secondary,
+                    **artwork(primary.get("modId"), primary.get("logoFile"),
+                              primary.get("displayURL"), data.get("displayURL")),
                 }
     except Exception:
         return None

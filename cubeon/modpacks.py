@@ -2384,8 +2384,8 @@ def set_curseforge_api_key(key: str) -> bool:
 
 
 def _cf_request(path: str, params: "dict | None" = None, timeout: int = 10,
-                key: "str | None" = None):
-    """One CurseForge API GET. Raises requests exceptions like the Modrinth
+                key: "str | None" = None, *, body=None):
+    """One CurseForge API request. Raises requests exceptions like the Modrinth
     paths do - callers are already tolerant of third-party failures. `key` is
     only for validating a key the user just pasted (before it is stored)."""
     key = (key or _curseforge_api_key() or "").strip()
@@ -2396,8 +2396,12 @@ def _cf_request(path: str, params: "dict | None" = None, timeout: int = 10,
         "Accept": "application/json",
         "x-api-key": key,
     }
-    return net.get_json(f"{CURSEFORGE_API}{path}", params=params,
-                        headers=headers, timeout=timeout)
+    url = f"{CURSEFORGE_API}{path}"
+    if body is not None:
+        with net._session().post(url, json=body, headers=headers, timeout=timeout, allow_redirects=False) as response:
+            response.raise_for_status()
+            return response.json()
+    return net.get_json(url, params=params, headers=headers, timeout=timeout)
 
 
 def check_curseforge_api_key(key: str) -> dict:

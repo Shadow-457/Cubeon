@@ -4,6 +4,7 @@ Modrinth's established public functions remain in mods.py. Neither a provider
 failure nor missing credentials is a successful empty compatibility lookup.
 """
 import re
+import struct
 from dataclasses import dataclass, field
 from itertools import zip_longest
 from urllib.parse import urlsplit
@@ -152,9 +153,10 @@ def _project(hit, kind="mod"):
         raise ValueError(f"This CurseForge project is not a Minecraft {kind}.")
     authors = hit.get("authors") or []
     links = hit.get("links") or {}
+    logo = hit.get("logo") or {}
     return dict(source="curseforge", project_id=str(hit["id"]), slug=hit.get("slug"),
                 title=hit.get("name") or kind.title(), description=hit.get("summary") or "",
-                icon_url=(hit.get("logo") or {}).get("thumbnailUrl"),
+                icon_url=logo.get("thumbnailUrl") or logo.get("url"),
                 author=", ".join(a.get("name", "") for a in authors),
                 downloads=hit.get("downloadCount") or 0,
                 website_url=links.get("websiteUrl"), source_url=links.get("sourceUrl"),
@@ -163,6 +165,71 @@ def _project(hit, kind="mod"):
                 gallery=[dict(url=s.get("url"), title=s.get("title") or "")
                          for s in hit.get("screenshots") or [] if s.get("url")],
                 project_type=kind, allow_distribution=hit.get("allowModDistribution") is not False)
+
+
+def _file_fingerprint(path):
+    """CurseForge's MurmurHash2 (seed 1) over bytes excluding whitespace."""
+    multiplier, mask = 0x5bd1e995, 0xffffffff
+    whitespace = b"\x09\x0a\x0d\x20"
+    with open(path, "rb") as stream:
+        length = sum(len(chunk.translate(None, whitespace))
+                     for chunk in iter(lambda: stream.read(65536), b""))
+        stream.seek(0)
+        value, tail = 1 ^ length, b""
+        for chunk in iter(lambda: stream.read(65536), b""):
+            data = tail + chunk.translate(None, whitespace)
+            end = len(data) & ~3
+            for (word,) in struct.iter_unpack("<I", memoryview(data)[:end]):
+                word = (word * multiplier) & mask
+                word = ((word ^ (word >> 24)) * multiplier) & mask
+                value = ((value * multiplier) & mask) ^ word
+            tail = data[end:]
+    if tail:
+        value = ((value ^ int.from_bytes(tail, "little")) * multiplier) & mask
+    value = ((value ^ (value >> 13)) * multiplier) & mask
+    return value ^ (value >> 15)
+
+
+def fingerprint_projects(paths_by_sha1):
+    """Return exact, SHA-1-verified CurseForge mod projects keyed by file hash."""
+    from .modpacks import _cf_request, curseforge_enabled
+    if not paths_by_sha1 or not curseforge_enabled():
+        return {}
+    projects, uncached = {}, {}
+    for digest, path in paths_by_sha1.items():
+        cached_project = local_cache.get("cf_mod_icon_file", digest, max_age=86400)
+        if cached_project is not None:
+            projects[digest] = cached_project
+        else:
+            uncached[digest] = path
+    pending = list(uncached)
+    for start in range(0, len(pending), 25):
+        by_fingerprint = {}
+        for digest in pending[start:start + 25]:
+            try:
+                fingerprint = _file_fingerprint(uncached[digest])
+                by_fingerprint.setdefault(fingerprint, []).append(digest)
+            except OSError:
+                continue
+        if not by_fingerprint:
+            continue
+        try:
+            payload = _cf_request("/fingerprints/432", body={"fingerprints": list(by_fingerprint)}, timeout=(3, 7))
+            matches = payload["data"]["exactMatches"]
+            found = {}
+            for match in matches:
+                file = match["file"]
+                checked = by_fingerprint.get(file.get("fileFingerprint"), ())
+                for hashed in file.get("hashes") or []:
+                    digest = str(hashed.get("value", "")).lower()
+                    if hashed.get("algo") == 1 and digest in checked and file.get("modId"):
+                        found[digest] = str(file["modId"])
+            for digests in by_fingerprint.values():
+                for digest in digests:
+                    projects[digest] = local_cache.set("cf_mod_icon_file", digest, found.get(digest, ""))
+        except Exception:
+            break
+    return {digest: project for digest, project in projects.items() if project}
 
 
 def search(query, mc_version=None, loader=None, categories=None, limit=24, offset=0, *, force=False, kind="mod"):

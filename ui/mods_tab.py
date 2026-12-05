@@ -29,7 +29,7 @@ from cubeon.content_checks import check_content
 from cubeon.fuzzy_search import search_items
 from cubeon.icon_loader import IconLoader
 from cubeon.mod_loaders import MOD_CAPABLE_LOADERS
-from cubeon.mods import resolve_profile_dir
+from cubeon.mods import find_mod_icon_projects, resolve_profile_dir
 from cubeon.theme import (
     hover_hint,
     ACCENT_HI, ACCENT_TINT, CARD_BORDER, CARD_FILL, INFO, ON_ACCENT,
@@ -161,14 +161,9 @@ class ModsView:
                                    font_family=self.FONT_MONO, visible=False,
                                    max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
-        # --- Installed-mod icons -------------------------------------------------
-        # Installed jars only record their Modrinth *slug* in a sidecar file - the
-        # icon the browse row showed isn't stored anywhere. So the installed list
-        # renders instantly with a placeholder, then one bulk slug->icon lookup
-        # (core.get_mod_icons, session-cached) patches real art in the moment it
-        # lands. Manually-dropped jars have no slug and keep the placeholder.
-        self.installed_icon_urls = {}   # slug -> icon URL (or None once resolved-and-missing)
-        self.pending_icon_holders = {}  # slug -> [placeholder Containers awaiting art]
+        # Provider-qualified references and weak references to pending holders.
+        self.installed_icon_urls = {}
+        self.pending_icon_holders = {}
         self.icon_inflight = set()
 
         # --- Categories: retired (2026-11-15 user ask) ---------------------------
@@ -630,97 +625,120 @@ class ModsView:
             self.installed_status.visible = True
             thread_safe_ui.refresh(self.installed_status)
 
-    def _art_image(self, url, width=44, height=44, radius=RADIUS):
-        cached_source = _icons.peek_src(url)
-        image = preview_image(
-            src=cached_source if _icons.valid_source(cached_source) else 'icon_64.png',
-            width=width, height=height, border_radius=radius,
-            fit=ft.BoxFit.COVER, gapless_playback=True,
-            data=url,
-            error_content=preview_image(src='icon_64.png', width=width, height=height, fit=ft.BoxFit.CONTAIN),
-        )
-        def ready(source):
-            if image.data == url and image.src != source and _icons.valid_source(source):
-                image.src = source
-                thread_safe_ui.refresh(image)
-        if url and not _icons.peek_src(url):
-            self.artwork.request(url, ready)
-        return image
+    def _unknown_artwork(self, width, height):
+        return ft.Icon(ft.Icons.QUESTION_MARK_ROUNDED, color=self.TEXT_DIM,
+                       size=min(28, min(width, height) * .5))
 
-    def _icon_image(self, url):
-        return self._art_image(url)
-
-    def _make_installed_icon(self, m):
-        """Embedded pack art, stored project art or a Cubeon logo fallback."""
-        slug = (mod_catalogue.identity(m) if m.get("source") in ("curseforge", "horizon") else m.get("slug"))
-        holder = ft.Container(
-            width=44, height=44, bgcolor=CARD_FILL, border_radius=RADIUS,
-            alignment=ft.Alignment.CENTER,
-            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        )
-        url = m.get('icon_url') or (self.installed_icon_urls.get(slug) if slug else None)
-        if _icons.valid_source(m.get('icon_source')):
-            holder.content = preview_image(src=m['icon_source'], width=44, height=44, fit=ft.BoxFit.COVER,
-                                      border_radius=RADIUS, gapless_playback=True,
-                                      error_content=preview_image(src='icon_64.png', width=44, height=44))
-        elif url:
-            holder.content = self._icon_image(url)
+    def _show_artwork(self, holder, source):
+        if isinstance(holder.content, ft.Image):
+            holder.content.src = source
         else:
-            holder.content = self._art_image(None)
-            if slug and slug not in self.installed_icon_urls:
-                self.pending_icon_holders.setdefault(slug, []).append(weakref.ref(holder))
+            holder.content = preview_image(src=source, width=holder.width, height=holder.height,
+                                           fit=ft.BoxFit.COVER, gapless_playback=True,
+                                           error_content=self._unknown_artwork(holder.width, holder.height))
+
+    def _load_artwork(self, holder, url, *, active=None):
+        url = url if isinstance(url, str) else None
+        holder.data = url
+        cached = _icons.peek_src(url)
+        if _icons.valid_source(cached):
+            self._show_artwork(holder, cached)
+            return True
+        elif url:
+            def ready(source):
+                if holder.data == url and (active is None or active()) and _icons.valid_source(source):
+                    self._show_artwork(holder, source)
+                    thread_safe_ui.refresh(holder)
+            self.artwork.request(url, ready)
+        return False
+
+    def _art_image(self, url, width=44, height=44, radius=RADIUS, *, source=None):
+        holder = ft.Container(
+            self._unknown_artwork(width, height), width=width, height=height, bgcolor=CARD_FILL,
+            border_radius=radius, alignment=ft.Alignment.CENTER, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        )
+        if _icons.valid_source(source):
+            self._show_artwork(holder, source)
+        else:
+            self._load_artwork(holder, url)
+        return holder
+
+    def _installed_artwork_key(self, item):
+        source = item.get('source') or 'modrinth'
+        ids = tuple(ref for ref in (item.get('project_id'), item.get('slug')) if ref)
+        if source != 'modrinth':
+            ids = ids[:1]
+        refs = tuple(dict.fromkeys(f"{source}:{ref}" for ref in ids if source in mod_catalogue.LABELS))
+        refs = refs or item.get('icon_projects', ())
+        return item.get('icon_source'), item.get('icon_url'), refs, item.get('icon_file')
+
+    def _make_installed_icon(self, item):
+        if self._is_mod() and self._is_client_mod(item):
+            return preview_image(src="icon_64.png", width=44, height=44, fit=ft.BoxFit.CONTAIN)
+        embedded, url, refs, file = self._installed_artwork_key(item)
+        url = url or next((self.installed_icon_urls[ref] for ref in refs if ref in self.installed_icon_urls), None)
+        holder = self._art_image(url, source=embedded)
+        if isinstance(holder.content, ft.Icon) and not url and (refs or file):
+            holder.data = key = (refs, file)
+            self.pending_icon_holders.setdefault(key, []).append(weakref.ref(holder))
         return holder
 
     def _fetch_missing_icons(self):
-        """Fires the bulk icon lookup for any placeholders rendered this pass
-        and swaps the art in as each URL arrives. Runs off the UI thread;
-        core.get_mod_icons memoises, so repeated refreshes don't re-fetch."""
+        """Resolve remote artwork for the installed holders queued this pass."""
         with thread_safe_ui.TREE_LOCK:
-            slugs = [s for s in self.pending_icon_holders
-                     if s not in self.installed_icon_urls and s not in self.icon_inflight]
-            self.icon_inflight.update(slugs)
-        if not slugs:
+            keys = self.pending_icon_holders.keys() - self.icon_inflight
+            self.icon_inflight.update(keys)
+        if not keys:
             return
+        remaining = keys.copy()
+
+        def publish(urls):
+            with thread_safe_ui.TREE_LOCK:
+                for key, url in urls.items():
+                    remaining.discard(key)
+                    self.icon_inflight.discard(key)
+                    for holder_ref in self.pending_icon_holders.pop(key, ()):
+                        holder = holder_ref()
+                        if holder is not None and holder.data == key and self._load_artwork(holder, url):
+                            thread_safe_ui.refresh(holder)
+
+        def lookup(refs):
+            mr_refs = [ref.split(':', 1)[1] for ref in refs if ref.startswith("modrinth:")]
+            got = {f"modrinth:{ref}": url for ref, url in core.get_mod_icons(mr_refs).items()} if mr_refs else {}
+            for ref in refs:
+                if ref.startswith("modrinth:"):
+                    continue
+                try:
+                    source, project = mod_catalogue.resolve_ref(ref)
+                    details = (mod_catalogue.details(project, description=False) if source == "curseforge"
+                               else core.get_mod_details(ref))
+                    got[ref] = (details or {}).get("icon_url")
+                except Exception:
+                    pass
+            with thread_safe_ui.TREE_LOCK:
+                self.installed_icon_urls.update((ref, url) for ref, url in got.items() if url)
+            return got
 
         def worker():
             try:
-                mr_slugs = [slug for slug in slugs if not slug.startswith(("curseforge:", "horizon:"))]
-                got = core.get_mod_icons(mr_slugs) if mr_slugs else {}
-                for slug in slugs:
-                    if slug.startswith(("curseforge:", "horizon:")):
-                        try:
-                            got[slug] = (core.get_mod_details(slug) or {}).get("icon_url")
-                        except Exception:
-                            pass
+                got = lookup({ref for projects, _ in keys for ref in projects})
+                known = {key: next((got[ref] for ref in key[0] if got.get(ref)), None) for key in keys}
+                publish({key: url for key, url in known.items() if url})
+                unknown = [key for key in keys if not known[key] and key[1]]
+                if unknown:
+                    matches = find_mod_icon_projects(key[1] for key in unknown)
+                    urls = lookup(set(matches.values()))
+                    publish({key: urls.get(matches.get(key[1])) for key in unknown})
             except Exception:
-                with thread_safe_ui.TREE_LOCK:
-                    self.icon_inflight.difference_update(slugs)
-                return
-            # Mutate the tree under the shared lock (see thread_safe_ui.py):
-            # Flet's diff walks the control tree on the loop thread, and this
-            # worker's holder swaps must never land mid-walk.
-            changed_holders = []
-            with thread_safe_ui.TREE_LOCK:
-                for s in slugs:
-                    url = got.get(s)
-                    self.installed_icon_urls[s] = url
-                    holders = self.pending_icon_holders.pop(s, [])
-                    if not url:
-                        continue
-                    for holder_ref in holders:
-                        holder = holder_ref()
-                        if holder is not None:
-                            holder.content = self._icon_image(url)
-                            changed_holders.append(holder)
-                self.icon_inflight.difference_update(slugs)
-            for holder in changed_holders:
-                thread_safe_ui.refresh(holder)
+                logging.getLogger(__name__).debug('Installed artwork lookup failed', exc_info=True)
+            finally:
+                publish(dict.fromkeys(remaining))
 
         try:
             threading.Thread(target=worker, daemon=True).start()
         except Exception:
             with thread_safe_ui.TREE_LOCK:
-                self.icon_inflight.difference_update(slugs)
+                self.icon_inflight.difference_update(keys)
             logging.getLogger(__name__).warning('icon lookup could not start', exc_info=True)
 
     def _run_mods_filter(self):
@@ -952,7 +970,7 @@ class ModsView:
         if rust_engine.is_instance(version):
             mods = core.list_mods(mc, "rust", version_id=version) if kind == 'mod' else None
             return InstalledSnapshot(target, mods or [], mods, "rust")
-        mods = core.list_mods(mc, loader, version_id=version) if kind in ('mod', 'shader') else None
+        mods = core.list_mods(mc, loader, version_id=version, include_artwork=True) if kind in ('mod', 'shader') else None
         items = mods if kind == 'mod' else core.list_content(kind, mc, loader=loader, version_id=version)
         # Describe once on the worker, never once per tile while painting.
         meta = (self.state.get('installed_meta') or {}).get(version) or {}
@@ -1381,6 +1399,8 @@ class ModsView:
             metadata, row = cached
             pending = (row_target, id(row)) in self.row_actions
             if self._is_mod() and bool(metadata.get("protected")) == bool(m.get("protected")):
+                if self._installed_artwork_key(metadata) != self._installed_artwork_key(m):
+                    row.content.controls[0] = self._make_installed_icon(m)
                 metadata.clear()
                 metadata.update(m)
                 labels = row.content.controls[1].controls
@@ -1499,10 +1519,6 @@ class ModsView:
             ft.Container(
                 content=ft.Row(
                     [
-                        # Enabled mods read brighter; disabled ones dim. State is
-                        # typography, not a colored bar. The icon is the mod's
-                        # real Modrinth art once its slug resolves (placeholder
-                        # until then - manually-dropped jars have no slug).
                         self._make_installed_icon(m),
                         ft.Column(
                             [
@@ -2595,7 +2611,8 @@ class ModsView:
         feedback = self.install_registry.project(
             (content_type, detail_mc, detail_loader, detail_version, detail_source), ref, mod.get("slug"))
         title = mod.get("title") or mod.get("display_name") or "Mod"
-        icon_url = mod.get("icon_url") or self.installed_icon_urls.get(lookup_ref if detail_source != 'modrinth' else mod.get('slug'))
+        icon_url = mod.get("icon_url") or self.installed_icon_urls.get(mod_catalogue.identity(mod, ref))
+        embedded_icon = mod.get("icon_source")
         blurb = (mod.get("description") or "").strip()
 
         self.detail_navigation["generation"] += 1
@@ -2613,8 +2630,7 @@ class ModsView:
         hero_description = ft.Text(blurb, size=12.5, color=self.TEXT_DIM, max_lines=2)
         hero_meta = ft.Text(f"{(detail_loader or 'vanilla').title()} · {detail_mc or 'Choose an instance'}",
                             size=11.5, color=self.TEXT_DIM)
-        hero_icon = self._art_image(icon_url, 58, 58)
-        hero_icon.data = icon_url
+        hero_icon = self._art_image(icon_url, 58, 58, source=embedded_icon)
         hero = ft.Container(content=ft.Row([
             hero_icon,
             ft.Column([hero_title, hero_meta, hero_description], spacing=5, expand=True),
@@ -3058,19 +3074,8 @@ class ModsView:
                 return
             gallery = [g for g in (details.get("gallery") or []) if g.get("url")]
             resolved_icon = details.get('icon_url') or icon_url
-            if resolved_icon and hero_icon.data != resolved_icon:
-                # Metadata often supplies the icon missing from an installed JAR row.
-                # Keep the same Image and fixed footprint while its bytes load.
-                hero_icon.data = resolved_icon
-                cached_source = _icons.peek_src(resolved_icon)
-                if _icons.valid_source(cached_source):
-                    hero_icon.src = cached_source
-                else:
-                    def ready(source):
-                        if current() and hero_icon.data == resolved_icon and _icons.valid_source(source):
-                            hero_icon.src = source
-                            thread_safe_ui.refresh(hero_icon)
-                    self.artwork.request(resolved_icon, ready)
+            if resolved_icon and not _icons.valid_source(embedded_icon) and hero_icon.data != resolved_icon:
+                self._load_artwork(hero_icon, resolved_icon, active=current)
             hero_title.value = details.get("title") or title
             hero_title.tooltip = hover_hint(hero_title.value)
             hero_description.value = details.get("description") or blurb
@@ -3299,8 +3304,10 @@ class ModsView:
         """
         builtin = bool(mod.get('builtin_client'))
         row_content_type = self._ct()
-        if mod.get('slug') and mod.get('icon_url'):
-            self.installed_icon_urls[mod_catalogue.identity(mod) if mod.get("source") != "modrinth" and mod.get("source") else mod["slug"]] = mod["icon_url"]
+        if mod.get('icon_url'):
+            for ref in (mod.get("project_id"), mod.get("slug")):
+                if ref:
+                    self.installed_icon_urls[mod_catalogue.identity(mod, ref)] = mod["icon_url"]
         row_target = self._installed_target(row_content_type)
         compatibility_note = ""
         if row_content_type == "mod" and not mod.get("facet_compatible"):
