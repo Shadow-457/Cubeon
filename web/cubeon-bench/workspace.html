@@ -220,20 +220,20 @@ body.inapp .theme{display:none}
 .view.on>*{animation:lift .6s cubic-bezier(.2,.8,.2,1) both}
 .view.on>:nth-child(2){animation-delay:.07s}.view.on>:nth-child(3){animation-delay:.14s}.view.on>:nth-child(4){animation-delay:.21s}.view.on>:nth-child(5){animation-delay:.28s}
 @keyframes lift{from{opacity:0;transform:translateY(22px)}}
-.hero{display:grid;grid-template-columns:1.7fr 1fr;gap:16px}
-.hl{background-color:var(--hero);color:var(--heroink);border-radius:28px;padding:clamp(24px,3vw,40px);overflow:hidden;background-image:conic-gradient(rgba(0,0,0,.05) 25%,transparent 0 50%,rgba(0,0,0,.05) 0 75%,transparent 0);background-size:56px 56px}
+.hero{display:grid;grid-template-columns:1.7fr 1fr;gap:12px}
+.hl{background-color:var(--hero);color:var(--heroink);border-radius:22px;padding:clamp(18px,2.2vw,26px);overflow:hidden;background-image:conic-gradient(rgba(0,0,0,.05) 25%,transparent 0 50%,rgba(0,0,0,.05) 0 75%,transparent 0);background-size:56px 56px}
 .hl .kicker{color:inherit;opacity:.7}
-.gh{font-size:clamp(34px,4.4vw,58px);line-height:1;letter-spacing:-.045em;font-weight:800;max-width:14ch;overflow-wrap:anywhere}
-.sb2{margin-top:12px;font-size:18px;font-weight:500;opacity:.75}
-.qk{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:28px}
-.qkb{all:unset;box-sizing:border-box;cursor:pointer;background:var(--tile);border:1.5px solid rgba(22,32,16,.16);border-radius:20px;padding:16px;display:grid;gap:12px;transition:transform .35s var(--ease-out),background .2s,color .2s}
+.gh{font-size:clamp(28px,3.6vw,44px);line-height:1;letter-spacing:-.045em;font-weight:800;max-width:14ch;overflow-wrap:anywhere}
+.sb2{margin-top:8px;font-size:15px;font-weight:500;opacity:.75}
+.qk{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:16px}
+.qkb{all:unset;box-sizing:border-box;cursor:pointer;background:var(--tile);border:1.5px solid rgba(22,32,16,.16);border-radius:16px;padding:11px 14px;display:flex;align-items:center;gap:12px;transition:transform .35s var(--ease-out),background .2s,color .2s}
 .qkb:hover{transform:translateY(-1px);background:var(--heroink);color:var(--hero)}
-.qkb svg{width:30px;height:30px}
-.qkb b{font-size:16px;font-weight:800;display:block}
-.qkb small{display:block;opacity:.7;font-weight:500;font-size:13px}
-.hr{background:var(--dark);color:var(--bg);border-radius:28px;padding:28px;display:flex;flex-direction:column;justify-content:space-between;gap:24px}
-.big{font-size:84px;line-height:.9;font-weight:800;letter-spacing:-.05em}
-.hr .lbl{opacity:.7;font-weight:500;margin-top:8px}
+.qkb svg{width:24px;height:24px;flex:none}
+.qkb b{font-size:15px;font-weight:800;display:block}
+.qkb small{display:block;opacity:.7;font-weight:500;font-size:12px}
+.hr{background:var(--dark);color:var(--bg);border-radius:22px;padding:20px 22px;display:flex;flex-direction:column;justify-content:space-between;gap:14px}
+.big{font-size:64px;line-height:.9;font-weight:800;letter-spacing:-.05em}
+.hr .lbl{opacity:.7;font-weight:500;margin-top:6px;font-size:13px}
 .strip{display:flex;height:14px;border-radius:7px;overflow:hidden}
 .strip i{flex:1}
 .sec{margin-top:40px}
@@ -279,6 +279,19 @@ body.inapp .theme{display:none}
 .dt{width:10px;height:10px;border-radius:50%;background:var(--acc);flex:none;margin:0 17px 0 17px}
 .dt.p{background:var(--line)}
 .row .r{margin-left:auto;color:var(--muted);font-size:14px}
+#v-home .sec{margin-top:22px}
+#v-home .sh{margin-bottom:10px}
+#v-home .sh h3{font-size:20px}
+#v-home .grid{gap:12px}
+#v-home .pc{border-radius:18px}
+#v-home .th{aspect-ratio:1.75}
+#v-home .pi{padding:10px 14px 12px;gap:2px}
+#v-home .pc.add{min-height:150px}
+#v-home .two{gap:12px}
+#v-home .card{border-radius:20px;padding:16px 18px}
+#v-home .card h4{font-size:16px;margin-bottom:8px}
+#v-home .row{gap:12px;padding:9px 0;font-size:14px}
+#v-home .card h4+.row{padding-top:2px}
 .set{display:grid;gap:16px;max-width:760px}
 .fr{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-top:1px solid var(--line)}
 .card h4+.fr{border-top:0;padding-top:0}
@@ -371,7 +384,7 @@ body.inapp .theme{display:none}
 .edmn{display:grid;grid-template-columns:268px minmax(0,1fr) 288px;min-height:0;position:relative}
 .edl,.edr{background:var(--side);display:flex;flex-direction:column;min-height:0}
 .edl{border-right:1px solid var(--line)}
-.edr{border-left:1px solid var(--line);overflow-y:auto}
+.edr{border-left:1px solid var(--line);overflow-y:scroll;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) var(--scroll-track);scrollbar-gutter:stable}
 .edlh{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:14px 14px 10px}
 .edlh .folder-select{width:100%}
 .edlh .mu{font-size:12px}
@@ -594,7 +607,6 @@ body.inapp .theme{display:none}
 <div id="app">
   <aside class="sb">
     <div class="sbb"><img class="bench-logo" src="icons/bench-logo.png" width="40" height="40" alt="" aria-hidden="true"><span>Cubeon <b>Bench</b></span></div>
-    <button class="newb" type="button" data-new><i data-i="plus"></i>New project</button>
     <p class="workspace-label">Workspace</p>
     <nav class="nv" aria-label="Main">
       <button class="nvb" type="button" data-go="home" aria-current="page"><i data-i="home"></i>Home</button>
@@ -624,10 +636,6 @@ body.inapp .theme{display:none}
           <p class="kicker">Workspace</p>
           <div class="gh" id="gh"></div>
           <p class="sb2">Create a texture pack or skin.</p>
-          <div class="qk">
-            <button class="qkb" type="button" data-qk="skin"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 20c1-4 4-6 8-6s7 2 8 6"></path></svg><span><b>Skin</b><small>Character</small></span></button>
-            <button class="qkb" type="button" data-qk="pack"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 21 8l-9 5-9-5Z"></path><path d="m3 12 9 5 9-5M3 16l9 5 9-5"></path></svg><span><b>Texture pack</b><small>Blocks and items</small></span></button>
-          </div>
         </div>
         <div class="hr">
           <div><div class="big" id="st-n">0</div><div class="lbl">saved projects</div></div>
@@ -762,6 +770,7 @@ body.inapp .theme{display:none}
         </div>
         <button class="ibtn" id="edContext" type="button" aria-label="Texture actions" aria-haspopup="true" aria-expanded="false" aria-controls="textureMenu"><i data-i="dots"></i></button>
         <button class="gb editor-export" id="edExport" type="button" aria-label="Export Minecraft resource pack ZIP" title="Export resource pack ZIP"><i data-i="download"></i><span>Export</span></button>
+        <button class="ibtn" id="edDetails" type="button" aria-label="Pack details" title="Pack details"><i data-i="dots"></i></button>
         <button class="ibtn edm" id="edR" type="button" aria-label="Tools"><i data-i="pen"></i></button>
       </div>
     </header>
@@ -786,16 +795,35 @@ body.inapp .theme{display:none}
           <button class="gb canvas-animate" id="canvasAnimate" type="button" hidden><i data-i="pack"></i>Create animation</button>
           <button class="gb animation-rail-toggle" id="edFramesToggle" type="button" aria-label="Animation frames" aria-controls="edFrames" aria-expanded="false" title="Animation frames" hidden><i data-i="pack"></i>Frames</button>
         </div>
+        <div class="tool-dock" id="edTools" role="toolbar" aria-label="Quick access tools" aria-orientation="vertical" hidden>
+          <div class="tool-group">
+            <button class="tb" type="button" data-t="pencil" aria-pressed="true" aria-label="Brush / Draw (B)" title="Brush / Draw (B)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 20 1-4L16 5l3 3L8 19Z"></path></svg></button>
+            <button class="tb" type="button" data-t="eraser" aria-pressed="false" aria-label="Erase (E)" title="Erase (E)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H9L3.500 14.500a2 2 0 0 1 0-3L12 3a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3L13 20"></path><path d="m7 11 6 6"></path></svg></button>
+            <button class="tb" type="button" data-t="fill" aria-pressed="false" aria-label="Fill (G)" title="Fill (G)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12 12 5l7 7-7 7Z"></path><path d="M19 15c1 1.500 2 2.500 2 3.500a2 2 0 0 1-4 0c0-1 1-2 2-3.500Z"></path></svg></button>
+          </div>
+          <div class="tool-group">
+            <button class="tb" type="button" data-t="select" aria-pressed="false" aria-label="Select (M)" title="Select (M)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/></svg></button>
+            <button class="tb" type="button" data-t="pick" aria-pressed="false" aria-label="Pick color (I)" title="Pick color (I)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 20 1-4 9-9 3 3-9 9Z"></path><path d="M15 5a2.100 2.100 0 0 1 3-3l4 4a2.100 2.100 0 0 1-3 3"></path></svg></button>
+          </div>
+          <div class="tool-group">
+            <button class="tb" type="button" data-t="line" aria-pressed="false" aria-label="Line (L)" title="Line (L)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5"></path><circle cx="5" cy="19" r="1.500" fill="currentColor"></circle><circle cx="19" cy="5" r="1.500" fill="currentColor"></circle></svg></button>
+            <button class="tb" type="button" data-t="rect" aria-pressed="false" aria-label="Rectangle (R)" title="Rectangle (R)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"></rect></svg></button>
+            <button class="tb" type="button" data-t="ellipse" aria-pressed="false" aria-label="Ellipse (O)" title="Ellipse (O)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="12" rx="9" ry="7"/></svg></button>
+          </div>
+        </div>
         <div class="edarea" id="edArea" tabindex="0" role="region" aria-label="Drawing canvas"><div class="edwrap" id="edWrap"><canvas id="ec" tabindex="0" aria-label="Editable texture"></canvas><canvas id="eo"></canvas></div></div>
         <div class="edempty" id="edEmpty"><b>No texture open</b><span>Pick one from the list on the left, or search for it above.</span></div>
         <div class="canvas-footer" id="canvasFooter" hidden>
           <div class="canvas-guidance"><b id="canvasToolName">Pencil</b><span id="canvasToolHint">Drag to paint pixels. Choose a color in the tools panel.</span><button class="canvas-control" id="canvasHelp" type="button" aria-label="Canvas and animation help" title="Canvas and animation guide">?</button></div>
           <div class="canvas-controls"><div class="edhud mu" id="edHud"></div><div class="face-bar" id="faceBar" style="display:none"><div class="sgs"><button class="sg" type="button" data-face="top">Top</button><button class="sg" type="button" data-face="sides" aria-pressed="true">Sides</button><button class="sg" type="button" data-face="bottom">Bottom</button></div></div><div class="canvas-navigation" role="group" aria-label="Canvas navigation">
-            <div class="canvas-zoom"><button class="canvas-control" id="canvasZoomOut" type="button" aria-label="Zoom out">−</button><output id="canvasZoomValue" aria-label="Canvas zoom">100%</output><button class="canvas-control" id="canvasZoomIn" type="button" aria-label="Zoom in">+</button></div>
+            <button class="canvas-control" id="canvasPan" type="button" aria-label="Pan canvas" aria-pressed="false" title="Drag to move the canvas"><i data-i="hand"></i><span>Hand</span></button>
+            <button class="canvas-control" id="canvasGrid" type="button" aria-label="Toggle pixel grid" aria-pressed="true" title="Show pixel grid"><i data-i="grid"></i><span>Grid</span></button>
+            <div class="canvas-zoom"><button class="canvas-control" id="canvasZoomOut" type="button" aria-label="Zoom out">−</button><input type="range" id="edZoom" min="0.125" max="48" step="0.125" value="16" aria-label="Zoom" style="width:84px"><output id="canvasZoomValue" aria-label="Canvas zoom">100%</output><button class="canvas-control" id="canvasZoomIn" type="button" aria-label="Zoom in">+</button></div>
             <button class="canvas-control" type="button" id="edFit" title="Fit the whole texture in view"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M4 16v4h4M20 16v4h-4"/></svg>Fit</button>
+            <button class="canvas-control" type="button" id="edResetTexture" title="Reset texture to vanilla default">Reset to default</button>
           </div></div>
         </div>
-        <div class="pv" id="edPv"><div class="pv-shadow" id="pvShadow"></div><div class="pvs" id="pvS"><div class="pvw" id="pvW"></div></div><div id="pvT"></div><div class="pvh">Drag to rotate · scroll to zoom</div><div class="pvc"><button class="gb" type="button" id="pvAuto">Auto-rotate: on</button><button class="gb" type="button" id="pvReset">Reset view</button></div></div>
+        <div class="pv" id="edPv"><div class="pv-shadow" id="pvShadow"></div><div class="pvs" id="pvS"><div class="pvw" id="pvW"></div></div><div id="pvT"></div><div class="pvh">Click a face to edit its texture · drag to rotate · scroll to zoom</div><div class="pvc"><button class="gb" type="button" id="pvAuto">Auto-rotate: on</button><button class="gb" type="button" id="pvReset">Reset view</button></div></div>
       </section>
       <aside class="animation-rail" id="edFrames" aria-label="Animation frames" hidden>
         <div class="animation-rail-content animation-studio" id="edAnimation">
@@ -830,29 +858,19 @@ body.inapp .theme{display:none}
         </div>
       </aside>
       <aside class="edr" id="edRight">
-        <div class="rc"><h5>Paint</h5><p class="tool-guide" id="toolGuide" hidden></p><div class="tbs" id="edTools">
-          <div class="tool-primary" role="group" aria-label="Paint tools">
-          <button class="tb" type="button" data-t="pencil" aria-pressed="true"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 20 1-4L16 5l3 3L8 19Z"></path></svg>Draw<kbd>B</kbd></button>
-          <button class="tb" type="button" data-t="eraser" aria-pressed="false"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H9L3.500 14.500a2 2 0 0 1 0-3L12 3a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3L13 20"></path><path d="m7 11 6 6"></path></svg>Erase<kbd>E</kbd></button>
-          <button class="tb" type="button" data-t="fill" aria-pressed="false"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12 12 5l7 7-7 7Z"></path><path d="M19 15c1 1.500 2 2.500 2 3.500a2 2 0 0 1-4 0c0-1 1-2 2-3.500Z"></path></svg>Fill<kbd>G</kbd></button>
-          <button class="tb" type="button" data-t="pick" aria-pressed="false"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 20 1-4 9-9 3 3-9 9Z"></path><path d="M15 5a2.100 2.100 0 0 1 3-3l4 4a2.100 2.100 0 0 1-3 3"></path></svg>Pick<kbd>I</kbd></button>
-          </div>
-          <details class="editor-disclosure more-paint-tools" id="morePaintTools"><summary>More tools</summary><div class="tbs">
-            <button class="tb" type="button" data-t="line" aria-pressed="false"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5"></path><circle cx="5" cy="19" r="1.500" fill="currentColor"></circle><circle cx="19" cy="5" r="1.500" fill="currentColor"></circle></svg>Line<kbd>L</kbd></button>
-            <button class="tb" type="button" data-t="rect" aria-pressed="false"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"></rect></svg>Rectangle<kbd>R</kbd></button>
-            <button class="tb" type="button" data-t="ellipse" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="12" rx="9" ry="7"/></svg>Ellipse<kbd>O</kbd></button>
-            <button class="tb" type="button" data-t="select" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/></svg>Select<kbd>M</kbd></button>
-            <button class="tb" type="button" data-t="light" aria-pressed="false"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"></path></svg>Lighten<kbd>U</kbd></button>
-            <button class="tb" type="button" data-t="dark" aria-pressed="false"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500Z"></path></svg>Darken<kbd>D</kbd></button>
-          </div></details>
-        </div></div>
+        <div class="rc layer-panel" id="layerPanel">
+          <div class="layer-heading"><h5>Layers</h5><button class="gb" type="button" id="layerAdd" aria-label="Add layer" title="Add a transparent layer">+</button></div>
+          <div class="texture-layers" id="textureLayers" role="list" aria-label="Texture layers"></div>
+          <div class="layer-actions"><button class="gb" type="button" id="layerDuplicate">Duplicate</button><button class="gb" type="button" id="layerMerge">Merge visible</button></div>
+          <small class="mu layer-hint">Top layers appear above lower layers. Set 3D depth to raise pixels; saved per-pixel cuts and recesses remain part of the 3D shape.</small>
+        </div>
         <div class="rc"><h5>Color</h5>
           <div class="chosen-color"><button type="button" id="edCol" class="color-trigger" aria-label="Open custom color chooser" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorChooser"><span></span><b>Choose color</b></button></div>
           <div class="lb2">Colors in this texture <span id="textureColorCount"></span></div><div class="texture-palette" id="texturePalette"></div><button type="button" class="link" id="texturePaletteMore" hidden>More colors</button>
-          <details class="editor-disclosure" id="colorOptions"><summary>More colors and opacity</summary>
+          <div id="colorOptions">
             <div class="colr"><label for="edHex">Hex color</label><input id="edHex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex color" value=""></div>
             <div class="fr2 opacity-row"><label for="edAlpha">Opacity</label><input type="range" id="edAlpha" min="0" max="100" value="100" aria-label="Opacity"><output id="edAlphaValue" for="edAlpha">100%</output></div><div class="lb2">Studio palette</div><div class="pal" id="edPal"></div><div class="lb2">Recent</div><div class="pal" id="edRec"></div>
-          </details>
+          </div>
           <div class="fr2" id="tintRow" hidden><span>In-game colors</span><button class="tg" id="tintToggle" type="button" role="switch" aria-checked="true" aria-label="Show natural Minecraft colors"></button></div>
         </div>
         <div class="rc options-card"><details class="editor-disclosure" id="brushOptions"><summary>Brush settings</summary>
@@ -862,14 +880,9 @@ body.inapp .theme{display:none}
           <div class="fr2"><span>Mirror top–bottom</span><button class="tg" type="button" role="switch" aria-checked="false" data-e="my" aria-label="Mirror top to bottom"></button></div>
 
         </details></div>
-        <div class="rc options-card"><details class="editor-disclosure" id="viewOptions"><summary>Canvas settings</summary><div class="canvas-extra-controls"><button class="canvas-control" id="canvasPan" type="button" aria-label="Pan canvas" aria-pressed="false" title="Drag to move the canvas"><i data-i="hand"></i><span>Hand</span></button><button class="canvas-control" id="canvasGrid" type="button" aria-label="Toggle pixel grid" aria-pressed="true" title="Show pixel grid"><i data-i="grid"></i><span>Grid</span></button></div>
-          <div class="fr2"><span>Zoom</span><input type="range" id="edZoom" min="0.125" max="48" step="0.125" value="16" aria-label="Zoom"></div>
-
+        <div class="rc options-card"><details class="editor-disclosure" id="viewOptions"><summary>Canvas settings</summary>
           <div class="fr2" id="rowUV"><span>Skin guide</span><button class="tg" type="button" role="switch" aria-checked="false" data-e="uv" aria-label="Skin guide"></button></div>
-
-
         </details></div>
-        <div class="rc pack-actions"><h5 id="edPackLabel">Texture pack</h5><button class="gb" id="edDetails" type="button"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"></path><circle cx="16" cy="7" r="2"></circle><circle cx="8" cy="17" r="2"></circle></svg>Pack details</button><span class="mu local-note">Saved locally · export a ZIP to share</span></div>
       </aside>
     </div>
     <footer class="edb" id="edTabs" role="tablist" aria-label="Open textures"></footer>
@@ -1445,7 +1458,7 @@ body.inapp .theme{display:none}
 <script src="color-chooser.js"></script>
 <script src="animation-controls.js"></script>
 <script src="image-import.js"></script>
-<script src="editor.js"></script>
+<script src="editor.js?v=2"></script>
 <script src="editor-layout.js"></script>
 <script src="workspace.js"></script>
 <script src="app-shell.js"></script>

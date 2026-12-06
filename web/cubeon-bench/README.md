@@ -32,13 +32,12 @@ Open **http://127.0.0.1:8000/cubeon-bench/**. Use the same address, port, and
 browser profile to access your saved projects. This server serves only the app.
 The main website also mounts it at `/cubeon-bench/`.
 
-The landing page is **http://127.0.0.1:8000/cubeon-bench/landing.html**. Scroll
-through the Three.js painting → frames → 3D flower sequence, explore the actual
-editor previews, and use the header's light/dark theme toggle. Its assets,
-Three.js, and editor screenshots are bundled locally for offline use. The workspace
-keeps its original origin and saved projects. Test the landing with
-`python3 tools/test_landing.py`; `--capture-editor` refreshes its real screenshots
-using an isolated browser profile.
+The landing page is **http://127.0.0.1:8000/cubeon-bench/landing.html**. Explore
+the texture-editing stations, switch the screenshot theme, and inspect the
+interactive feature inventory. Google sign-in is marked **Coming soon**; guest
+links open the workspace. Its design and font assets work offline. Test the
+landing with `python3 tools/test_landing.py`; `--capture-editor` refreshes editor
+screenshots using an isolated browser profile.
 
 Directly opening `workspace.html` supports file mode and bundled textures. Localhost
 or HTTPS provides the complete IndexedDB storage and app installation workflow.
@@ -61,6 +60,10 @@ then paint on the canvas. **More tools** contains shapes, selection, and shading
 their keyboard shortcuts also open the relevant controls. **More colors and
 opacity** contains HEX, opacity, studio colors, and recent colors. Mirroring
 and custom brush sizes are under **Brush settings**.
+On supported 3D textures, set a layer's **3D depth** to raise its pixels.
+Previously saved per-pixel cuts and recesses continue to appear in the preview
+and resource-pack export. Click a block face in Preview to edit its mapped
+texture; relief and recess walls appear on every matching block face.
 The canvas opens fitted to its available space. Its footer puts **Fit**, zoom,
 and Help within reach. **Canvas settings** contains grid and Hand panning.
 Manual zoom stays put;

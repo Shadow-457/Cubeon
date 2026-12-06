@@ -61,46 +61,35 @@ def run(browser, url, artifacts):
     errors, requests = [], []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.on('request', lambda r: requests.append(r.url))
-    page.goto(url + 'landing.html', wait_until='networkidle')
-    page.wait_for_function('document.querySelector("#heroScene").dataset.renderer==="three"', timeout=30000)
-    assert page.locator('h1').inner_text() == 'Edit textures.\nBuild your pack.'
-    assert page.locator('#heroScene').evaluate('e=>e.width>500 && e.height>500')
+    page.goto(url, wait_until='networkidle')
+    page.wait_for_selector('.stage')
+    assert page.locator('h1').inner_text() == 'Draw, animate, preview.'
+    assert page.locator('button.btn:disabled').count() == 2
+    assert page.locator('button.btn:disabled').all_inner_texts() == ['Google sign-in · Coming soon'] * 2
+    assert page.locator('a[href="workspace.html"]').filter(has_text='continue as guest').count() == 2
+    assert page.locator('a[href="landing.html"].brand').count() == 2
+    assert page.locator('.links a[href="#editor"], .links a[href="#inside"], .links a[href="#faq"]').count() == 3
     assert page.locator('body').evaluate('e=>e.scrollWidth<=innerWidth')
     page.screenshot(path=str(artifacts / 'landing-desktop.png'))
-    before = page.locator('#heroScene').screenshot()
-    page.locator('[data-palette="ember"]').click()
-    page.wait_for_function('document.querySelector("#heroArt").dataset.palette==="ember"')
-    after = page.locator('#heroScene').screenshot()
-    assert before != after, 'Palette did not change the rendered sculpture'
-    page.locator('#landingTheme').click()
-    assert page.locator('html').get_attribute('data-theme') == 'dark'
-    assert page.locator('#panel-draw img').get_attribute('src').endswith('-dark.webp')
-    page.screenshot(path=str(artifacts / 'landing-dark.png'))
-    page.locator('#landingTheme').click()
-    page.locator('#heroScene').focus()
-    page.keyboard.press('ArrowRight')
-    assert page.locator('#heroScene').screenshot() != after
-    page.locator('#scenePause').click()
-    assert page.locator('#scenePause').get_attribute('aria-pressed') == 'true'
-    page.locator('[data-palette="meadow"]').click()
-    page.locator('#workspace').scroll_into_view_if_needed()
-    page.locator('#tab-animate').click()
-    page.wait_for_function('Array.from(document.querySelectorAll("#panel-animate img")).every(i=>i.complete&&i.naturalWidth>0)')
-    assert page.locator('#panel-animate').is_visible()
-    page.keyboard.press('ArrowRight')
-    assert page.locator('#panel-preview').is_visible()
-    page.screenshot(path=str(artifacts / 'landing-workspace.png'))
-    page.locator('#questions details').nth(2).locator('summary').click()
-    assert page.locator('#questions details').nth(2).get_attribute('open') is not None
+    page.locator('.slot').nth(1).click()
+    assert page.locator('#dt').inner_text() == 'Animation frames'
+    assert 'play the loop' in page.locator('#dp').inner_text()
+    page.locator('button[data-th="light"]').click()
+    assert page.locator('#editor').evaluate('e=>e.classList.contains("light")')
+    assert page.locator('button[data-th="light"]').get_attribute('aria-pressed') == 'true'
+    page.locator('button[data-th="dark"]').click()
+    assert not page.locator('#editor').evaluate('e=>e.classList.contains("light")')
+    page.locator('#faq details').nth(1).locator('summary').click()
+    assert 'Google sign-in is coming soon' in page.locator('#faq details').nth(1).inner_text()
+    page.locator('#faq details').nth(3).locator('summary').click()
+    assert 'Import a skin PNG' in page.locator('#faq details').nth(3).inner_text()
     page.screenshot(path=str(artifacts / 'landing-full.png'), full_page=True)
-    assert all(r.startswith(url.rsplit('/cubeon-bench/',1)[0]) or r.startswith('data:') for r in requests), requests
-    # The landing page and editor retain separate, cached navigation entries.
-    page.wait_for_function('navigator.serviceWorker.controller', timeout=30000)
+    assert all(r.startswith(url) or r.startswith('data:') for r in requests), requests
+    page.wait_for_function('navigator.serviceWorker && navigator.serviceWorker.controller', timeout=30000)
     context.set_offline(True)
-    page.reload(wait_until='domcontentloaded')
-    page.wait_for_function('document.querySelector("#heroScene").dataset.renderer==="three"')
-    assert page.locator('h1').inner_text().startswith('Edit textures.')
-    page.locator('a[href="workspace.html"]').first.click()
+    page.goto(url + 'landing.html', wait_until='domcontentloaded')
+    assert page.locator('h1').inner_text() == 'Draw, animate, preview.'
+    page.locator('a[href="workspace.html"]').filter(has_text='continue as guest').first.click()
     page.wait_for_function('window.CB && window.Ed')
     assert page.locator('#guest').is_visible()
     context.set_offline(False)
@@ -109,60 +98,24 @@ def run(browser, url, artifacts):
     phone = browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,reduced_motion='reduce')
     mobile = phone.new_page()
     mobile.on('pageerror', lambda e: errors.append(str(e)))
-    mobile.goto(url + 'landing.html', wait_until='networkidle')
-    mobile.wait_for_function('document.querySelector("#heroScene").dataset.renderer==="three"')
+    mobile.goto(url, wait_until='networkidle')
     assert mobile.locator('body').evaluate('e=>e.scrollWidth<=innerWidth')
     mobile.screenshot(path=str(artifacts / 'landing-mobile.png'))
     mobile.screenshot(path=str(artifacts / 'landing-mobile-full.png'),full_page=True)
-    mobile.locator('#tab-animate').scroll_into_view_if_needed()
-    mobile.locator('#tab-animate').click()
-    assert mobile.locator('#panel-animate').is_visible()
+    assert mobile.locator('button.btn:disabled').count() == 2
+    assert mobile.locator('a[href="workspace.html"]').filter(has_text='continue as guest').count() == 2
     phone.close()
 
     fallback = browser.new_context(viewport={'width':1440,'height':900},java_script_enabled=False)
     static = fallback.new_page()
-    static.goto(url + 'landing.html', wait_until='networkidle')
-    assert static.locator('h1').is_visible() and static.locator('.scene-fallback').is_visible()
+    static.goto(url, wait_until='networkidle')
+    assert static.locator('.stairs .word').first.is_visible()
+    assert static.locator('.step').first.evaluate('e=>getComputedStyle(e).animationName') == 'none'
+    assert static.locator('button.btn:disabled').count() == 2
+    assert static.locator('a[href="workspace.html"]').filter(has_text='continue as guest').count() == 2
     fallback.close()
-    # Motion follows the scroll in both directions, rather than a timed slideshow.
-    motion = browser.new_context(viewport={'width':1440,'height':1000},reduced_motion='no-preference')
-    story = motion.new_page()
-    story.on('pageerror',lambda e: errors.append(str(e)))
-    story.goto(url + 'landing.html',wait_until='networkidle')
-    story.wait_for_function('document.querySelector("#heroScene").dataset.renderer==="three"')
-    story.screenshot(path=str(artifacts / 'scroll-draw.png'))
-    for progress, stage, name in [(0.5,'1','animate'),(.95,'2','flower'),(.1,'0','reverse')]:
-        story.evaluate('(p)=>{const host=document.querySelector("#heroScroll");document.documentElement.style.scrollBehavior="auto";scrollTo(0,host.offsetTop+p*(host.offsetHeight-innerHeight))}',progress)
-        story.wait_for_function('stage=>document.querySelector("#heroScene").dataset.stage===stage',arg=stage)
-        story.wait_for_function('p=>Math.abs(Number(document.querySelector("#heroScene").dataset.progress)-p)<.015',arg=progress)
-        story.wait_for_function('document.querySelector(".hero-description").getAnimations().every(a=>a.playState==="finished")')
-        story.screenshot(path=str(artifacts / ('scroll-' + name + '.png')))
-    story.evaluate('()=>{const r=document.querySelector(".feature").getBoundingClientRect();scrollTo(0,scrollY+r.top-innerHeight*.85)}')
-    story.wait_for_timeout(250)
-    first = story.locator('.texture-tiles').evaluate('e=>getComputedStyle(e).transform')
-    story.evaluate('scrollBy(0,450)')
-    story.wait_for_timeout(250)
-    assert story.locator('.texture-tiles').evaluate('e=>getComputedStyle(e).transform') != first
-    story.wait_for_function('getComputedStyle(document.querySelector(".feature")).opacity>.99')
-    story.screenshot(path=str(artifacts / 'scroll-features.png'))
-    story.locator('.local-section').scroll_into_view_if_needed()
-    story.screenshot(path=str(artifacts / 'scroll-local.png'))
-    story.evaluate('document.querySelector("#landingTheme").click()')
-    story.reload(wait_until='networkidle')
-    assert story.locator('html').get_attribute('data-theme') == 'dark'
-    story.locator('#workspace').scroll_into_view_if_needed()
-    story.locator('#tab-animate').click()
-    story.wait_for_function('document.querySelector("#panel-animate img").complete && document.querySelector("#panel-animate img").naturalWidth>0')
-    story.wait_for_function('getComputedStyle(document.querySelector(".workspace-demo")).opacity>.99 && document.querySelector("#panel-animate").getAnimations().length===0')
-    story.screenshot(path=str(artifacts / 'dark-workspace.png'))
-    for element in story.locator('.reveal').all():
-        element.scroll_into_view_if_needed()
-    story.wait_for_function('Array.from(document.querySelectorAll(".reveal")).every(e=>e.classList.contains("visible"))')
-    story.wait_for_timeout(850)
-    story.screenshot(path=str(artifacts / 'dark-full.png'),full_page=True)
-    motion.close()
     assert not errors, errors
-    print('PASS: Three.js scroll painting/frame fan/3D flower and reverse playback, full-page feature motion, persistent dark theme/editor images, recolor/rotation/pause, accessible tabs/FAQ, mobile/reduced motion, local assets, offline landing/editor navigation and no-JS fallback', flush=True)
+    print('PASS: supplied landing design, local assets and offline cache, responsive layout, disabled Google sign-in, guest links, interactive inventory, theme controls, FAQ and no-JS fallback', flush=True)
 
 
 def main():

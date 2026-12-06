@@ -215,6 +215,63 @@
       }
     };
   }
+  function reliefModel(e, catalog) {
+    if(!e||e.cat!=='block')return null;
+    var name=(e.textureId||e.id).split(':').pop().replace(/^block\//,'');
+    var root=name.replace(/_(top|side|bottom|front|back|end)$/, '');
+    var unsupported=/(?:_door(?:_(top|bottom))?|_trapdoor|_stairs|_slab|_fence(?:_gate)?|_wall|_pane|_bars|_button|_pressure_plate|_sign|_hanging_sign|_bed|_chest|_shulker_box|_head|_skull|_banner|_carpet|_snow|_cake|_torch|_lantern|_flower_pot|_candle|_coral|_rail|_anvil|_bell|_campfire|_composter|_lectern)$/;
+    if(/(?:_sapling|_flower|_tulip|_orchid|_mushroom|_fern)$/.test(name)||
+      /^(short_grass|tall_grass_(top|bottom)|fern|dead_bush|dandelion|poppy|allium|azure_bluet|cornflower|lily_of_the_valley|wither_rose|sugar_cane|fire_[01]|soul_fire_[01])$/.test(name)||
+      unsupported.test(name)||unsupported.test(root)||
+      /^(ladder|vine|lily_pad|rail.*|.*_rail.*)$/.test(name))return null;
+    var model=blockModel(e,catalog);
+    return model.width>0&&model.width<=1&&model.height>0&&model.height<=1&&Object.keys(model.faces).some(function(face){return model.faces[face].id===e.id})?model:null;
+  }
+  function reliefItem(e) {
+    return !!e&&e.cat==='item'&&(e.textureId||e.id).split(':').pop()==='item/ender_pearl';
+  }
+  function layerDepths(layer) {
+    if(layer.reliefDepths)return layer.reliefDepths;
+    var depths=new Float32Array(256),cuts=layer.depthMap,recesses=layer.recessMap;
+    for(var i=0;i<256;i++)depths[i]=Math.max(0,(layer.depth||0)-((cuts&&cuts[i]||0)/4))-((recesses&&recesses[i]||0)/4);
+    return depths;
+  }
+  function reliefRectangles(image, opacity, heights, depths, sign) {
+    var active=new Uint8Array(256),visited=new Uint8Array(256),rectangles=[];
+    for(var i=0;i<256;i++)active[i]=image.data[i*4+3]&&opacity>0&&(!depths||(sign==='negative'?depths[i]<0:depths[i]>0))?1:0;
+    for(var y=0;y<16;y++)for(var x=0;x<16;x++){
+      var index=y*16+x,base=heights[index],depth=depths&&depths[index];
+      if(!active[index]||visited[index])continue;
+      var width=1;
+      while(x+width<16){
+        var next=y*16+x+width;
+        if(!active[next]||visited[next]||heights[next]!==base||depths&&depths[next]!==depth)break;
+        width++;
+      }
+      var height=1;
+      while(y+height<16){
+        var valid=true;
+        for(var column=0;column<width;column++){
+          var next=(y+height)*16+x+column;
+          if(!active[next]||visited[next]||heights[next]!==base||depths&&depths[next]!==depth){valid=false;break}
+        }
+        if(!valid)break;
+        height++;
+      }
+      for(var row=0;row<height;row++)for(var col=0;col<width;col++)visited[(y+row)*16+x+col]=1;
+      rectangles.push({x:x,y:y,w:width,h:height,base:base,depth:depth});
+    }
+    return rectangles;
+  }
+  function reliefHeights(layers) {
+    var heights=new Float32Array(256);
+    (layers||[]).forEach(function(layer){
+      if(!layer.visible||layer.opacity<=0)return;
+      var depths=layerDepths(layer),pixels=layer.data.data;
+      for(var i=0;i<256;i++)if(pixels[i*4+3])heights[i]+=depths[i];
+    });
+    return heights;
+  }
 
   function catalog(source) {
     var byId = Object.create(null), folders = Object.create(null);
@@ -234,5 +291,5 @@
   }
   var vanilla = catalog(entries);
   window.MinecraftTextures = Object.assign(vanilla, {catalog: catalog, load: load, bytes: bytes, release: release,
-    frame: frame, draw: draw, matches: matches, within: within, blockModel: blockModel,tintColor:tintColor,tintImage:tintImage});
+    frame: frame, draw: draw, matches: matches, within: within, blockModel: blockModel,reliefModel:reliefModel,reliefItem:reliefItem,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,tintColor:tintColor,tintImage:tintImage});
 })();

@@ -47,6 +47,20 @@
       if (!/^[a-z0-9_./:-]+$/.test(key) || key.split('/').includes('..') || ['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('The backup contains an invalid texture path.');
       TextureCodec.decode(edits[key], p);
     });
+    var textureLayers=p.textureLayers||{};
+    if(typeof textureLayers!=='object'||Array.isArray(textureLayers))throw new Error('The backup contains invalid texture layers.');
+    Object.keys(textureLayers).forEach(function(key){
+      if(!edits[key]||! /^[a-z0-9_./:-]+$/.test(key)||key.split('/').includes('..')||['__proto__','constructor','prototype'].includes(key))throw new Error('The backup contains an invalid layer texture path.');
+      var stack=textureLayers[key],composite=TextureCodec.decode(edits[key],p),ids=new Set();
+      if(!stack||typeof stack!=='object'||!Array.isArray(stack.layers)||!stack.layers.length||stack.layers.length>24)throw new Error('The backup contains an invalid layer stack.');
+      stack.layers.forEach(function(layer){
+        if(!layer||typeof layer.id!=='string'||(!/^l[a-z0-9]{1,32}$/.test(layer.id)&&layer.id!=='base')||ids.has(layer.id)||typeof layer.name!=='string'||!layer.name.trim()||layer.name.length>40||typeof layer.visible!=='boolean'||!Number.isFinite(layer.opacity)||layer.opacity<0||layer.opacity>1||layer.depth!==undefined&&(!Number.isFinite(layer.depth)||layer.depth<0||layer.depth>4)||layer.depthMap!==undefined&&(!Array.isArray(layer.depthMap)||layer.depthMap.length!==256||layer.depthMap.some(function(value){return !Number.isInteger(value)||value<0||value>16}))||layer.recessMap!==undefined&&(!Array.isArray(layer.recessMap)||layer.recessMap.length!==256||layer.recessMap.some(function(value){return !Number.isInteger(value)||value<0||value>16})))throw new Error('The backup contains invalid layer settings.');
+        ids.add(layer.id);
+        var image=TextureCodec.decode(layer.pixels,p);
+        if(image.width!==composite.width||image.height!==composite.height)throw new Error('The backup contains layers with mismatched dimensions.');
+      });
+      if(typeof stack.activeLayerId!=='string'||!ids.has(stack.activeLayerId))throw new Error('The backup contains an invalid active layer.');
+    });
     if (p.textures && !Array.isArray(p.textures)) throw new Error('The backup contains an invalid texture catalog.');
     (p.textures || []).forEach(function (entry) {
       if (!entry || !/^[a-z0-9_./:-]+$/.test(entry.id) || !archive.safePath(entry.path) || !/^assets\/[a-z0-9_.-]+\/textures\/[a-z0-9_./-]+\.png$/.test(entry.path) || entry.src !== entry.path || typeof entry.n !== 'string' || typeof entry.folder !== 'string') throw new Error('The backup contains an invalid imported texture.');

@@ -125,6 +125,342 @@
     }
     return result;
   }
+  function textureReference(id, namespace) {
+    return id.indexOf(':') > 0 ? id : namespace + ':' + id;
+  }
+  function resolveModelTexture(reference, textures, namespace, seen) {
+    if (typeof reference !== 'string') return '';
+    if (reference[0] === '#') {
+      var key = reference.slice(1);
+      seen = seen || new Set();
+      if (seen.has(key)) return '';
+      seen.add(key);
+      return resolveModelTexture(textures && textures[key], textures, namespace, seen);
+    }
+    return reference.indexOf(':') > 0 ? reference : namespace + ':' + reference;
+  }
+  function maskModelTexture(modelJson, entry, alias, namespace) {
+    var target = resolveModelTexture(textureReference(entry.textureId || entry.id.split(':').pop(), entry.namespace || namespace), {}, namespace);
+    (modelJson.elements || []).forEach(function (element) {
+      Object.keys(element.faces || {}).forEach(function (direction) {
+        var face = element.faces[direction];
+        if (resolveModelTexture(face.texture, modelJson.textures, namespace) === target) face.texture = '#' + alias;
+      });
+    });
+  }
+  async function textureImage(files, entry) {
+    var sourcePath = pathFor(entry), bytes = files[sourcePath] || await MT.bytes(entry);
+    if (!files[sourcePath]) files[sourcePath] = bytes;
+    var bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+    if (bitmap.width !== 16 || bitmap.height !== 16) {
+      bitmap.close();
+      throw new Error('Recessed relief needs 16×16 source textures.');
+    }
+    var canvas = document.createElement('canvas'); canvas.width = canvas.height = 16;
+    var context = canvas.getContext('2d'); context.drawImage(bitmap, 0, 0); bitmap.close();
+    return context.getImageData(0, 0, 16, 16);
+  }
+  async function recessTexture(files, entry, heights, namespace) {
+    var image = await textureImage(files, entry);
+    var canvas = document.createElement('canvas'); canvas.width = canvas.height = 16;
+    var context = canvas.getContext('2d');
+    for (var i = 0; i < 256; i++) if (heights[i] < 0) image.data[i * 4 + 3] = 0;
+    context.putImageData(image, 0, 0);
+    var textureId = entry.textureId || entry.id.split(':').pop();
+    var folder = textureId.replace(/^(block|item)\//, '$1/cubeon_recess/');
+    var outputNamespace = entry.namespace || namespace, outputPath = 'assets/' + outputNamespace + '/textures/' + folder + '.png';
+    files[outputPath] = new Uint8Array(await (await codec.png(image)).arrayBuffer());
+    return outputNamespace + ':' + folder;
+  }
+  function layerStackHeights(project, layers) {
+    var heights=new Float32Array(256);
+    layers.forEach(function(layer){
+      if(!layer.visible||layer.opacity<=0)return;
+      var pixels=layer.pixels?codec.decode(layer.pixels,project).data:layer.data.data,depths=MT.layerDepths(layer);
+      for(var i=0;i<256;i++)if(pixels[i*4+3])heights[i]+=depths[i];
+    });
+    return heights;
+  }
+  async function addItemLayerRelief(files, project, entry, id, stack) {
+    var layers = stack.layers.filter(function (layer) { return layer.visible && layer.opacity > 0 && (layer.depth > 0 || layer.recessMap && layer.recessMap.some(function (value) { return value > 0; })); });
+    if (!layers.length) return;
+    if (!MT.reliefItem(entry) || window.TextureAnimation.hasOverride(project, id) || entry.animation) {
+      throw new Error('Raised or recessed item layers need the static Ender Pearl texture.');
+    }
+    var namespace = entry.namespace || 'minecraft', textureId = entry.textureId || id.split(':').pop();
+    var root = textureId.replace(/^item\//, '');
+    if (!/^[a-z0-9_]+$/.test(root)) throw new Error('This item texture cannot be mapped to a Minecraft item model.');
+    var modelPath = 'assets/' + namespace + '/models/item/' + root + '.json';
+    var modelJson = files[modelPath] ? json(files[modelPath], modelPath) : {
+      parent: namespace + ':item/generated',
+      textures: {layer0: textureReference(textureId, namespace)}
+    };
+    modelJson.textures = modelJson.textures || {};
+    modelJson.elements = modelJson.elements || [];
+    var signedHeights=layerStackHeights(project,stack.layers),hasRecess=signedHeights.some(function(depth){return depth<0}),signedImage=null;
+    if(hasRecess){
+      signedImage=await textureImage(files,entry);
+      modelJson.textures.layer0=await recessTexture(files,entry,signedHeights,namespace);
+      layers=[{id:'signed',pixels:codec.encode(signedImage),visible:true,opacity:1,depth:4,reliefDepths:signedHeights}];
+    }
+    var heights = new Float32Array(256), byPixel = Array.from({length: 256}, function () { return []; }), rectangles = [], count = 0;
+    for (var layerIndex = 0; layerIndex < layers.length; layerIndex++) {
+      var layer = layers[layerIndex], pixels = codec.decode(layer.pixels, project);
+      if (pixels.width !== 16 || pixels.height !== 16) throw new Error('Raised item layers need 16×16 pixels.');
+      var image = new ImageData(new Uint8ClampedArray(pixels.data), 16, 16);
+      for (var alphaIndex = 3; alphaIndex < image.data.length; alphaIndex += 4) image.data[alphaIndex] = Math.round(image.data[alphaIndex] * layer.opacity);
+      var alias = 'cubeon_relief_' + layerIndex, textureName = 'item/cubeon_relief/' + root + '/' + layer.id;
+      modelJson.textures[alias] = namespace + ':' + textureName;
+      files['assets/' + namespace + '/textures/' + textureName + '.png'] = new Uint8Array(await (await codec.png(image)).arrayBuffer());
+      var depths = MT.layerDepths(layer), layerRects = MT.reliefRectangles(image, 1, heights, depths);
+      count += layerRects.length;
+      if (count > 380) throw new Error('This item has too many raised areas for a Minecraft model. Reduce or merge the raised areas.');
+      layerRects.forEach(function (rect) { rectangles.push({rect: rect, alias: alias, depth: rect.depth}); });
+      for (var y = 0; y < 16; y++) for (var x = 0; x < 16; x++) {
+        var index = y * 16 + x, pixel = index * 4;
+        if (!image.data[pixel + 3] || depths[index] <= 0) continue;
+        byPixel[index].push({base: heights[index], top: heights[index] + depths[index]});
+        heights[index] += depths[index];
+      }
+    }
+    var recessed=hasRecess?MT.reliefRectangles(signedImage,1,new Float32Array(256),signedHeights,'negative'):[];
+    count+=recessed.length;
+    if(count>380)throw new Error('This item has too many raised or recessed areas for a Minecraft model. Reduce or merge the affected areas.');
+    function covered(index, from, to) {
+      if (index < 0 || index >= 256) return false;
+      var intervals = byPixel[index], height = from;
+      for (var i = 0; i < intervals.length; i++) {
+        if (intervals[i].base > height + .0001) continue;
+        if (intervals[i].top > height) height = intervals[i].top;
+        if (height >= to - .0001) return true;
+      }
+      return false;
+    }
+    function edgeCovered(rect, edge, depth) {
+      var length = edge === 'x-' || edge === 'x+' ? rect.h : rect.w;
+      for (var i = 0; i < length; i++) {
+        var x = edge === 'x-' ? rect.x - 1 : edge === 'x+' ? rect.x + rect.w : rect.x + i;
+        var y = edge === 'y-' ? rect.y - 1 : edge === 'y+' ? rect.y + rect.h : rect.y + i;
+        if (x < 0 || x > 15 || y < 0 || y > 15 || !covered(y * 16 + x, rect.base, rect.base + depth)) return false;
+      }
+      return true;
+    }
+    rectangles.forEach(function (item) {
+      var r = item.rect, x = r.x, y = r.y, uv = [x, y, x + r.w, y + r.h];
+      var faces = {south: {texture: '#' + item.alias, uv: uv}};
+      var edgeNames = {'x-': 'west', 'x+': 'east', 'y-': 'up', 'y+': 'down'};
+      ['x-', 'x+', 'y-', 'y+'].forEach(function (edge) {
+        if (edgeCovered(r, edge, item.depth)) return;
+        var edgeUv = edge === 'x-' ? [x, y, x + 1, y + r.h] : edge === 'x+' ? [x + r.w - 1, y, x + r.w, y + r.h] :
+          edge === 'y-' ? [x, y, x + r.w, y + 1] : [x, y + r.h - 1, x + r.w, y + r.h];
+        faces[edgeNames[edge]] = {texture: '#' + item.alias, uv: edgeUv};
+      });
+      modelJson.elements.push({
+        from: [x, 16 - y - r.h, 8.5 + r.base],
+        to: [x + r.w, 16 - y, 8.5 + r.base + item.depth],
+        faces: faces
+      });
+    });
+    recessed.forEach(function(rect){
+      var x=rect.x,y=rect.y,depth=-rect.depth,uv=[x,y,x+rect.w,y+rect.h],alias='cubeon_relief_0';
+      var faces={south:{texture:'#'+alias,uv:uv},north:{texture:'#'+alias,uv:uv}};
+      var edgeNames={'x-':'west','x+':'east','y-':'up','y+':'down'};
+      ['x-','x+','y-','y+'].forEach(function(edge){
+        var length=edge==='x-'||edge==='x+'?rect.h:rect.w;
+        for(var i=0;i<length;i++){
+          var px=edge==='x-'?x-1:edge==='x+'?x+rect.w:x+i;
+          var py=edge==='y-'?y-1:edge==='y+'?y+rect.h:y+i;
+          if(px<0||px>15||py<0||py>15||signedHeights[py*16+px]>-depth+.0001){
+            var edgeUv=edge==='x-'?[x,y,x+1,y+rect.h]:edge==='x+'?[x+rect.w-1,y,x+rect.w,y+rect.h]:
+              edge==='y-'?[x,y,x+rect.w,y+1]:[x,y+rect.h-1,x+rect.w,y+rect.h];
+            faces[edgeNames[edge]]={texture:'#'+alias,uv:edgeUv};break;
+          }
+        }
+      });
+      modelJson.elements.push({from:[x,16-y-rect.h,0],to:[x+rect.w,16-y,8-depth],faces:faces});
+    });
+    files[modelPath] = encode(modelJson);
+  }
+  async function addLayerRelief(files, project, entries, catalog, id, stack) {
+    var layers = stack.layers.filter(function (layer) { return layer.visible && layer.opacity > 0 && (layer.depth > 0 || layer.recessMap && layer.recessMap.some(function (value) { return value > 0; })); });
+    if (!layers.length) return;
+    var entry = entries.get(id) || MT.resolve(id);
+    if (entry && MT.reliefItem(entry)) return addItemLayerRelief(files, project, entry, id, stack);
+    if (!entry || entry.cat !== 'block') throw new Error('Raised or recessed layers can only be exported for block textures.');
+    var model = MT.reliefModel(entry, catalog);
+    if (!model) throw new Error('Raised or recessed layers need a supported static block face texture.');
+    var surfaces = ['top', 'bottom', 'front', 'back', 'left', 'right'].filter(function (face) { return model.faces[face].id === id; });
+    if (window.TextureAnimation.hasOverride(project, id) || entry.animation) throw new Error('Raised or recessed block textures cannot be animated.');
+    var namespace = entry.namespace || 'minecraft', textureId = entry.textureId || id.split(':').pop();
+    var root = textureId.replace(/^block\//, '').replace(/_(top|side|bottom|front|back|end)$/, '');
+    if (!/^[a-z0-9_]+$/.test(root)) throw new Error('This block texture cannot be mapped to a Minecraft block model.');
+    var modelPath = 'assets/' + namespace + '/models/block/' + root + '.json';
+    if (namespace !== 'minecraft' && !files['assets/' + namespace + '/blockstates/' + root + '.json']) {
+      throw new Error('The imported pack has no blockstate for ' + namespace + ':' + root + '.');
+    }
+    var modelJson;
+    if (files[modelPath]) {
+      modelJson = json(files[modelPath], modelPath);
+      if (!Array.isArray(modelJson.elements)) throw new Error(modelPath + ' inherits geometry that cannot be safely extended.');
+    } else {
+      var faceMap = {up: 'top', down: 'bottom', north: 'back', south: 'front', west: 'left', east: 'right'};
+      var textures = {}, faces = {};
+      Object.keys(faceMap).forEach(function (direction) {
+        var source = model.faces[faceMap[direction]], key = 'cubeon_base_' + direction;
+        textures[key] = textureReference(source.id, namespace);
+        faces[direction] = {texture: '#' + key, cullface: direction};
+        if (source.tint) faces[direction].tintindex = 0;
+      });
+      var inset = (16 - 16 * model.width) / 2, top = 16 * model.height;
+      modelJson = {textures: textures, elements: [{from: [inset, 0, inset], to: [16 - inset, top, 16 - inset], faces: faces}]};
+      var overlays = ['north', 'south', 'west', 'east'].map(function (direction) {
+        var source = model.faces[{north: 'back', south: 'front', west: 'left', east: 'right'}[direction]];
+        return {direction: direction, source: source && source.overlay};
+      }).filter(function (item) { return item.source; });
+      if (overlays.length) {
+        var overlayFaces = {};
+        overlays.forEach(function (item) {
+          var key = 'cubeon_overlay_' + item.direction;
+          modelJson.textures[key] = textureReference(item.source, namespace);
+          overlayFaces[item.direction] = {texture: '#' + key, tintindex: 0};
+        });
+        modelJson.elements.push({from: [inset - 0.01, 0, inset - 0.01], to: [16 - inset + 0.01, top, 16 - inset + 0.01], faces: overlayFaces});
+      }
+    }
+    modelJson.textures = modelJson.textures || {};
+    var signedHeights=layerStackHeights(project,stack.layers),hasRecess=signedHeights.some(function(depth){return depth<0}),signedImage=null;
+    if(hasRecess){
+      signedImage=await textureImage(files,entry);
+      var baseAlias='cubeon_recess_base';
+      modelJson.textures[baseAlias]=await recessTexture(files,entry,signedHeights,namespace);
+      maskModelTexture(modelJson,entry,baseAlias,namespace);
+      var overlayIds=Array.from(new Set(surfaces.map(function(surface){return model.faces[surface].overlay}).filter(Boolean)));
+      for(var overlayIndex=0;overlayIndex<overlayIds.length;overlayIndex++){
+        var overlayId=overlayIds[overlayIndex];
+        var overlayEntry=entries.get(overlayId)||catalog.resolve(overlayId)||MT.resolve(overlayId);
+        if(!overlayEntry)continue;
+        var alias='cubeon_recess_overlay_'+overlayIndex;
+        modelJson.textures[alias]=await recessTexture(files,overlayEntry,signedHeights,namespace);
+        maskModelTexture(modelJson,overlayEntry,alias,namespace);
+      }
+      layers=[{id:'signed',pixels:codec.encode(signedImage),visible:true,opacity:1,depth:4,reliefDepths:signedHeights}];
+    }
+    var heights = new Float32Array(256), byPixel = Array.from({length: 256}, function () { return []; }), rectangles = [], count = 0;
+    for (var layerIndex = 0; layerIndex < layers.length; layerIndex++) {
+      var layer = layers[layerIndex], pixels = codec.decode(layer.pixels, project);
+      if (pixels.width !== 16 || pixels.height !== 16) throw new Error('Raised block layers need 16×16 pixels.');
+      var image = new ImageData(new Uint8ClampedArray(pixels.data), 16, 16);
+      for (var alphaIndex = 3; alphaIndex < image.data.length; alphaIndex += 4) image.data[alphaIndex] = Math.round(image.data[alphaIndex] * layer.opacity);
+      var alias = 'cubeon_relief_' + layerIndex, textureName = 'block/cubeon_relief/' + root + '/' + layer.id;
+      modelJson.textures[alias] = namespace + ':' + textureName;
+      files['assets/' + namespace + '/textures/' + textureName + '.png'] = new Uint8Array(await (await codec.png(image)).arrayBuffer());
+      var depths = MT.layerDepths(layer), layerRects = MT.reliefRectangles(image, 1, heights, depths);
+      count += layerRects.length * surfaces.length;
+      if (count > 380) throw new Error('This block has too many raised areas for a Minecraft model. Reduce or merge the raised areas.');
+      layerRects.forEach(function (rect) {
+        surfaces.forEach(function (surface) { rectangles.push({rect: rect, alias: alias, surface: surface, depth: rect.depth}); });
+      });
+      for (var y = 0; y < 16; y++) for (var x = 0; x < 16; x++) {
+        var index = y * 16 + x, pixel = index * 4, depth = depths[index];
+        if (!image.data[pixel + 3] || depth <= 0) continue;
+        var voxel = {index: index, base: heights[index], top: heights[index] + depth};
+        byPixel[index].push(voxel);
+        heights[index] += depth;
+      }
+    }
+    var recessed=hasRecess?MT.reliefRectangles(signedImage,1,new Float32Array(256),signedHeights,'negative'):[];
+    count+=recessed.length*surfaces.length;
+    if(count>380)throw new Error('This block has too many raised or recessed areas for a Minecraft model. Reduce or merge the affected areas.');
+    function covered(index, from, to) {
+      if (index < 0 || index >= 256) return false;
+      var intervals = byPixel[index], height = from;
+      for (var i = 0; i < intervals.length; i++) {
+        if (intervals[i].base > height + .0001) continue;
+        if (intervals[i].top > height) height = intervals[i].top;
+        if (height >= to - .0001) return true;
+      }
+      return false;
+    }
+    var edgeNames = {
+      top: {'x-': 'west', 'x+': 'east', 'y-': 'south', 'y+': 'north'},
+      bottom: {'x-': 'west', 'x+': 'east', 'y-': 'south', 'y+': 'north'},
+      front: {'x-': 'west', 'x+': 'east', 'y-': 'up', 'y+': 'down'},
+      back: {'x-': 'east', 'x+': 'west', 'y-': 'up', 'y+': 'down'},
+      left: {'x-': 'north', 'x+': 'south', 'y-': 'up', 'y+': 'down'},
+      right: {'x-': 'south', 'x+': 'north', 'y-': 'up', 'y+': 'down'}
+    };
+    function edgeCovered(rect, edge) {
+      var length = edge === 'x-' || edge === 'x+' ? rect.h : rect.w;
+      for (var i = 0; i < length; i++) {
+        var x = edge === 'x-' ? rect.x - 1 : edge === 'x+' ? rect.x + rect.w : rect.x + i;
+        var y = edge === 'y-' ? rect.y - 1 : edge === 'y+' ? rect.y + rect.h : rect.y + i;
+        if (x < 0 || x > 15 || y < 0 || y > 15 || !covered(y * 16 + x, rect.base, rect.base + rect.depth)) return false;
+      }
+      return true;
+    }
+    rectangles.forEach(function (item) {
+      var r = item.rect, x = r.x, y = r.y, direction = {top: 'up', bottom: 'down', front: 'south', back: 'north', left: 'west', right: 'east'}[item.surface];
+      var uv = [x, y, x + r.w, y + r.h], makeFace = function (coordinates) { return {texture: '#' + item.alias, uv: coordinates}; };
+      var faces = {}; faces[direction] = makeFace(uv);
+      ['x-', 'x+', 'y-', 'y+'].forEach(function (edge) {
+        if (edgeCovered(r, edge)) return;
+        var edgeUv = edge === 'x-' ? [x, y, x + 1, y + r.h] : edge === 'x+' ? [x + r.w - 1, y, x + r.w, y + r.h] :
+          edge === 'y-' ? [x, y, x + r.w, y + 1] : [x, y + r.h - 1, x + r.w, y + r.h];
+        faces[edgeNames[item.surface][edge]] = makeFace(edgeUv);
+      });
+      var inset = (16 - 16 * model.width) / 2, top = 16 * model.height;
+      var x0 = inset + x * model.width, x1 = inset + (x + r.w) * model.width;
+      var z0 = inset + 16 - (y + r.h) * model.width, z1 = inset + 16 - y * model.width;
+      var sideZ0 = inset + x * model.width, sideZ1 = inset + (x + r.w) * model.width;
+      var topY = top - y * model.height, bottomY = top - (y + r.h) * model.height, base = r.base, depth = item.depth, from, to;
+      if (item.surface === 'top') {
+        from = [x0, top + base, z0]; to = [x1, top + base + depth, z1];
+      } else if (item.surface === 'bottom') {
+        from = [x0, -base - depth, z0]; to = [x1, -base, z1];
+      } else if (item.surface === 'front') {
+        from = [x0, bottomY, 16 - inset + base]; to = [x1, topY, 16 - inset + base + depth];
+      } else if (item.surface === 'back') {
+        from = [16 - x1, bottomY, inset - base - depth]; to = [16 - x0, topY, inset - base];
+      } else if (item.surface === 'left') {
+        from = [inset - base - depth, bottomY, sideZ0]; to = [inset - base, topY, sideZ1];
+      } else {
+        from = [16 - inset + base, bottomY, 16 - sideZ1]; to = [16 - inset + base + depth, topY, 16 - sideZ0];
+      }
+      modelJson.elements.push({from: from, to: to, faces: faces});
+    });
+    recessed.forEach(function(rect){
+      var x=rect.x,y=rect.y,depth=-rect.depth,uv=[x,y,x+rect.w,y+rect.h];
+      surfaces.forEach(function(surface){
+        var direction={top:'up',bottom:'down',front:'south',back:'north',left:'west',right:'east'}[surface];
+        var floor={top:'down',bottom:'up',front:'north',back:'south',left:'east',right:'west'}[surface];
+        var faces={};faces[floor]={texture:'#cubeon_relief_0',uv:uv};
+        var wallUv={'x-':[x,y,x+1,y+rect.h],'x+':[x+rect.w-1,y,x+rect.w,y+rect.h],
+          'y-':[x,y,x+rect.w,y+1],'y+':[x,y+rect.h-1,x+rect.w,y+rect.h]};
+        ['x-','x+','y-','y+'].forEach(function(edge){
+          var length=edge==='x-'||edge==='x+'?rect.h:rect.w,visible=false;
+          for(var i=0;i<length;i++){
+            var px=edge==='x-'?x-1:edge==='x+'?x+rect.w:x+i;
+            var py=edge==='y-'?y-1:edge==='y+'?y+rect.h:y+i;
+            if(px<0||px>15||py<0||py>15||signedHeights[py*16+px]>-depth+.0001){visible=true;break}
+          }
+          if(visible)faces[edgeNames[surface][edge]]={texture:'#cubeon_relief_0',uv:wallUv[edge]};
+        });
+        var inset=(16-16*model.width)/2,top=16*model.height;
+        var x0=inset+x*model.width,x1=inset+(x+rect.w)*model.width;
+        var z0=inset+16-(y+rect.h)*model.width,z1=inset+16-y*model.width;
+        var sideZ0=inset+x*model.width,sideZ1=inset+(x+rect.w)*model.width;
+        var topY=top-y*model.height,bottomY=top-(y+rect.h)*model.height,from,to;
+        if(surface==='top'){from=[x0,top-depth,z0];to=[x1,top,z1]}
+        else if(surface==='bottom'){from=[x0,0,z0];to=[x1,depth,z1]}
+        else if(surface==='front'){from=[x0,bottomY,16-inset-depth];to=[x1,topY,16-inset]}
+        else if(surface==='back'){from=[16-x1,bottomY,inset];to=[16-x0,topY,inset+depth]}
+        else if(surface==='left'){from=[inset,bottomY,sideZ0];to=[inset+depth,topY,sideZ1]}
+        else{from=[16-inset-depth,bottomY,16-sideZ1];to=[16-inset,topY,16-sideZ0]}
+        modelJson.elements.push({from:from,to:to,faces:faces});
+      });
+    });
+    files[modelPath] = encode(modelJson);
+  }
   async function openCatalog(project) {
     if (!project.assetId) return {catalog: MT, release: function () {}};
     var files = await window.LocalStore.getFiles(project.assetId), imported = [];
@@ -148,6 +484,7 @@
       var first = MT.resolve(p.texture || p.block || 'block/grass_block_top');
       if (first) ids.push(first.id);
     }
+    var projectCatalog = MT.catalog(Array.from(entries.values()));
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i], entry = entries.get(id) || MT.resolve(id);
       if (!entry) throw new Error('Cannot export an unknown texture: ' + id);
@@ -170,6 +507,11 @@
       } else if (mcmeta && (!files[path + '.mcmeta'] || image && (image.width !== entry.w || image.height !== entry.h))) files[path + '.mcmeta'] = encode(mcmeta);
       report(.1 + .63 * (i + 1) / Math.max(1, ids.length), 'Preparing textures ' + (i + 1) + ' / ' + ids.length + '…');
       if (i % 12 === 0) await new Promise(function (ok) { setTimeout(ok, 0); });
+    }
+    var layerStacks = p.textureLayers || {}, layerIds = Object.keys(layerStacks);
+    for (var layerIndex = 0; layerIndex < layerIds.length; layerIndex++) {
+      var layerId = layerIds[layerIndex];
+      await addLayerRelief(files, p, entries, projectCatalog, layerId, layerStacks[layerId]);
     }
     files['pack.mcmeta'] = encode(metadata(p));
     if (p.icon) files['pack.png'] = fromDataURL(p.icon);

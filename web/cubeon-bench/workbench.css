@@ -13,7 +13,17 @@
 .nv.has-indicator .nvb[aria-current="page"]{background:transparent}
 .nav-indicator{position:absolute;left:0;top:0;border-radius:12px;background:var(--sel);pointer-events:none;z-index:0}
 .nav-indicator.ready{transition:transform 260ms var(--ease-out),width 260ms var(--ease-out),height 260ms var(--ease-out)}
+.view.on{animation:view-enter 150ms ease-out both}
 .view.on>*{animation:none}
+@keyframes view-enter{from{opacity:0}to{opacity:1}}
+.tool-dock[hidden]{display:none}
+.tool-dock{position:absolute;left:12px;top:50%;transform:translateY(-50%);z-index:6;display:flex;flex-direction:column;gap:6px;pointer-events:auto}
+.tool-group{display:flex;flex-direction:column;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:var(--btn);box-shadow:0 8px 20px -10px rgba(0,0,0,.45)}
+.tool-dock .tb{border:0;border-radius:0;padding:0;width:36px;height:36px;display:grid;place-items:center;background:transparent}
+.tool-dock .tb+.tb{border-top:1px solid var(--line)}
+.tool-dock .tb:hover{transform:none;background:var(--sel)}
+.tool-dock .tb[aria-pressed="true"]{background:var(--acc);color:var(--bg)}
+.tool-dock .tb svg{width:18px;height:18px}
 .btn,.ibtn,.newb,.tb,.pkb,.qkb{transition:transform var(--motion-ui) var(--ease-out),background var(--motion-fast) ease,border-color var(--motion-fast) ease,box-shadow var(--motion-ui) ease,color var(--motion-fast) ease}
 .gb,.dg,.folder-button,.pit,.tab,.cw{transition:background var(--motion-fast) ease,border-color var(--motion-fast) ease,box-shadow var(--motion-fast) ease,color var(--motion-fast) ease,transform var(--motion-fast) var(--ease-out)}
 .btn:disabled,.gb:disabled{opacity:.55;cursor:wait;transform:none}

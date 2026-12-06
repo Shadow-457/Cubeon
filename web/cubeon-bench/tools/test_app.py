@@ -24,6 +24,18 @@ def pixel(page, x=0, y=0):
     return page.locator('#ec').evaluate('(cv,p)=>Array.from(cv.getContext("2d").getImageData(p[0],p[1],1,1).data)', [x, y])
 
 
+def preview_pixel(page, x=0, y=0, face=None):
+    return page.evaluate('''async p=>{
+      const face=document.querySelector(p.face?'.pv-face-'+p.face:'.pv-face[data-texture]');
+      const match=face&&/url\\(["']?(.*?)["']?\\)/.exec(getComputedStyle(face).backgroundImage);
+      if(!match)throw new Error('3D preview texture is missing');
+      const image=new Image();image.src=match[1];await image.decode();
+      const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+      const context=canvas.getContext('2d');context.drawImage(image,0,0);
+      return Array.from(context.getImageData(p.x,p.y,1,1).data);
+    }''', {'x': x, 'y': y, 'face': face})
+
+
 def draw(page, start, end=None, shift=False):
     page.locator('#ec').evaluate('''(cv,o)=>{
       const r=cv.getBoundingClientRect(), point=p=>({button:0,pointerId:17,bubbles:true,shiftKey:o.shift,
@@ -38,6 +50,33 @@ def texture(page, identifier):
     page.locator('#edQ').fill(identifier)
     page.locator('#edRes button[data-id="' + identifier + '"]').click()
     page.wait_for_function('id=>document.querySelector("#edPath").textContent===id&&document.querySelector("#edArea").style.display!=="none"', arg='textures/' + identifier + '.png')
+
+
+def seed_saved_map(page, project_id, texture_id, map_name, index, value=1, layer_index=0):
+    page.evaluate('''async args=>{
+      const project=CB.find(args.project),id=args.textureId;
+      Ed.close();
+      project.textureLayers=project.textureLayers||{};
+      let stack=project.textureLayers[id];
+      if(!stack){
+        const entry=MinecraftTextures.resolve(id),image=await MinecraftTextures.load(entry);
+        const canvas=document.createElement('canvas');canvas.width=canvas.height=16;
+        const context=canvas.getContext('2d');context.drawImage(image,0,0,16,16);
+        const pixels=TextureCodec.encode(context.getImageData(0,0,16,16));
+        project.edits=project.edits||{};project.edits[id]=pixels;
+        stack={activeLayerId:'base',layers:[{id:'base',name:'Base',visible:true,opacity:1,depth:0,
+          depthMap:new Array(256).fill(0),recessMap:new Array(256).fill(0),pixels:pixels}]};
+        project.textureLayers[id]=stack;
+      }
+      const layer=stack.layers[args.layerIndex];
+      if(!layer)throw new Error('Saved texture layer not found.');
+      layer[args.mapName]=layer[args.mapName]||new Array(256).fill(0);
+      layer[args.mapName][args.index]=args.value;
+      CB.save();
+      await Ed.open(project);
+    }''', {'project': project_id, 'textureId': texture_id, 'mapName': map_name,
+          'index': index, 'value': value, 'layerIndex': layer_index})
+    page.wait_for_function('id=>document.querySelector("#edPath").textContent==="textures/"+id+".png"&&document.querySelector("#edArea").style.display!=="none"', arg=texture_id)
 
 
 def choose_color(page, value):
@@ -79,25 +118,27 @@ def run(browser, url, artifacts):
     raw = pixel(page)
     assert page.locator('#ec').bounding_box()['width'] >= 400
     assert page.locator('#canvasAnimate').is_visible()
-    assert page.locator('#edTools .tb:visible').count() == 4
-    assert page.locator('#edHex').is_hidden() and page.locator('#brushCustom').is_hidden()
-    assert page.locator('#canvasPan').is_hidden() and page.locator('#canvasGrid').is_hidden()
+    assert page.locator('#edTools .tb:visible').count() == 8
+    assert page.locator('#edTools [data-t="depthDown"]').count() == 0
+    assert page.locator('#brushCustom').is_hidden()
+    assert page.locator('#canvasPan').is_visible() and page.locator('#canvasGrid').is_visible()
     page.keyboard.press('l')
     assert page.locator('[data-t="line"]').is_visible() and page.locator('#canvasToolName').inner_text() == 'Line'
     page.keyboard.press('b')
-    assert page.locator('#edTools .tb:visible').count() == 4
+    assert page.locator('#edTools .tb:visible').count() == 8
     fit_zoom = page.locator('#canvasZoomValue').inner_text()
     page.locator('#canvasZoomOut').click()
     assert page.locator('#canvasZoomValue').inner_text() != fit_zoom and pixel(page) == raw
-    page.locator('#viewOptions summary').click()
     page.locator('#edZoom').evaluate('e=>{e.value=48;e.dispatchEvent(new Event("input"))}')
     page.locator('#canvasPan').click()
     bounds = page.locator('#edArea').bounding_box()
+    canvas_before_pan = page.locator('#edWrap').bounding_box()
     page.mouse.move(bounds['x']+bounds['width']/2, bounds['y']+bounds['height']/2)
     page.mouse.down()
     page.mouse.move(bounds['x']+bounds['width']/2, bounds['y']+bounds['height']/2-100, steps=10)
     page.mouse.up()
-    assert page.locator('#edArea').evaluate('e=>e.scrollTop') > 50
+    canvas_after_pan = page.locator('#edWrap').bounding_box()
+    assert canvas_after_pan['y'] < canvas_before_pan['y']-50
     assert pixel(page) == raw and not page.locator('#edArea').evaluate('e=>e.classList.contains("is-panning")')
     page.locator('#canvasPan').click()
     page.locator('#edFit').click()
@@ -179,6 +220,8 @@ def run(browser, url, artifacts):
     draw(page, [0, 0])
     assert pixel(page) == [204, 34, 119, 255]
     assert pixel(page, 8, 8) == original_outside
+    choose_tool(page, 'select')
+    draw(page, [0, 0], [3, 3])
     page.keyboard.press('Control+c')
     page.keyboard.press('Delete')
     assert pixel(page) == [0, 0, 0, 0]
@@ -216,6 +259,224 @@ def run(browser, url, artifacts):
     encoded = page.evaluate('CB.find(' + json.dumps(pack_id) + ').edits["block/stone"]')
     assert encoded['w'] == 16 and encoded['h'] == 16
     print('PASS: native texture PNG download and replacement', flush=True)
+
+    base_pixel = pixel(page)
+    page.locator('#layerAdd').click()
+    layer_name = page.locator('#textureLayers .layer-name').first
+    layer_name.fill('Blue overlay')
+    layer_name.press('Enter')
+    choose_color(page, '#11AAEE')
+    choose_tool(page, 'pencil')
+    draw(page, [0, 0])
+    composite_pixel = pixel(page)
+    assert composite_pixel == [17, 170, 238, 255]
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#edPv .pv-face[data-texture]")')
+    assert preview_pixel(page) == composite_pixel
+    page.locator('[data-layer-visibility]').first.click()
+    page.wait_for_timeout(100)
+    assert preview_pixel(page) == base_pixel
+    page.locator('[data-layer-visibility]').first.click()
+    page.wait_for_timeout(100)
+    assert preview_pixel(page) == composite_pixel
+    assert page.locator('.pv-face[data-relief-pixel]').count() >= 5
+    assert page.evaluate('(id)=>{const p=CB.find(id);return p.textureLayers["block/stone"].layers.length===2&&p.textureLayers["block/stone"].layers.some(l=>l.name==="Blue overlay")}', pack_id)
+    relief_export = page.evaluate('''async id=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/stone.json']));
+      return {elements:model.elements.length,textures:Object.keys(files).filter(path=>path.includes('/textures/block/cubeon_relief/'))};
+    }''', pack_id)
+    assert relief_export['elements'] > 1 and len(relief_export['textures']) == 1
+    page.locator('[data-layer-delete]').first.click()
+    page.locator('#edTabs button.tab[data-id="block/stone"]').click()
+    assert pixel(page) == base_pixel
+    print('PASS: editable texture layers composite into the canvas and live 3D preview', flush=True)
+
+    texture(page, 'block/grass_block_top')
+    page.locator('#layerAdd').click()
+    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    choose_color(page, '#F04488')
+    choose_tool(page, 'pencil')
+    draw(page, [1, 1])
+    grass_pixel = pixel(page, 1, 1)
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#edPv .pv-face[data-texture]")')
+    assert page.locator('.pv-face[data-relief-pixel]').count() >= 5
+    expected_grass_preview = page.evaluate('''rgba=>Array.from(MinecraftTextures.tintImage(new ImageData(new Uint8ClampedArray(rgba),1,1),'#91bd59').data)''', grass_pixel)
+    assert preview_pixel(page, 1, 1, 'top') == expected_grass_preview
+    page.locator('#pvAuto').click()
+    before_rotation = page.locator('#pvW').evaluate('e=>e.style.transform')
+    page.wait_for_timeout(250)
+    assert page.locator('#pvW').evaluate('e=>e.style.transform') != before_rotation
+    page.locator('#pvAuto').click()
+    paused_rotation = page.locator('#pvW').evaluate('e=>e.style.transform')
+    page.wait_for_timeout(100)
+    assert page.locator('#pvW').evaluate('e=>e.style.transform') == paused_rotation
+    page.screenshot(path=str(artifacts / 'grass-block-relief-preview.png'))
+    grass_export = page.evaluate('''async id=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/grass_block.json']));
+      const raised=model.elements.find(element=>Object.values(element.faces).some(face=>face.texture&&face.texture.includes('cubeon_relief')));
+      return {elements:model.elements.length,relief:Object.keys(files).filter(path=>path.includes('/textures/block/cubeon_relief/')),
+        raised:raised&&{from:raised.from,to:raised.to,faces:Object.keys(raised.faces)}};
+    }''', pack_id)
+    assert grass_export['elements'] > 1 and len(grass_export['relief']) == 1
+    assert grass_export['raised']['from'][1] == 16 and grass_export['raised']['to'][1] == 17
+    assert {'up', 'north', 'south', 'west', 'east'} <= set(grass_export['raised']['faces'])
+    print('PASS: grass-block layer pixels protrude in 3D and export as Minecraft block geometry', flush=True)
+
+    side_face = page.locator('.pv-face-front[data-texture-id="block/grass_block_side"]').first
+    assert side_face.count() == 1
+    side_face.click(force=True)
+    page.wait_for_function('document.querySelector("#edPath").textContent==="textures/block/grass_block_side.png"')
+    page.locator('#layerAdd').click()
+    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    choose_color(page, '#F04488')
+    choose_tool(page, 'pencil')
+    draw(page, [1, 1])
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#edPv .pv-face[data-texture]")')
+    side_preview_faces = page.locator('.pv-face[data-relief-pixel]').evaluate_all(
+        'faces=>Array.from(new Set(faces.map(face=>Array.from(face.classList).find(name=>name.startsWith("pv-face-")))))')
+    assert {'pv-face-front', 'pv-face-back', 'pv-face-left', 'pv-face-right'} <= set(side_preview_faces)
+    page.screenshot(path=str(artifacts / 'grass-block-side-relief-preview.png'))
+    side_export = page.evaluate('''async id=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/grass_block.json']));
+      const raised=model.elements.filter(element=>Object.values(element.faces).some(face=>face.texture&&face.texture.includes('cubeon_relief')));
+      return {elements:raised.length, bounds:raised.map(element=>({from:element.from,to:element.to})),
+        uv:raised.flatMap(element=>Object.values(element.faces).map(face=>face.uv))};
+    }''', pack_id)
+    assert side_export['elements'] >= 4
+    bounds = side_export['bounds']
+    assert any(element['from'][2] < 0 for element in bounds)
+    assert any(element['to'][2] > 16 for element in bounds)
+    assert any(element['from'][0] < 0 for element in bounds)
+    assert any(element['to'][0] > 16 for element in bounds)
+    assert any(uv[2] - uv[0] == 1 or uv[3] - uv[1] == 1 for uv in side_export['uv'])
+    print('PASS: grass-block side layers raise on all matching block faces in preview and export', flush=True)
+
+    texture(page, 'block/dirt')
+    assert page.locator('#edTools [data-t="depthDown"]').count() == 0
+    seed_saved_map(page, pack_id, 'block/dirt', 'recessMap', 5 * 16 + 5)
+    assert page.evaluate('(id)=>CB.find(id).textureLayers["block/dirt"].layers.some(layer=>layer.recessMap&&layer.recessMap.some(value=>value>0))', pack_id)
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
+    side_recess_faces = page.locator('.pv-face[data-relief-pixel]').evaluate_all(
+        'faces=>Array.from(new Set(faces.map(face=>Array.from(face.classList).find(name=>name.startsWith("pv-face-")))))')
+    assert {'pv-face-front', 'pv-face-back', 'pv-face-left', 'pv-face-right', 'pv-face-top', 'pv-face-bottom'} <= set(side_recess_faces)
+    side_recess_export = page.evaluate('''async id=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/grass_block.json']));
+      const floors=model.elements.flatMap(element=>Object.entries(element.faces||{})
+        .filter(([,face])=>face.texture&&face.texture.includes('cubeon_relief_0')).map(([direction])=>direction));
+      return {elements:model.elements.length,floors};
+    }''', pack_id)
+    assert side_recess_export['elements'] > 1
+    assert {'north', 'south', 'west', 'east'} <= set(side_recess_export['floors'])
+    print('PASS: flat-pixel recesses on block side textures form preview walls and export on every matching side', flush=True)
+
+    texture(page, 'block/cactus_side')
+    page.locator('#layerAdd').click()
+    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    choose_color(page, '#F04488')
+    choose_tool(page, 'pencil')
+    draw(page, [1, 1])
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
+    cactus_export = page.evaluate('''async id=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/cactus.json']));
+      return {base:model.elements[0],raised:model.elements.slice(1).length};
+    }''', pack_id)
+    assert cactus_export['base']['from'] == [1, 0, 1] and cactus_export['base']['to'] == [15, 16, 15]
+    assert cactus_export['raised'] > 0
+    print('PASS: partial cuboid block faces expose depth and export on the actual block bounds', flush=True)
+
+    texture(page, 'block/stone')
+    seed_saved_map(page, pack_id, 'block/stone', 'recessMap', 0)
+    assert page.evaluate('(id)=>CB.find(id).textureLayers["block/stone"].layers[0].recessMap[0]', pack_id) == 1
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
+    recessed_stone = page.evaluate('''async id=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/stone.json']));
+      const bitmap=await createImageBitmap(new Blob([files['assets/minecraft/textures/block/cubeon_recess/stone.png']]));
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=16;
+      const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+      return {base:model.textures.cubeon_recess_base,cutAlpha:ctx.getImageData(0,0,1,1).data[3],
+        cavity:model.elements.some(element=>element.faces.down&&!element.faces.up)};
+    }''', pack_id)
+    assert recessed_stone['base'] == 'minecraft:block/cubeon_recess/stone'
+    assert recessed_stone['cutAlpha'] == 0 and recessed_stone['cavity']
+    print('PASS: flat block pixels can be recessed below the face in preview and resource-pack export', flush=True)
+
+    texture(page, 'item/ender_pearl')
+    assert page.locator('#edTools [data-t="depthDown"]').count() == 0
+    page.locator('#layerAdd').click()
+    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    choose_color(page, '#F04488')
+    choose_tool(page, 'pencil')
+    draw(page, [1, 1])
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
+    pearl_export = page.evaluate('''async id=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/item/ender_pearl.json']));
+      const raised=model.elements.filter(element=>Object.values(element.faces).some(face=>face.texture&&face.texture.includes('cubeon_relief')));
+      return {parent:model.parent,raised:raised.length,first:raised[0]};
+    }''', pack_id)
+    assert pearl_export['parent'] == 'minecraft:item/generated' and pearl_export['raised'] > 0
+    assert pearl_export['first']['from'][2] == 8.5 and pearl_export['first']['to'][2] == 9.5
+    assert {'south', 'west', 'east', 'up', 'down'} <= set(pearl_export['first']['faces'])
+    page.locator('#edTabs button.tab[data-id="item/ender_pearl"]').click()
+    page.locator('[data-layer-select="base"]').click()
+    seed_saved_map(page, pack_id, 'item/ender_pearl', 'depthMap', 17, layer_index=1)
+    assert page.evaluate('(id)=>CB.find(id).textureLayers["item/ender_pearl"].layers[1].depthMap[17]', pack_id) == 1
+    page.locator('#edTabs [data-id="preview"]').click()
+    preview_z = page.locator('#pvW .pv-face-front[data-relief-pixel]').first.evaluate('e=>new DOMMatrix(getComputedStyle(e).transform).m43')
+    assert abs(preview_z - 10.96875) < 0.001
+    pearl_carved = page.evaluate('''async id=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/item/ender_pearl.json']));
+      const raised=model.elements.filter(element=>Object.values(element.faces).some(face=>face.texture&&face.texture.includes('cubeon_relief')));
+      return raised[0].to;
+    }''', pack_id)
+    assert pearl_carved[2] == 9.25
+    page.locator('#edTabs button.tab[data-id="item/ender_pearl"]').click()
+    page.locator('[data-layer-select="base"]').click()
+    flat_coord = page.evaluate('''id=>{
+      const project=CB.find(id),stack=project.textureLayers['item/ender_pearl'];
+      const base=TextureCodec.decode(stack.layers[0].pixels,project),raised=TextureCodec.decode(stack.layers[1].pixels,project);
+      for(let i=0;i<256;i++)if(base.data[i*4+3]&&raised.data[i*4+3]===0)return [i%16,Math.floor(i/16)];
+      return null;
+    }''', pack_id)
+    assert flat_coord
+    flat_index = flat_coord[1] * 16 + flat_coord[0]
+    seed_saved_map(page, pack_id, 'item/ender_pearl', 'recessMap', flat_index)
+    assert page.evaluate('(args)=>CB.find(args[0]).textureLayers["item/ender_pearl"].layers[0].recessMap[args[1]]', [pack_id, flat_index]) == 1
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
+    recessed_pearl = page.evaluate('''async ([id,index])=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/item/ender_pearl.json']));
+      const bitmap=await createImageBitmap(new Blob([files['assets/minecraft/textures/item/cubeon_recess/ender_pearl.png']]));
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=16;
+      const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+      return {layer0:model.textures.layer0,cutAlpha:ctx.getImageData(index%16,Math.floor(index/16),1,1).data[3],
+        cavity:model.elements.some(element=>element.from[2]===0&&element.to[2]<8&&element.faces.south&&element.faces.north)};
+    }''', [pack_id, flat_index])
+    assert 'item/cubeon_recess/ender_pearl' in recessed_pearl['layer0']
+    assert recessed_pearl['cutAlpha'] == 0 and recessed_pearl['cavity']
+    print('PASS: saved Ender Pearl pixel cuts and recesses persist in preview and export', flush=True)
+
+    page.set_viewport_size({'width': 1440, 'height': 600})
+    sidebar = page.locator('#edRight')
+    scroll_metrics = sidebar.evaluate('e=>({overflow:getComputedStyle(e).overflowY,scrollHeight:e.scrollHeight,clientHeight:e.clientHeight})')
+    assert scroll_metrics['overflow'] == 'scroll' and scroll_metrics['scrollHeight'] > scroll_metrics['clientHeight']
+    sidebar.evaluate('e=>e.scrollTop=e.scrollHeight')
+    assert sidebar.evaluate('e=>e.scrollTop') > 0
+    page.set_viewport_size({'width': 1440, 'height': 900})
 
     # Skin file import is a complete project and stays byte-compatible on export.
     skin_bytes = page.evaluate('''async()=>{
@@ -339,7 +600,7 @@ def run(browser, url, artifacts):
     preview_box=page.locator('#edTabs [data-id="preview"]').bounding_box()
     assert preview_box['x']+preview_box['width']<=1440
     assert page.locator('#textureTabs').evaluate('e=>e.scrollWidth>e.clientWidth')
-    assert page.locator('#editedToday').inner_text() == '2 textures edited today'
+    assert page.locator('#editedToday').inner_text() == '6 textures edited today'
     page.evaluate('()=>document.documentElement.setAttribute("data-theme","dark")')
     page.wait_for_function('getComputedStyle(document.querySelector("#edWrap")).backgroundColor==="rgb(32, 38, 33)"')
     page.screenshot(path=str(artifacts / 'dark-editor.png'))
