@@ -228,7 +228,7 @@
     return model.width>0&&model.width<=1&&model.height>0&&model.height<=1&&Object.keys(model.faces).some(function(face){return model.faces[face].id===e.id})?model:null;
   }
   function reliefItem(e) {
-    return !!e&&e.cat==='item'&&(e.textureId||e.id).split(':').pop()==='item/ender_pearl';
+    return !!e&&e.cat==='item'&&e.w===16&&e.h===16;
   }
   function layerDepths(layer) {
     if(layer.reliefDepths)return layer.reliefDepths;

@@ -369,7 +369,7 @@
     });
   }
   function addSignedItemReliefPixels(preview,doc,w,h,baseDepth,depths){
-    if(!MT.reliefItem(doc.e)||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Depth relief needs the static 16×16 Ender Pearl texture.');
+    if(!MT.reliefItem(doc.e)||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Depth relief needs a static 16×16 item texture.');
     var layer={data:doc.data,opacity:1},flat=new Float32Array(256),positive=MT.reliefRectangles(doc.data,1,flat,depths),negative=MT.reliefRectangles(doc.data,1,flat,depths,'negative');
     if(positive.length+negative.length>380)throw new Error('This relief has too many raised or recessed areas for an item model. Reduce or merge the affected areas.');
     var byPixel=Array.from({length:256},function(){return []});
@@ -391,7 +391,7 @@
     }
     var scaleX=w/16,scaleY=h/16,sideNames={'x-':'left','x+':'right','y-':'top','y+':'bottom'};
     positive.forEach(function(rect){
-      var materials=sameMaterial(reliefMaterial(doc,layer,rect,null,'front')),only=['front'];
+      var materials=sameMaterial(reliefMaterial(doc,layer,rect,null,'front')),only=['front','back'];
       ['x-','x+','y-','y+'].forEach(function(edge){
         var length=edge==='x-'||edge==='x+'?rect.h:rect.w,visible=false;
         for(var i=0;i<length;i++){
@@ -419,7 +419,7 @@
     if(depthField.some(function(depth){return depth<0}))return addSignedItemReliefPixels(preview,doc,w,h,baseDepth,depthField);
     var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
     if(!layers.length)return;
-    if(!MT.reliefItem(doc.e)||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Raised item pixels need the static 16×16 Ender Pearl texture.');
+    if(!MT.reliefItem(doc.e)||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Raised item pixels need a static 16×16 item texture.');
     var heights=new Float32Array(256),byPixel=Array.from({length:256},function(){return []}),rectangles=[],count=0;
     layers.forEach(function(layer){
       var depths=MT.layerDepths(layer),rects=MT.reliefRectangles(layer.data,layer.opacity,heights,depths);
@@ -452,7 +452,7 @@
     }
     var scaleX=w/16,scaleY=h/16,sideNames={'x-':'left','x+':'right','y-':'top','y+':'bottom'};
     rectangles.forEach(function(item){
-      var r=item.rect,layer=item.layer,materials=sameMaterial(item.material),only=['front'];
+      var r=item.rect,layer=item.layer,materials=sameMaterial(item.material),only=['front','back'];
       ['x-','x+','y-','y+'].forEach(function(edge){
         if(edgeCovered(r,edge,r.base,r.base+item.depth))return;
         var side=sideNames[edge];only.push(side);materials[side]=reliefMaterial(doc,layer,r,edge,'front');
@@ -524,7 +524,8 @@
         var name = (doc.e.textureId || doc.e.id).slice(6);
         var cross = /(?:_sapling|_flower|_tulip|_orchid|_mushroom|_fern)$/.test(name) || /^(short_grass|tall_grass_(top|bottom)|fern|dead_bush|dandelion|poppy|allium|azure_bluet|cornflower|lily_of_the_valley|wither_rose|sugar_cane|fire_[01]|soul_fire_[01])$/.test(name);
         var plane = /(?:_door_(top|bottom)|_trapdoor)$/.test(name) || /^(ladder|vine|lily_pad|rail.*|.*_rail.*)$/.test(name);
-        if (cross || plane) {
+        var hasRelief = MT.reliefHeights(doc.layers || []).some(function (depth) { return depth !== 0; });
+        if ((cross || plane) && !hasRelief) {
           var flat = await this.material({id: doc.id}, doc);
           if (token !== this.token) return;
           this.materials = [flat];
@@ -544,10 +545,7 @@
           names.forEach(function (n, i) { materials[n] = loaded[i]; });
           this.materials = Array.from(new Set(loaded));
           this.box(0, 0, 0, 170 * model.width, 170 * model.height, 170 * model.width, materials);
-          if(MT.reliefHeights(doc.layers||[]).some(function(depth){return depth!==0})){
-            if(!MT.reliefModel(doc.e))throw new Error('Raised or recessed pixels need a supported full-block face texture.');
-            addReliefPixels(this,doc,model);
-          }
+          if(hasRelief)addReliefPixels(this,doc,model);
         }
         this.width = 270; this.height = 270;
       } else {
@@ -556,6 +554,11 @@
         this.materials = [m];
         var ratio = Math.min(170 / m.w, 170 / m.h), w = m.w * ratio, h = m.h * ratio;
         var depth = doc.e.cat === 'item' ? 6 : 1;
+        if (doc.e.cat === 'item') {
+          var itemDepths = MT.reliefHeights(doc.layers || []), maxRecess = 0;
+          for (var i = 0; i < itemDepths.length; i++) maxRecess = Math.max(maxRecess, -itemDepths[i]);
+          depth = Math.max(depth, maxRecess * w / 16 + 2);
+        }
         this.box(0, 0, 0, w, h, depth, sameMaterial(m), null, ['front', 'back']);
         if (doc.e.cat === 'item') {
           this.itemEdges(m, w, h, depth);

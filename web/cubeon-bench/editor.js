@@ -27,7 +27,7 @@
   function makeLayer(name,data,id){var canvas=document.createElement('canvas');canvas.width=data.width;canvas.height=data.height;return {id:id||layerId(),name:name,visible:true,opacity:1,depth:0,depthMap:new Uint8Array(256),recessMap:new Uint8Array(256),data:data,canvas:canvas,dirty:true}}
   function supportsLayerDepth(d){
     if(!d||E.p.type==='skin'||d.w!==16||d.h!==16||d.layout||d.e.animation)return false;
-    try{return !!MT.reliefModel(d.e,E.catalog)||MT.reliefItem(d.e)}catch(_){return false}
+    return d.e.cat==='block'||MT.reliefItem(d.e);
   }
   function loadLayers(project,id,data){
     var saved=project.textureLayers&&project.textureLayers[id],layers;

@@ -185,11 +185,11 @@
     var layers = stack.layers.filter(function (layer) { return layer.visible && layer.opacity > 0 && (layer.depth > 0 || layer.recessMap && layer.recessMap.some(function (value) { return value > 0; })); });
     if (!layers.length) return;
     if (!MT.reliefItem(entry) || window.TextureAnimation.hasOverride(project, id) || entry.animation) {
-      throw new Error('Raised or recessed item layers need the static Ender Pearl texture.');
+      throw new Error('Raised or recessed item layers need a static 16×16 item texture.');
     }
     var namespace = entry.namespace || 'minecraft', textureId = entry.textureId || id.split(':').pop();
     var root = textureId.replace(/^item\//, '');
-    if (!/^[a-z0-9_]+$/.test(root)) throw new Error('This item texture cannot be mapped to a Minecraft item model.');
+    if (!/^[a-z0-9_]+(?:\/[a-z0-9_]+)*$/.test(root)) throw new Error('This item texture cannot be mapped to a Minecraft item model.');
     var modelPath = 'assets/' + namespace + '/models/item/' + root + '.json';
     var modelJson = files[modelPath] ? json(files[modelPath], modelPath) : {
       parent: namespace + ':item/generated',
@@ -247,7 +247,7 @@
     }
     rectangles.forEach(function (item) {
       var r = item.rect, x = r.x, y = r.y, uv = [x, y, x + r.w, y + r.h];
-      var faces = {south: {texture: '#' + item.alias, uv: uv}};
+      var faces = {south: {texture: '#' + item.alias, uv: uv}, north: {texture: '#' + item.alias, uv: uv}};
       var edgeNames = {'x-': 'west', 'x+': 'east', 'y-': 'up', 'y+': 'down'};
       ['x-', 'x+', 'y-', 'y+'].forEach(function (edge) {
         if (edgeCovered(r, edge, item.depth)) return;

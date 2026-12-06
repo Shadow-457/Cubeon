@@ -107,6 +107,38 @@ def run(browser, url, artifacts):
     assert page.locator('#home-grid .first-project').count()==1
     assert page.locator('#home-grid .pc.add').count()==0
     assert page.locator('#home-lib').count()==0
+    home_radii = page.evaluate('''()=>{
+      const radius=selector=>getComputedStyle(document.querySelector(selector)).borderRadius;
+      return [radius('#v-home .hero'),radius('#v-home .first-project'),radius('#v-home .card'),radius('#app .nvb'),radius('#app .usr')];
+    }''')
+    assert home_radii == ['3px','3px','3px','3px','3px'], home_radii
+    sidebar_spacing = page.evaluate('''()=>{
+      const style=selector=>getComputedStyle(document.querySelector(selector));
+      return [style('.sb').paddingTop,style('.sb').rowGap,style('.sbb').paddingLeft,
+        style('.workspace-label').paddingLeft,style('.workspace-label').marginTop,
+        style('.workspace-label').marginBottom];
+    }''')
+    assert sidebar_spacing == ['24px','16px','8px','8px','0px','0px'], sidebar_spacing
+    home_padding = page.evaluate('''()=>{
+      const padding=selector=>{
+        const style=getComputedStyle(document.querySelector(selector));
+        return [style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft];
+      };
+      return [padding('#v-home .hero .hl'),padding('#v-home .hero .hr'),padding('#v-home .card'),padding('#v-home .first-project')];
+    }''')
+    assert home_padding == [
+      ['24px','24px','24px','24px'],
+      ['24px','24px','24px','24px'],
+      ['24px','24px','24px','24px'],
+      ['20px','24px','20px','24px']
+    ], home_padding
+    page.set_viewport_size({'width': 390, 'height': 844})
+    mobile_home_padding = page.evaluate('''()=>{
+      const style=getComputedStyle(document.querySelector('#v-home .card'));
+      return [style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft];
+    }''')
+    assert mobile_home_padding == ['20px','20px','20px','20px'], mobile_home_padding
+    page.set_viewport_size({'width': 1440, 'height': 900})
     page.locator('#home-grid .first-project').click()
     page.locator('#mn').fill('Workshop pack')
     page.locator('#mcreate').click()
@@ -428,7 +460,7 @@ def run(browser, url, artifacts):
     }''', pack_id)
     assert pearl_export['parent'] == 'minecraft:item/generated' and pearl_export['raised'] > 0
     assert pearl_export['first']['from'][2] == 8.5 and pearl_export['first']['to'][2] == 9.5
-    assert {'south', 'west', 'east', 'up', 'down'} <= set(pearl_export['first']['faces'])
+    assert {'north', 'south', 'west', 'east', 'up', 'down'} <= set(pearl_export['first']['faces'])
     page.locator('#edTabs button.tab[data-id="item/ender_pearl"]').click()
     page.locator('[data-layer-select="base"]').click()
     seed_saved_map(page, pack_id, 'item/ender_pearl', 'depthMap', 17, layer_index=1)
@@ -436,6 +468,7 @@ def run(browser, url, artifacts):
     page.locator('#edTabs [data-id="preview"]').click()
     preview_z = page.locator('#pvW .pv-face-front[data-relief-pixel]').first.evaluate('e=>new DOMMatrix(getComputedStyle(e).transform).m43')
     assert abs(preview_z - 10.96875) < 0.001
+    assert page.locator('#pvW .pv-face-back[data-relief-pixel]').count() > 0
     pearl_carved = page.evaluate('''async id=>{
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
       const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/item/ender_pearl.json']));
@@ -453,8 +486,8 @@ def run(browser, url, artifacts):
     }''', pack_id)
     assert flat_coord
     flat_index = flat_coord[1] * 16 + flat_coord[0]
-    seed_saved_map(page, pack_id, 'item/ender_pearl', 'recessMap', flat_index)
-    assert page.evaluate('(args)=>CB.find(args[0]).textureLayers["item/ender_pearl"].layers[0].recessMap[args[1]]', [pack_id, flat_index]) == 1
+    seed_saved_map(page, pack_id, 'item/ender_pearl', 'recessMap', flat_index, value=16)
+    assert page.evaluate('(args)=>CB.find(args[0]).textureLayers["item/ender_pearl"].layers[0].recessMap[args[1]]', [pack_id, flat_index]) == 16
     page.locator('#edTabs [data-id="preview"]').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
     recessed_pearl = page.evaluate('''async ([id,index])=>{
@@ -468,7 +501,14 @@ def run(browser, url, artifacts):
     }''', [pack_id, flat_index])
     assert 'item/cubeon_recess/ender_pearl' in recessed_pearl['layer0']
     assert recessed_pearl['cutAlpha'] == 0 and recessed_pearl['cavity']
-    print('PASS: saved Ender Pearl pixel cuts and recesses persist in preview and export', flush=True)
+    pearl_edge_geometry = page.evaluate('''()=>{
+      const faces=[...document.querySelectorAll('#pvW .pv-face[data-relief-pixel]')];
+      const invalid=faces.filter(face=>![face.style.width,face.style.height].every(value=>Number.isFinite(parseFloat(value))&&parseFloat(value)>0));
+      return {faces:faces.length,invalid:invalid.length};
+    }''')
+    assert pearl_edge_geometry['faces'] > 0 and pearl_edge_geometry['invalid'] == 0, pearl_edge_geometry
+    page.locator('#edPv').screenshot(path=str(artifacts / 'pearl-recess-edges.png'))
+    print('PASS: saved Ender Pearl pixel cuts and recesses persist with valid preview geometry and export', flush=True)
 
     page.set_viewport_size({'width': 1440, 'height': 600})
     sidebar = page.locator('#edRight')
@@ -580,15 +620,27 @@ def run(browser, url, artifacts):
     assert pixel(page) == [204, 34, 119, 255]
     texture(page, 'item/wooden_hoe')
     assert page.locator('#ec').evaluate('cv=>cv.width') == 16
+    assert page.locator('[data-layer-depth]').count() > 0
     choose_color(page, '#33EE77')
     choose_tool(page, 'pencil')
     draw(page, [0, 0])
     assert pixel(page) == [51, 238, 119, 255]
+    page.locator('#layerAdd').click()
+    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    choose_color(page, '#F04488')
+    choose_tool(page, 'pencil')
+    draw(page, [1, 1])
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#pvW .pv-face-front[data-relief-pixel]")')
+    assert page.locator('#pvW .pv-face-back[data-relief-pixel]').count() > 0
     with page.expect_download() as offline_download:
         page.locator('#edExport').click()
     offline_download.value.save_as(artifacts / 'offline-pack.zip')
     with zipfile.ZipFile(artifacts / 'offline-pack.zip') as backup:
         assert 'assets/minecraft/textures/item/wooden_hoe.png' in backup.namelist()
+        item_model = json.loads(backup.read('assets/minecraft/models/item/wooden_hoe.json'))
+        assert item_model['parent'] == 'minecraft:item/generated'
+        assert any('north' in element.get('faces', {}) and 'south' in element.get('faces', {}) for element in item_model['elements'])
         assert backup.testzip() is None
     page.screenshot(path=str(artifacts / 'offline-editor.png'))
     print('PASS: offline page reload, reopened edits, unvisited vanilla texture, painting, playable pack download', flush=True)
@@ -601,11 +653,33 @@ def run(browser, url, artifacts):
     assert preview_box['x']+preview_box['width']<=1440
     assert page.locator('#textureTabs').evaluate('e=>e.scrollWidth>e.clientWidth')
     assert page.locator('#editedToday').inner_text() == '6 textures edited today'
+    editor_radii = page.evaluate('''()=>{
+      const radius=selector=>getComputedStyle(document.querySelector(selector)).borderRadius;
+      return [radius('.ed [data-t="pencil"]'),radius('.ed #edExport'),radius('.ed .tab'),radius('.ed .tool-dock .tool-group')];
+    }''')
+    assert editor_radii == ['0px','3px','3px','3px'], editor_radii
+    texture(page, 'block/oak_door_bottom')
+    assert page.locator('[data-layer-depth]').count() > 0
+    assert page.evaluate('id=>!MinecraftTextures.reliefModel(MinecraftTextures.resolve(id))', 'block/oak_door_bottom')
+    page.locator('#layerAdd').click()
+    choose_color(page, '#F04488')
+    choose_tool(page, 'pencil')
+    draw(page, [1, 1])
+    page.locator('#edTabs [data-id="preview"]').click()
+    page.wait_for_function('document.querySelector("#pvW .pv-face[data-relief-pixel]")')
+    print('PASS: static item depth exports on both sides; special block textures show depth in the 3D preview', flush=True)
     page.evaluate('()=>document.documentElement.setAttribute("data-theme","dark")')
     page.wait_for_function('getComputedStyle(document.querySelector("#edWrap")).backgroundColor==="rgb(32, 38, 33)"')
     page.screenshot(path=str(artifacts / 'dark-editor.png'))
     print('PASS: pinned 3D preview with overflowing tabs, unique daily texture count, dark transparency checkerboard', flush=True)
     page.locator('#edBack').click()
+    project_card_radius = page.locator('#v-home .pc').first.evaluate('e=>getComputedStyle(e).borderRadius')
+    assert project_card_radius == '3px', project_card_radius
+    project_card_padding = page.locator('#v-home .pi').first.evaluate('''e=>{
+      const style=getComputedStyle(e);
+      return [style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft];
+    }''')
+    assert project_card_padding == ['16px','24px','16px','24px'], project_card_padding
     page.locator('[data-go="settings"]').first.click()
     page.set_viewport_size({'width': 390, 'height': 844})
     page.locator('[data-settings="profile"]').click()
