@@ -33,7 +33,11 @@ def capture_editor(browser, url):
     page.locator('#mcreate').click()
     page.wait_for_function('document.querySelector("#edName").textContent==="A little greener" && document.querySelector("#edArea").style.display!=="none"')
 
+    page.locator('#textureGuide summary').click()
+
     def save(name):
+        page.wait_for_function('document.querySelector("#edGrid .tx[aria-pressed=true] canvas[data-texture-state=ready]")')
+        page.locator('#edSave[data-state="saved"]').wait_for()
         page.evaluate('document.querySelectorAll("#toast,#packTask,#workspaceTask").forEach(e=>e.style.visibility="hidden")')
         png = page.screenshot()
         Image.open(io.BytesIO(png)).save(assets / ('editor-' + name + '.webp'), 'WEBP', quality=91, method=6)
@@ -48,8 +52,13 @@ def capture_editor(browser, url):
     page.locator('#animSeconds').fill('0.2')
     page.locator('#animSeconds').press('Tab')
     save('animate')
+    page.locator('#edQ').fill('block/cactus_top')
+    page.locator('#edRes button[data-id="block/cactus_top"]').click()
+    page.wait_for_function('document.querySelector("#canvasTextureName").textContent==="Cactus Top"')
     page.locator('#edTabs [data-id="preview"]').click()
-    page.wait_for_function('document.querySelector("#pvW .pv-face") && !document.querySelector("#pvT").textContent.includes("Loading")')
+    page.wait_for_function('document.querySelector("#pvW .pv-face") && document.querySelector("#pvT").textContent==="Cactus Top"')
+    for _ in range(4):
+        page.keyboard.press('Equal')
     save('preview')
     context.close()
     print('Captured actual Draw, Animate, and Preview assets:', assets, flush=True)
@@ -70,6 +79,11 @@ def run(browser, url, artifacts):
     assert page.locator('a[href="landing.html"].brand').count() == 2
     assert page.locator('.links a[href="#editor"], .links a[href="#inside"], .links a[href="#faq"]').count() == 3
     assert page.locator('body').evaluate('e=>e.scrollWidth<=innerWidth')
+    assert page.locator('.shot img').count() == 6
+    assert page.locator('.shot img').evaluate_all('''async images=>{
+      await Promise.all(images.map(image=>{image.loading='eager';return image.decode();}));
+      return images.every(image=>image.naturalWidth===1440 && image.naturalHeight===900);
+    }''')
     page.screenshot(path=str(artifacts / 'landing-desktop.png'))
     page.locator('.slot').nth(1).click()
     assert page.locator('#dt').inner_text() == 'Animation frames'

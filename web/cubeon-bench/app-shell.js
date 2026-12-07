@@ -46,6 +46,7 @@
   };
   $('#updateNotice').onclick=function(){$('#updateApp').click();};
   var shortcutGroups = [
+    ['Drawing tools', window.Ed?.toolShortcuts || []],
     ['Workspace', [
       ['Quick actions', 'Ctrl / ⌘ K'], ['Help and shortcuts', 'F1 / ?'],
       ['New project', 'Ctrl / ⌘ Alt N'], ['Import pack or skin', 'Ctrl / ⌘ O'],
@@ -53,11 +54,12 @@
       ['Export texture PNG', 'Ctrl / ⌘ Alt E'], ['Search textures', 'Ctrl / ⌘ F'],
       ['Import image as texture', 'Ctrl / ⌘ Shift I'], ['Paste image from clipboard', 'Ctrl / ⌘ V with an image copied'],
       ['Previous / next texture tab', 'Alt ← / →'], ['Close texture tab', 'Shift W'],
+      ['Previous / next texture page', ', / .'],
       ['Switch canvas / 3D preview', 'P'], ['Close panel / leave editor', 'Escape']]],
     ['Painting and selection', [
-      ['Draw / erase / fill / pick', 'B / E / G / I'], ['Line / rectangle / ellipse', 'L / R / O'],
-      ['Select / lighten / darken', 'M / U / D'], ['Open color picker', 'C'],
+      ['Lighten / darken', 'U / D'], ['Open color picker', 'C'],
       ['Pick color temporarily', 'Alt + click'], ['Filled rectangle / ellipse', 'Hold Shift while drawing'],
+      ['Mirror left–right / top–bottom', 'Shift X / Shift Y'], ['Add layer', 'Shift N'],
       ['Smaller / larger brush', '[ / ]'], ['Undo', 'Ctrl / ⌘ Z'],
       ['Redo', 'Ctrl / ⌘ Shift Z / Ctrl Y'], ['Select all pixels', 'Ctrl / ⌘ A'],
       ['Deselect pixels', 'Ctrl / ⌘ Shift A / Escape'], ['Copy / cut / paste pixels', 'Ctrl / ⌘ C / X / V on canvas'],
@@ -78,31 +80,43 @@
       ['Reset model view', 'F / 0 in 3D'], ['Toggle auto-rotation', 'Space in 3D'],
       ['Resize focused sidebar divider', '← / →'], ['Focus controls / activate button', 'Tab / Shift Tab; Enter / Space']]]
   ];
-  function help() {
-    var html = '<p>Choose Draw and a color to paint. Use <b>Create animation</b> to add frames, then Play to preview them.</p>' +
-      '<p class="mu">Click a frame for frame shortcuts, or the canvas for pixel shortcuts. Frame copies include timing. Text fields keep their normal keys.</p>' +
-      '<label class="lb" for="shortcutSearch">Find a shortcut</label><input class="command-search" id="shortcutSearch" type="search" placeholder="Try copy, frame, zoom…" autocomplete="off">' +
-      '<table class="shortcut-table">' + shortcutGroups.map(function(group) {
-        return '<tbody><tr class="shortcut-heading"><th colspan="2">' + group[0] + '</th></tr>' + group[1].map(function(row) {
-          return '<tr class="shortcut-row"><td>' + row[0] + '</td><td><kbd>' + row[1] + '</kbd></td></tr>';
-        }).join('') + '</tbody>';
-      }).join('') + '</table><p class="mu" id="shortcutEmpty" hidden>No matching shortcuts.</p>' +
-      '<p style="margin-top:16px">Projects save automatically on this device. Export packs as ZIPs and skins as PNGs. Workspace backups include edits, animations, and imported files. Deleted projects stay in Settings → Trash.</p>';
-    var result = AppDialog.open({title:'Help and keyboard shortcuts',accept:'Back to the bench',noCancel:true,html:html});
-    $('#shortcutSearch').oninput = function() {
-      var query = this.value.trim().toLowerCase(), count = 0;
-      document.querySelectorAll('.shortcut-table tbody').forEach(function(group) {
-        var visible = 0;
-        group.querySelectorAll('.shortcut-row').forEach(function(row) {row.hidden = !row.textContent.toLowerCase().includes(query);if(!row.hidden)visible++;});
-        group.hidden = !visible;count += visible;
+  var shortcutDrawer = $('#shortcutDrawer'), shortcutSearch = $('#shortcutSearch');
+  var shortcutContent = $('#shortcutContent'), shortcutTable = $('#shortcutTable');
+  shortcutTable.innerHTML = shortcutGroups.map(function (group) {
+    return '<tbody><tr class="shortcut-heading"><th colspan="2">' + group[0] + '</th></tr>' + group[1].map(function (row) {
+      return '<tr class="shortcut-row"><td>' + row[0] + '</td><td><kbd>' + row[1] + '</kbd></td></tr>';
+    }).join('') + '</tbody>';
+  }).join('');
+  function filterShortcuts() {
+    var query = shortcutSearch.value.trim().toLowerCase(), count = 0;
+    shortcutTable.querySelectorAll('tbody').forEach(function (group) {
+      var visible = 0;
+      group.querySelectorAll('.shortcut-row').forEach(function (row) {
+        row.hidden = !row.textContent.toLowerCase().includes(query);
+        if (!row.hidden) visible++;
       });
-      $('#shortcutEmpty').hidden = !!count;
-    };
-    $('#shortcutSearch').focus({preventScroll:true});$('#appDialog').scrollTop=0;
-    return result;
+      group.hidden = !visible;
+      count += visible;
+    });
+    $('#shortcutEmpty').hidden = !!count;
+    $('#shortcutTips').hidden = !!query;
+    shortcutContent.scrollTop = 0;
+  }
+  shortcutSearch.addEventListener('input', filterShortcuts);
+  shortcutSearch.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    shortcutDrawer.close();
+  });
+  function help() {
+    if (shortcutDrawer.open) return;
+    shortcutSearch.value = '';
+    filterShortcuts();
+    shortcutDrawer.showModal();
+    shortcutSearch.focus({preventScroll: true});
   }
   function commands() {
-    if (!document.body.classList.contains('inapp') || $('#modal').classList.contains('show')) return;
+    if (!document.body.classList.contains('inapp') || document.querySelector('dialog[open]')) return;
     var items = [{name: 'New texture pack', run: function () { CB.newProject({type: 'pack'}); }}, {name: 'New skin', run: function () { CB.newProject({type: 'skin'}); }},
       {name: 'Import pack or skin', run: function () { $('#packImport').value = ''; $('#packImport').click(); }},
       {name: 'Export workspace backup', run: function () { Workspace.exportBackup(); }},
@@ -124,7 +138,7 @@
   $('#appHelp').onclick = help;
   $('#canvasHelp').onclick = help;
   document.addEventListener('keydown', function (event) {
-    if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]') || $('#modal').classList.contains('show') || !document.body.classList.contains('inapp') || document.querySelector('#colorChooser:not([hidden])')) return;
+    if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]') || !document.body.classList.contains('inapp') || document.querySelector('#colorChooser:not([hidden])')) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); commands(); }
     if (event.key === 'F1' || event.key === '?' && !event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) { event.preventDefault(); help(); }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's' && !event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) {event.preventDefault();CB.save();LocalStore.flush();}
@@ -138,7 +152,7 @@
   document.addEventListener('dragover', function (event) { if (hasFiles(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } });
   document.addEventListener('drop', function (event) {
     if (!hasFiles(event)) return; event.preventDefault(); drops = 0; $('#dropZone').hidden = true;
-    if (document.querySelector('dialog[open]') || $('#modal').classList.contains('show')) { CB.toast('Close the current dialog before importing files.'); return; }
+    if (document.querySelector('dialog[open]')) { CB.toast('Close the current dialog before importing files.'); return; }
     var files = Array.from(event.dataTransfer.files); if (files.length !== 1) { CB.toast('Drop one pack, skin, or workspace backup at a time.'); return; }
     var file = files[0]; if (/\.cubeon\.zip$/i.test(file.name)) Workspace.importBackup(file);
     else if (/\.zip$/i.test(file.name)) ResourcePacks.importFile(file).catch(function () {});

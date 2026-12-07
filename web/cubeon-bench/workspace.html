@@ -306,17 +306,9 @@ body.inapp .theme{display:none}
 .pit:hover{background:var(--sel)}
 .pit svg{width:20px;height:20px;color:var(--muted)}
 .pit.dgr,.pit.dgr svg{color:#C9463A}
-.mod{position:fixed;inset:0;z-index:30;display:none;place-items:center;background:rgba(10,16,6,.55);backdrop-filter:blur(6px);padding:20px}
-.mod.show{display:grid;animation:fade .25s}
 @keyframes fade{from{opacity:0}}
-.mb{width:min(560px,100%);max-height:calc(100vh - 40px);overflow:auto;background:var(--bg);border:1.5px solid var(--line);padding:28px;animation:mpop .45s var(--ease-out)}
-@keyframes mpop{from{opacity:0;transform:translateY(14px) scale(.99)}}
 .lb{font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:22px 0 10px}
-.mb h2{margin-bottom:4px}
-.mb .bt{width:72px;font-size:12px}
-.mb .bt canvas,.bl{width:72px;height:72px;}
-.bl{display:block;border:2px dashed var(--line)}
-.mf{display:flex;gap:12px;margin-top:26px;justify-content:flex-end;align-items:center}
+.bl{display:block;width:72px;height:72px;border:2px dashed var(--line)}
 .toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,10px);background:var(--dark);color:var(--bg);padding:14px 20px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .3s,transform .3s var(--ease-out);z-index:40;max-width:calc(100% - 32px);text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
@@ -377,11 +369,13 @@ body.inapp .theme{display:none}
 .tx span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tx i.dot{position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2px var(--side)}
 .edpg{display:flex;align-items:center;justify-content:center;gap:4px;padding:10px 12px 14px;border-top:1px solid var(--line)}
-.pgb{all:unset;cursor:pointer;min-width:32px;height:32px;box-sizing:border-box;display:grid;place-items:center;font-weight:800;font-size:13px;color:var(--muted)}
-.pgb:hover{background:var(--sel);color:var(--ink)}
-.pgb[aria-current="true"]{background:var(--dark);color:var(--bg)}
-.pgb[disabled]{opacity:.35;cursor:default}
-.pgb svg{width:18px;height:18px}
+.pgb{all:unset;box-sizing:border-box;cursor:pointer;position:relative;min-width:32px;height:32px;display:grid;place-items:center;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--muted);transition:background-color var(--motion-fast),color var(--motion-fast)}
+.pgb:hover:not(:disabled){background:var(--control-hover);color:var(--ink)}
+.pgb[aria-current="true"]{color:var(--acc)}
+.pgb[aria-current="true"]::after{content:"";position:absolute;inset-inline:8px;bottom:3px;height:1px;background:var(--acc)}
+.pgb:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.pgb:disabled{opacity:.4;cursor:default}
+.pgb svg{width:16px;height:16px}
 .edc{position:relative;min-width:0;min-height:0;display:flex;background:var(--bg)}
 .edarea{flex:1;display:flex;overflow:auto;padding:24px;min-width:0}
 .edwrap{position:relative;margin:auto;flex:none;--z:16px;background-color:#fff;background-image:conic-gradient(#d9d9d9 25%,transparent 0 50%,#d9d9d9 0 75%,transparent 0);background-size:16px 16px;box-shadow:0 24px 50px -24px rgba(0,0,0,.55);}
@@ -419,18 +413,6 @@ body.inapp .theme{display:none}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .acts .gb{display:flex;align-items:center;justify-content:center;gap:6px;text-align:center}
 .acts .gb svg{width:16px;height:16px}
-.edb{display:flex;gap:6px;padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);background:var(--side);overflow-x:auto;align-items:center}
-.tab{all:unset;box-sizing:border-box;cursor:pointer;flex:none;display:flex;align-items:center;gap:8px;height:42px;padding:0 8px;border:1.5px solid transparent;font-weight:700;font-size:14px;color:var(--muted);max-width:210px}
-.tab canvas{width:26px;height:26px;image-rendering:pixelated;border:1px solid var(--line)}
-.tab span:not(.x){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tab:hover{background:var(--sel)}
-.tab:focus-visible{outline:3px solid #62A020;outline-offset:2px}
-.tab.on{background:var(--btn);color:var(--ink);border-color:var(--line);box-shadow:0 6px 16px -10px rgba(22,32,16,.5)}
-.tab .x{display:grid;place-items:center;width:22px;height:22px;flex:none}
-.tab .x:hover{background:var(--line)}
-.tab .x svg{width:14px;height:14px}
-.tab.pvt{margin-left:auto;color:var(--acc)}
-.tab.pvt svg{width:20px;height:20px}
 .pv{position:absolute;inset:0;width:100%;height:100%;border:none;display:none;background:radial-gradient(circle at 50% 42%,var(--sel),transparent 62%),var(--bg);overflow:hidden}
 .pv.on{display:block}
 .pvs{position:absolute;inset:0;perspective:1000px;display:grid;place-items:center;cursor:grab;touch-action:none}
@@ -601,7 +583,7 @@ body.inapp .theme{display:none}
       <label class="srch"><i data-i="search"></i><input id="q" type="search" placeholder="Search workspace" autocomplete="off" aria-label="Search projects and textures"></label>
       <div class="tr">
         <button class="connection-badge" type="button" id="connectionBadge" data-ready="false" aria-label="Offline access settings">Online</button>
-        <button class="ibtn" id="appHelp" type="button" aria-label="Help and keyboard shortcuts" title="Help · F1">?</button>
+        <button class="ibtn" id="appHelp" type="button" aria-label="Help and keyboard shortcuts" aria-haspopup="dialog" aria-controls="shortcutDrawer" title="Help · F1">?</button>
         <button class="ibtn newm" type="button" data-new aria-label="New project"><i data-i="plus"></i></button>
         <button class="ibtn" type="button" data-import aria-label="Import resource pack or skin" title="Import pack or skin"><i data-i="upload"></i></button>
         <button class="ibtn" id="tTop" type="button" aria-label="Toggle theme"><i data-i="moon" data-c="moon"></i><i data-i="sun" data-c="sun"></i></button>
@@ -691,11 +673,14 @@ body.inapp .theme{display:none}
   </main>
 
   <div class="pop" id="pop"></div>
-  <div class="mod" id="modal" role="dialog" aria-modal="true" aria-labelledby="mt">
-    <div class="mb">
-      <h2 id="mt" style="font-size:32px">New project</h2>
-      <div class="lb">Name</div>
-      <div class="field m0"><input id="mn" maxlength="40" autocomplete="off" aria-label="Project name" value=""></div>
+  <dialog class="workspace-drawer" id="modal" aria-labelledby="mt">
+    <header class="drawer-heading">
+      <h2 id="mt">New project</h2>
+      <button class="ibtn drawer-close" type="button" data-close-drawer aria-label="Close project panel"><i data-i="close"></i></button>
+    </header>
+    <div class="drawer-content project-fields">
+      <label class="lb" for="mn">Name</label>
+      <div class="field m0"><input id="mn" maxlength="40" autocomplete="off" aria-label="Project name" value="" autofocus></div>
       <div class="lb" id="mtypeLabel">Type</div>
       <div class="pks" id="mtype">
         <button class="pkb" type="button" data-v="skin" aria-pressed="false"><svg class="i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 20c1-4 4-6 8-6s7 2 8 6"></path></svg>Skin</button>
@@ -717,10 +702,31 @@ body.inapp .theme{display:none}
         </div>
       </div>
       <div class="lb" id="msizeLabel">Texture scale</div>
-      <div class="sgs" id="msize" style="display:inline-flex"><button class="sg" type="button" data-v="16" aria-pressed="true">Original</button><button class="sg" type="button" data-v="32" aria-pressed="false">2×</button><button class="sg" type="button" data-v="64" aria-pressed="false">4×</button></div>
-      <div class="mf"><button class="link" type="button" data-x="">Cancel</button><button class="btn guest" type="button" id="mcreate">Create project</button></div>
+      <div class="sgs" id="msize"><button class="sg" type="button" data-v="16" aria-pressed="true">Original</button><button class="sg" type="button" data-v="32" aria-pressed="false">2×</button><button class="sg" type="button" data-v="64" aria-pressed="false">4×</button></div>
     </div>
-  </div>
+    <p class="drawer-error" id="projectError" role="alert" hidden></p>
+    <footer class="drawer-actions"><button class="link" type="button" data-close-drawer>Cancel</button><button class="btn guest" type="button" id="mcreate">Create project</button></footer>
+  </dialog>
+  <dialog class="workspace-drawer" id="shortcutDrawer" aria-labelledby="shortcutTitle">
+    <header class="drawer-heading">
+      <h2 id="shortcutTitle">Keyboard shortcuts</h2>
+      <button class="ibtn drawer-close" type="button" data-close-drawer aria-label="Close keyboard shortcuts"><i data-i="close"></i></button>
+    </header>
+    <div class="shortcut-filter">
+      <label class="sr-only" for="shortcutSearch">Find a shortcut</label>
+      <input class="command-search" id="shortcutSearch" type="search" placeholder="Search shortcuts" autocomplete="off" autofocus>
+    </div>
+    <div class="drawer-content" id="shortcutContent" tabindex="0" role="region" aria-label="Shortcut list">
+      <table class="shortcut-table" id="shortcutTable" aria-label="Keyboard shortcuts"></table>
+      <p class="mu" id="shortcutEmpty" role="status" hidden>No matching shortcuts.</p>
+      <details class="shortcut-tips" id="shortcutTips">
+        <summary>Editor tips</summary>
+        <p>Choose Draw and a color to paint. Use <b>Create animation</b> to add frames, then Play to preview them.</p>
+        <p>Click a frame for frame shortcuts, or the canvas for pixel shortcuts. Frame copies include timing. Text fields keep their normal keys.</p>
+        <p>Projects save automatically on this device. Export packs as ZIPs and skins as PNGs. Workspace backups include edits, animations, and imported files. Deleted projects stay in Settings → Trash.</p>
+      </details>
+    </div>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="workspace-task" id="workspaceTask" hidden role="status" aria-live="polite"><div><span id="workspaceTaskLabel"></span><button type="button" id="workspaceTaskClose" hidden aria-label="Dismiss backup status">×</button></div><progress id="workspaceTaskProgress" max="1" value="0" aria-label="Workspace backup progress"></progress></div>
   <div class="app-drop-zone" id="dropZone" hidden>Drop a file to import<span>Resource-pack ZIP · 64×64 skin PNG · workspace backup</span></div>
@@ -800,7 +806,7 @@ body.inapp .theme{display:none}
         </div>
         <div class="edempty" id="edEmpty"><b>No texture open</b><span>Pick one from the list on the left, or search for it above.</span><button class="gb" id="edRetry" type="button" hidden>Retry texture</button></div>
         <div class="canvas-footer" id="canvasFooter" hidden>
-          <div class="canvas-guidance"><b id="canvasToolName">Pencil</b><span id="canvasToolHint">Drag to paint pixels. Choose a color in the tools panel.</span><button class="canvas-control" id="canvasHelp" type="button" aria-label="Canvas and animation help" title="Canvas and animation guide">?</button></div>
+          <div class="canvas-guidance"><b id="canvasToolName">Pencil</b><span id="canvasToolHint">Drag to paint pixels. Choose a color in the tools panel.</span><button class="canvas-control" id="canvasHelp" type="button" aria-label="Canvas and animation help" aria-haspopup="dialog" aria-controls="shortcutDrawer" title="Canvas and animation guide">?</button></div>
           <div class="canvas-controls"><div class="edhud mu" id="edHud"></div><div class="face-bar" id="faceBar" role="group" aria-label="Related faces" hidden></div><div class="canvas-navigation" role="group" aria-label="Canvas navigation">
             <button class="canvas-control" id="canvasPan" type="button" aria-label="Pan canvas" aria-pressed="false" title="Drag to move the canvas"><i data-i="hand"></i><span>Hand</span></button>
             <button class="canvas-control" id="canvasGrid" type="button" aria-label="Toggle pixel grid" aria-pressed="true" title="Show pixel grid"><i data-i="grid"></i><span>Grid</span></button>
@@ -861,16 +867,21 @@ body.inapp .theme{display:none}
         <div class="rc options-card"><details class="editor-disclosure" id="brushOptions"><summary>Brush settings</summary>
           <div class="fr2"><label for="brushCustom">Custom size</label><input id="brushCustom" type="number" min="1" max="32" value="1" aria-label="Brush size in pixels"></div>
           <div class="fr2"><span>Size</span><div class="sgs" id="edSize"><button class="sg" type="button" data-v="1" aria-pressed="true">1</button><button class="sg" type="button" data-v="2" aria-pressed="false">2</button><button class="sg" type="button" data-v="3" aria-pressed="false">3</button></div></div>
-          <div class="fr2"><span>Mirror left–right</span><button class="tg" type="button" role="switch" aria-checked="false" data-e="mx" aria-label="Mirror left to right"></button></div>
-          <div class="fr2"><span>Mirror top–bottom</span><button class="tg" type="button" role="switch" aria-checked="false" data-e="my" aria-label="Mirror top to bottom"></button></div>
+          <div class="fr2"><span>Mirror left–right</span><button class="tg" id="mirrorHorizontal" type="button" role="switch" aria-checked="false" data-e="mx" aria-label="Mirror left to right"></button></div>
+          <div class="fr2"><span>Mirror top–bottom</span><button class="tg" id="mirrorVertical" type="button" role="switch" aria-checked="false" data-e="my" aria-label="Mirror top to bottom"></button></div>
 
         </details></div>
-        <div class="rc options-card"><details class="editor-disclosure" id="viewOptions"><summary>Canvas settings</summary>
-          <div class="fr2" id="rowUV"><span>Skin guide</span><button class="tg" type="button" role="switch" aria-checked="false" data-e="uv" aria-label="Skin guide"></button></div>
-        </details></div>
+        <div class="rc options-card" id="rowUV" hidden>
+          <div class="fr2"><span>Skin guide</span><button class="tg" type="button" role="switch" aria-checked="false" data-e="uv" aria-label="Skin guide"></button></div>
+        </div>
       </aside>
     </div>
-    <footer class="edb" id="edTabs" role="tablist" aria-label="Open textures"></footer>
+    <footer class="edb" id="edTabs" role="tablist" aria-label="Open textures">
+      <div class="texture-tabs" id="textureTabs" role="presentation"></div>
+      <div class="preview-tab-slot" role="presentation">
+        <button class="tab pvt" id="previewTab" type="button" role="tab" aria-selected="false" data-id="preview"><i data-i="cube"></i><span>3D preview</span></button>
+      </div>
+    </footer>
   </div>
 </div>
 
@@ -1257,8 +1268,9 @@ body.inapp .theme{display:none}
   }
   function openProj(id){var p=find(id);if(!p)return;p.edited=Date.now();bump();save();renderAll();if(window.Ed)return window.Ed.open(p).catch(function(error){toast(error.message)});else toast('The editor is still loading.')}
 
-  /* new project modal */
-  function buildModal(){
+  /* project drawer */
+  var projectDrawer=$('#modal');
+  function syncProjectFields(){
     pressed($('#mtype'),'',M.type);pressed($('#msize'),'',M.size);
     $('#packFields').hidden=M.type!=='pack';
     $('#mtype').hidden=$('#mtypeLabel').hidden=!!M.editId;
@@ -1269,35 +1281,43 @@ body.inapp .theme{display:none}
     $('#miconPreview').textContent=M.icon?'':'+';
     $('#miconRemove').hidden=!M.icon&&!M.hasIcon;
   }
+  function projectError(message){
+    var error=$('#projectError');error.hidden=!message;error.textContent=message;
+  }
   function openNew(o){
     closePop();var p=o.project||{};
     M={editId:p.id||'',type:p.type||o.type||D.set.projectType||'pack',size:p.size||D.set.size,pal:p.pal||D.set.pal,block:o.block||'',texture:o.texture||'',
-      icon:p.icon||'',hasIcon:!!p.hasIcon||!!p.icon,iconRemoved:!!p.iconRemoved,iconReady:Promise.resolve(),iconToken:0,returnFocus:document.activeElement};
+      icon:p.icon||'',hasIcon:!!p.hasIcon||!!p.icon,iconRemoved:!!p.iconRemoved,iconReady:Promise.resolve(),iconToken:0};
     nameDirty=!!o.name||!!p.name;$('#mn').value=p.name||o.name||('Untitled '+(D.projects.length+1));
     $('#mt').textContent=M.editId?'Pack details':'New project';$('#mcreate').textContent=M.editId?'Save details':'Create project';$('#mcreate').disabled=false;
     $('#mdescription').value=p.description||'';$('#mcreator').value=p.author==null?D.profile.name:p.author;$('#mpackversion').value=p.packVersion||'1.0.0';
     $('#mminecraft').innerHTML=(p.minecraftVersion==='imported'?'<option value="imported">Keep imported compatibility</option>':'')+ResourcePacks.versions.map(function(v){return '<option value="'+v.id+'">'+v.label+'</option>'}).join('');
-    $('#mminecraft').value=p.minecraftVersion||ResourcePacks.defaultVersion;$('#micon').value='';renderIcon();buildModal();
-    $('#modal').classList.add('show');setTimeout(function(){if($('#modal').classList.contains('show')){$('#mn').focus();$('#mn').select()}},60);
+    $('#mminecraft').value=p.minecraftVersion||ResourcePacks.defaultVersion;$('#micon').value='';renderIcon();syncProjectFields();projectError('');
+    if(!projectDrawer.open)projectDrawer.showModal();
+    $('.project-fields',projectDrawer).scrollTop=0;
+    $('#mn').focus({preventScroll:true});$('#mn').select();
   }
-  function closeNew(){$('#modal').classList.remove('show');if(M.returnFocus&&document.contains(M.returnFocus))M.returnFocus.focus({preventScroll:true})}
+  function closeNew(){if(projectDrawer.open)projectDrawer.close()}
   async function createProj(){
     var button=$('#mcreate');if(button.disabled)return;button.disabled=true;var context=M;
     try{
-      await context.iconReady;if(M!==context||!$('#modal').classList.contains('show'))return;
+      await context.iconReady;if(M!==context||!projectDrawer.open)return;
       var name=$('#mn').value.trim()||'Untitled',now=Date.now(),p=context.editId?find(context.editId):null;
       if(!p){p={id:'p'+now.toString(36)+((Math.random()*1e4)|0),type:context.type,size:context.size,created:now,block:context.type==='pack'?context.block:'',texture:context.type==='pack'?context.texture:''};D.projects.unshift(p);}
       Object.assign(p,{name:name,pal:context.pal,edited:now});
       if(p.type==='pack')Object.assign(p,{description:$('#mdescription').value,author:$('#mcreator').value.trim(),packVersion:$('#mpackversion').value.trim()||'1.0.0',
         minecraftVersion:$('#mminecraft').value,icon:context.icon,hasIcon:!!context.icon||(context.hasIcon&&!context.iconRemoved),iconRemoved:context.iconRemoved});
-      bump();var saved=await save();closeNew();renderAll();
+      bump();var saved=await save();
+      if(M===context)closeNew();
+      renderAll();if(M!==context)return;
       if(context.editId){if(window.Ed)window.Ed.refreshDetails();if(saved)toast('Pack details saved locally.');}
       else openProj(p.id);
-    }catch(error){toast(error.message);}
+    }catch(error){if(M===context&&projectDrawer.open)projectError(error.message);else toast(error.message);}
     finally{if(M===context)button.disabled=false;}
   }
   $('#micon').addEventListener('change',function(){
     var file=this.files[0];if(!file)return;var context=M,token=++context.iconToken;
+    projectError('');
     context.iconReady=(async function(){
       if(file.size>16777216)throw new Error('Choose a PNG icon smaller than 16 MB.');
       var signature=new Uint8Array(await file.slice(0,8).arrayBuffer());
@@ -1310,26 +1330,18 @@ body.inapp .theme{display:none}
         if(M===context&&token===context.iconToken){context.icon=canvas.toDataURL('image/png');context.hasIcon=true;context.iconRemoved=false;renderIcon();}
       }finally{URL.revokeObjectURL(url);}
     })();
-    context.iconReady.catch(function(error){if(M===context&&token===context.iconToken)toast(error.message);});
+    context.iconReady.catch(function(error){if(M===context&&projectDrawer.open&&token===context.iconToken)projectError(error.message);});
   });
-  $('#miconRemove').addEventListener('click',function(){M.iconToken++;M.icon='';M.hasIcon=false;M.iconRemoved=true;M.iconReady=Promise.resolve();$('#micon').value='';renderIcon();});
-  $('#modal').addEventListener('click',function(e){
+  $('#miconRemove').addEventListener('click',function(){M.iconToken++;M.icon='';M.hasIcon=false;M.iconRemoved=true;M.iconReady=Promise.resolve();$('#micon').value='';renderIcon();projectError('');});
+  projectDrawer.addEventListener('click',function(e){
     var t=e.target,b;
-    if(t.id==='modal'||t.closest('[data-x]')){closeNew();return}
-    if(b=t.closest('#mtype .pkb')){M.type=b.dataset.v;buildModal();return}
-    if(b=t.closest('#msize .sg')){M.size=+b.dataset.v;buildModal();return}
+    if(b=t.closest('#mtype .pkb')){M.type=b.dataset.v;syncProjectFields();return}
+    if(b=t.closest('#msize .sg')){M.size=+b.dataset.v;syncProjectFields();return}
     if(t.closest('#mcreate'))createProj();
   });
   $('#mn').addEventListener('input',function(){nameDirty=true});
   $('#mn').addEventListener('keydown',function(e){if(e.key==='Enter')createProj()});
-  $('#modal').addEventListener('keydown',function(e){
-    if(e.key!=='Tab')return;
-    var fields=$$('button,input,select,textarea,[tabindex="0"]',this).filter(function(f){return !f.disabled&&f.getClientRects().length;});
-    var first=fields[0],last=fields[fields.length-1];
-    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
-    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
-  });
-  document.addEventListener('keydown',function(e){if(e.key==='Escape'){if($('#modal').classList.contains('show'))closeNew();else closePop()}});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')closePop()});
 
   /* app-wide clicks */
   app.addEventListener('click',function(e){

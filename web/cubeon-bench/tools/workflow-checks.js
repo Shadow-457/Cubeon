@@ -117,7 +117,7 @@
       pass('custom HSV, exact RGB/HEX, opacity, keyboard controls, recent colors, painting, and undo');
 
       click('#edDetails'); input('#mdescription', 'Studio colors\nUpdated locally.'); click('#mcreate');
-      await until(() => !$('#modal').classList.contains('show'), 'Pack details did not save'); assert(fresh.description === 'Studio colors\nUpdated locally.', 'Edited pack description');
+      await until(() => !$('#modal').open, 'Pack details did not save'); assert(fresh.description === 'Studio colors\nUpdated locally.', 'Edited pack description');
       await save(); assert($('#edSave').textContent === 'Saved locally', 'Save badge should report real local persistence');
       click('#edExport'); await until(() => $('#packTask').dataset.state === 'done', 'Export button did not complete');
       const exported = window.fflate.unzipSync(new Uint8Array(await (await window.ResourcePacks.buildZip(fresh)).arrayBuffer())), meta = parse(exported['pack.mcmeta']);
@@ -152,7 +152,7 @@
       assert($('#pvW .pv-face-front').dataset.texture === 'assets/demo/textures/block/neon.png', 'Custom namespace block material');
       snapshot('imported-pack-preview');
       await texture('block/stone', 'assets/minecraft/textures/block/stone.png'); input('#edHex', '#AA2233'); paint();
-      click('#edDetails'); assert($('#mminecraft').value === 'imported' && !$('#mpal'), 'Imported compatibility or palette option'); click('#mcreate'); await until(() => !$('#modal').classList.contains('show'), 'Imported details did not close');
+      click('#edDetails'); assert($('#mminecraft').value === 'imported' && !$('#mpal'), 'Imported compatibility or palette option'); click('#mcreate'); await until(() => !$('#modal').open, 'Imported details did not close');
       const roundTrip = window.fflate.unzipSync(new Uint8Array(await (await window.ResourcePacks.buildZip(imported)).arrayBuffer()));
       assert(JSON.stringify(parse(roundTrip['pack.mcmeta'])) === JSON.stringify(importedMeta), 'Rich imported descriptions, compatibility ranges, or extra metadata changed');
       for (const [path, originalBytes] of Object.entries(source)) {

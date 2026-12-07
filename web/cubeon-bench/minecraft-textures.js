@@ -291,8 +291,6 @@
 
   // Texture-space bounds of faces with unused border pixels.
   var faceUV = {
-    'block/cactus_top': [1, 1, 14, 14],
-    'block/cactus_bottom': [1, 1, 14, 14],
     'block/dirt_path_side': [0, 1, 16, 15],
     'block/enchanting_table_side': [0, 4, 16, 12]
   };
@@ -317,7 +315,7 @@
       bee_nest: {top: 'bee_nest_top', side: 'bee_nest_side', front: name.includes('honey') ? 'bee_nest_front_honey' : 'bee_nest_front', bottom: 'bee_nest_bottom'},
       barrel: {top: name.endsWith('_open') ? 'barrel_top_open' : 'barrel_top', side: 'barrel_side', bottom: 'barrel_bottom'},
       enchanting_table: {top: 'enchanting_table_top', side: 'enchanting_table_side', bottom: 'enchanting_table_bottom', height: 12 / 16},
-      cactus: {top: 'cactus_top', side: 'cactus_side', bottom: 'cactus_bottom', width: 14 / 16}
+      cactus: {top: 'cactus_top', side: 'cactus_side', bottom: 'cactus_bottom', width: 14 / 16, faceSpan: 1}
     };
     Object.keys(known).sort(function (a, b) { return b.length - a.length; }).some(function (k) {
       if (name === k || name.indexOf(k + '_') === 0) { root = k; special = known[k]; return true; }
@@ -339,7 +337,7 @@
     var waterTint = /^water_(still|flow)$/.test(name) ? '#3f76e4' : null;
     var tint = leafTint || waterTint;
     return {
-      width: special.width || 1, height: special.height || 1,
+      width: special.width || 1, height: special.height || 1, faceSpan: prefix === 'block/' ? special.faceSpan : undefined,
       faces: {
         front: material(exists(special.front) || exists(root + '_front') || side, tint, exists(special.overlay)),
         back: material(exists(root + '_back') || side, tint, exists(special.overlay)),
@@ -347,6 +345,33 @@
         top: material(top, special.tint || tint), bottom: material(bottom, tint)
       }
     };
+  }
+  function clipFaceRect(face, rect) {
+    var uv = face.uv;
+    if (!uv) return rect;
+    var x = Math.max(uv[0], rect.x), y = Math.max(uv[1], rect.y);
+    var w = Math.min(uv[0] + uv[2], rect.x + rect.w) - x;
+    var h = Math.min(uv[1] + uv[3], rect.y + rect.h) - y;
+    return w > 0 && h > 0 ? Object.assign({}, rect, {x: x, y: y, w: w, h: h}) : null;
+  }
+
+  // Project image-space pixels onto the same block face in preview and export.
+  function blockFaceBounds(model, face, rect, near, far) {
+    var uv = model.faces[face].uv || [0, 0, 16, 16];
+    var span = 16 * (model.faceSpan || model.width), inset = 8 * (1 - model.width);
+    var left = (16 - span) / 2, height = 16 * model.height;
+    var u = (rect.x - uv[0]) / uv[2], v = (rect.y - uv[1]) / uv[3];
+    var u0 = left + u * span, u1 = u0 + rect.w / uv[2] * span;
+    var v0 = left + v * span, v1 = v0 + rect.h / uv[3] * span;
+    var hi = height * (1 - v), lo = hi - rect.h / uv[3] * height;
+    switch (face) {
+      case 'top': return [[u0, height + near, v0], [u1, height + far, v1]];
+      case 'bottom': return [[u0, -far, 16 - v1], [u1, -near, 16 - v0]];
+      case 'front': return [[u0, lo, 16 - inset + near], [u1, hi, 16 - inset + far]];
+      case 'back': return [[16 - u1, lo, inset - far], [16 - u0, hi, inset - near]];
+      case 'left': return [[inset - far, lo, u0], [inset - near, hi, u1]];
+      case 'right': return [[16 - inset + near, lo, 16 - u1], [16 - inset + far, hi, 16 - u0]];
+    }
   }
   function reliefModel(e, catalog) {
     if(!e||e.cat!=='block')return null;
@@ -424,5 +449,5 @@
   }
   var vanilla = catalog(entries);
   window.MinecraftTextures = Object.assign(vanilla, {catalog: catalog, load: load, bytes: bytes, release: release,
-    frame: frame, draw: draw, matches: matches, search: search, within: within, blockModel: blockModel, blockPreviewKind: blockPreviewKind,reliefModel:reliefModel,reliefItem:reliefItem,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,tintColor:tintColor,tintImage:tintImage});
+    frame: frame, draw: draw, matches: matches, search: search, within: within, blockModel: blockModel, blockPreviewKind: blockPreviewKind, clipFaceRect: clipFaceRect, blockFaceBounds: blockFaceBounds,reliefModel:reliefModel,reliefItem:reliefItem,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,tintColor:tintColor,tintImage:tintImage});
 })();

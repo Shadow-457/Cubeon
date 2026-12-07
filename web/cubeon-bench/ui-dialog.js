@@ -28,5 +28,9 @@
     accept.onclick = function () { close(options.read ? options.read(host) : true); };
     return new Promise(function (resolve) { finish = resolve; host.showModal(); accept.focus(); window.Motion.surface(host); });
   }
+  document.addEventListener('click', function (event) {
+    var drawer = event.target.closest?.('dialog.workspace-drawer[open]');
+    if (drawer && (event.target === drawer || event.target.closest('[data-close-drawer]'))) drawer.close();
+  });
   window.AppDialog = {open: open, close: close};
 })();

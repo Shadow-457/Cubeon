@@ -186,8 +186,10 @@ def run(browser, url, artifacts):
     page.locator('#home-grid .first-project').click()
     assert page.evaluate('''()=>{
       const style=selector=>getComputedStyle(document.querySelector(selector));
-      return style('.mb').padding === style('#streak').padding &&
-        ['.mb','#mn','#mcreate','#mminecraft'].every(selector=>style(selector).borderRadius === '0px');
+      const drawer=document.querySelector('#modal').getBoundingClientRect();
+      return drawer.left>0 && drawer.right===innerWidth && drawer.height===innerHeight &&
+        style('#modal .drawer-content').padding === style('#streak').padding &&
+          ['#modal','#mn','#mcreate','#mminecraft'].every(selector=>style(selector).borderRadius === '0px');
     }''')
     page.locator('#mn').fill('Workshop pack')
     page.locator('#mcreate').click()
@@ -242,11 +244,12 @@ def run(browser, url, artifacts):
     page.locator('#canvasGrid').click()
     assert page.locator('#edWrap').evaluate('e=>e.classList.contains("nogrid")') and pixel(page) == raw
     page.locator('#canvasGrid').click()
-    page.locator('#viewOptions summary').click()
+    assert page.locator('#edRight summary').filter(has_text='Canvas settings').count() == 0
+    assert page.locator('#rowUV').is_hidden()
     print('PASS: four default tools, advanced keyboard access, simple zoom/Fit, opt-in grid/pan and pixel-safe navigation', flush=True)
     page.locator('#canvasHelp').click()
-    assert 'Create animation' in page.locator('#appDialog').inner_text()
-    page.locator('#appDialogAccept').click()
+    assert 'Create animation' in page.locator('#shortcutDrawer').inner_text()
+    page.locator('#shortcutDrawer [data-close-drawer]').click()
     assert page.evaluate('document.activeElement===document.querySelector("#canvasHelp")')
     tinted = page.locator('#et').evaluate('cv=>Array.from(cv.getContext("2d").getImageData(0,0,1,1).data)')
     assert raw[0] == raw[1] == raw[2] and tinted[0] != tinted[2]
@@ -503,9 +506,11 @@ def run(browser, url, artifacts):
     cactus_export = page.evaluate('''async id=>{
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
       const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/cactus.json']));
-      return {base:model.elements[0],raised:model.elements.slice(1).length};
+      return {top:model.elements[0],north:model.elements[1],west:model.elements[2],raised:model.elements.slice(3).length};
     }''', pack_id)
-    assert cactus_export['base']['from'] == [1, 0, 1] and cactus_export['base']['to'] == [15, 16, 15]
+    assert cactus_export['top']['from'] == [0, 0, 0] and cactus_export['top']['to'] == [16, 16, 16]
+    assert cactus_export['north']['from'] == [0, 0, 1] and cactus_export['north']['to'] == [16, 16, 15]
+    assert cactus_export['west']['from'] == [1, 0, 0] and cactus_export['west']['to'] == [15, 16, 16]
     assert cactus_export['raised'] > 0
     print('PASS: partial cuboid block faces expose depth and export on the actual block bounds', flush=True)
 
@@ -611,10 +616,17 @@ def run(browser, url, artifacts):
     page.locator('#packImport').set_input_files({'name': 'studio-skin.png', 'mimeType': 'image/png', 'buffer': bytes(skin_bytes)})
     page.wait_for_function('document.querySelector("#edName").textContent==="studio-skin" && document.querySelector("#ec").width===64')
     assert pixel(page) == [68, 136, 187, 255]
+    skin_guide = page.locator('#edRight').get_by_role('switch', name='Skin guide')
+    assert skin_guide.get_attribute('aria-checked') == 'true'
+    skin_guide.click()
+    assert skin_guide.get_attribute('aria-checked') == 'false'
+    skin_guide.click()
+    assert skin_guide.get_attribute('aria-checked') == 'true'
+    assert pixel(page) == [68, 136, 187, 255]
     with page.expect_download() as skin_download:
         page.locator('#edExport').click()
     skin_download.value.save_as(artifacts / 'studio-skin.png')
-    print('PASS: skin PNG import, editing project, and real download', flush=True)
+    print('PASS: skin PNG import, canvas guide toggle, and real download', flush=True)
 
     # Keep original pack binary files and shared asset IDs through backup/Trash.
     page.evaluate('''async()=>{
@@ -688,10 +700,10 @@ def run(browser, url, artifacts):
     page.wait_for_function('document.querySelector("#ed").classList.contains("show")')
     page.locator('#edBack').click()
     page.keyboard.press('F1')
-    assert 'Copy / cut / paste' in page.locator('#appDialogContent').inner_text()
-    page.locator('#appDialogAccept').click()
+    assert 'Copy / cut / paste' in page.locator('#shortcutTable').inner_text()
+    page.keyboard.press('Escape')
     page.screenshot(path=str(artifacts / 'desktop-projects.png'))
-    print('PASS: keyboard quick actions, project search, help dialog, and focus return', flush=True)
+    print('PASS: keyboard quick actions, project search, shortcuts drawer, and focus return', flush=True)
 
     # Restart the app while completely offline and open a texture never requested.
     page.evaluate('async()=>{await CB.save();await LocalStore.flush()}')
@@ -733,10 +745,12 @@ def run(browser, url, artifacts):
     # 3D preview stays pinned when the open-texture list overflows.
     for identifier in ['block/dirt','block/oak_log','block/diamond_ore','block/andesite','block/granite','block/sand','block/gravel','block/coal_ore','block/iron_ore','block/gold_ore','block/copper_ore','block/emerald_ore','block/netherrack','block/soul_sand','block/obsidian']:
         texture(page, identifier)
-    page.locator('#textureTabs').evaluate('e=>e.scrollLeft=e.scrollWidth')
+    assert page.locator('#textureTabs').evaluate('''strip=>{
+      const active=strip.querySelector('[aria-selected=true]').parentElement;
+      return strip.scrollLeft>0 && active.offsetLeft+active.offsetWidth<=strip.scrollLeft+strip.clientWidth+1;
+    }''')
     preview_box=page.locator('#edTabs [data-id="preview"]').bounding_box()
     assert preview_box['x']+preview_box['width']<=1440
-    assert page.locator('#textureTabs').evaluate('e=>e.scrollWidth>e.clientWidth')
     assert page.locator('#editedToday').inner_text() == '6 textures edited today'
     editor_radii = page.evaluate('''()=>{
       const radius=selector=>getComputedStyle(document.querySelector(selector)).borderRadius;
@@ -1098,6 +1112,41 @@ def run_keyboard(browser, url, artifacts):
     page.locator('#mn').fill('Keyboard studio')
     page.locator('#mcreate').click()
     page.wait_for_function('document.querySelector("#edName").textContent==="Keyboard studio" && document.querySelector("#edArea").style.display!=="none"')
+    dock = page.locator('#edTools')
+    active_tool = dock.locator('[aria-pressed=true]')
+    original = pixel(page)
+    page.locator('#ec').focus()
+    for number, tool in enumerate(('pencil', 'eraser', 'fill', 'select', 'pick', 'line', 'rect', 'ellipse'), 1):
+        page.keyboard.press(str(number))
+        assert active_tool.get_attribute('data-t') == tool
+        assert active_tool.get_attribute('aria-keyshortcuts').split()[0] == str(number)
+    search = page.locator('#edQ')
+    search.press('6')
+    search.press('Shift+n')
+    assert search.input_value().lower() == '6n' and active_tool.get_attribute('data-t') == 'ellipse'
+    search.fill('')
+
+    page.locator('#edCat').select_option('block')
+    page.locator('#ec').focus()
+    current_page = page.locator('#edPager [aria-current=true]')
+    page.keyboard.press('.')
+    assert current_page.inner_text() == '2'
+    page.keyboard.press(',')
+    assert current_page.inner_text() == '1'
+    for key, selector in [('x', '#mirrorHorizontal'), ('y', '#mirrorVertical')]:
+        page.keyboard.press(f'Shift+{key}')
+        assert page.locator(selector).get_attribute('aria-checked') == 'true'
+        page.keyboard.press(f'Shift+{key}')
+        assert page.locator(selector).get_attribute('aria-checked') == 'false'
+    layers = page.locator('#textureLayers [role=listitem]')
+    page.keyboard.press('Shift+n')
+    assert layers.count() == 2 and pixel(page) == original
+    page.keyboard.press('Control+z')
+    assert layers.count() == 1 and pixel(page) == original
+    page.keyboard.press('b')
+    assert active_tool.get_attribute('data-t') == 'pencil'
+    print('PASS: numbered tools, typing guards, texture pages, mirror shortcuts, and undoable layer creation', flush=True)
+
     page.locator('#ec').focus()
     page.keyboard.press('Shift+a')
     page.locator('#animFrames [data-frame="1"]').click()
@@ -1178,14 +1227,17 @@ def run_keyboard(browser, url, artifacts):
     assert page.evaluate('document.activeElement.id') == 'edQ'
     page.locator('#ec').focus()
     page.keyboard.press('F1')
+    ellipse_help = page.locator('#shortcutTable .shortcut-row').filter(has=page.get_by_text('Ellipse', exact=True))
+    assert ellipse_help.locator('kbd').inner_text() == '8 / O'
     page.locator('#shortcutSearch').fill('frame')
     assert page.locator('.shortcut-row:visible').count() >= 8
     assert page.locator('.shortcut-row:visible').filter(has_text='Save now').count() == 0
     page.screenshot(path=str(artifacts / 'keyboard-shortcuts.png'))
     page.set_viewport_size({'width':390,'height':844})
     page.screenshot(path=str(artifacts / 'mobile-keyboard-shortcuts.png'))
-    assert page.locator('#appDialog').evaluate('e=>e.scrollWidth<=e.clientWidth')
-    page.locator('#appDialogAccept').click()
+    assert page.locator('#shortcutContent').evaluate('e=>e.scrollWidth<=e.clientWidth')
+    page.keyboard.press('Escape')
+    page.locator('#shortcutDrawer').wait_for(state='hidden')
     assert page.evaluate('document.activeElement.id') == 'ec'
     assert not errors, errors
     context.close()

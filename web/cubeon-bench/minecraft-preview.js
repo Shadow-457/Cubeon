@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   var MT = window.MinecraftTextures;
+  var SHEET_BACK = {back: ' scaleX(-1)'};
 
   function Preview(getDoc, onFaceSelect) {
     this.getDoc = getDoc;
@@ -137,7 +138,7 @@
     updateMaterial(m, 0); return m;
   };
 
-  Preview.prototype.box = function (cx, cy, cz, w, h, depth, materials, uv, only, angle, innerFloor) {
+  Preview.prototype.box = function (cx, cy, cz, w, h, depth, materials, {uv, only, angle, innerFloor, reflect} = {}) {
     var specs = {
       front: [w, h, 'translateZ(' + depth / 2 + 'px)'],
       back: [w, h, 'rotateY(180deg) translateZ(' + depth / 2 + 'px)'],
@@ -160,7 +161,7 @@
       }
       if(m.relief)el.dataset.reliefPixel='true';
       // Slight overlap closes raster seams between independently projected faces.
-      var overlap = m.relief || !only && depth > 0 ? 1 : 0;
+      var overlap = m.relief || w > 0 && h > 0 && depth > 0 ? 1 : 0;
       var faceWidth = s[0] + overlap, faceHeight = s[1] + overlap;
       el.style.width = faceWidth + 'px'; el.style.height = faceHeight + 'px';
       el.style.left = -faceWidth / 2 + 'px'; el.style.top = -faceHeight / 2 + 'px';
@@ -184,7 +185,9 @@
           name === 'top' || name === 'bottom' ? ' rotateX(180deg)' : ' rotateY(180deg)';
         el.dataset.cavity = 'true';
       }
-      el.style.transform = (angle ? 'rotateY(' + angle + 'deg) ' : '') + 'translate3d(' + cx + 'px,' + cy + 'px,' + cz + 'px) ' + s[2] + innerTurn;
+      // Both sides of a sheet share one image and silhouette in model space.
+      var reflection = reflect && reflect[name] || '';
+      el.style.transform = (angle ? 'rotateY(' + angle + 'deg) ' : '') + 'translate3d(' + cx + 'px,' + cy + 'px,' + cz + 'px) ' + s[2] + innerTurn + reflection;
       m.elements.push(el); self.world.appendChild(el);
     });
   };
@@ -230,6 +233,16 @@
     canvas.getContext('2d').putImageData(image,0,0);
     return {doc:{id:doc.id,e:{src:doc.e.src,n:doc.e.n}},url:canvas.toDataURL(),elements:[],surfaces:[],relief:true};
   }
+  function drawBlockRelief(preview, model, face, rect, near, far, materials, only, innerFloor) {
+    var bounds = MT.blockFaceBounds(model, face, rect, near, far), from = bounds[0], to = bounds[1];
+    var unit = 170 / 16;
+    preview.box((from[0] + to[0] - 16) * unit / 2,
+      (16 * model.height - from[1] - to[1]) * unit / 2,
+      (from[2] + to[2] - 16) * unit / 2,
+      (to[0] - from[0]) * unit, (to[1] - from[1]) * unit, (to[2] - from[2]) * unit,
+      materials, {only: only, innerFloor: innerFloor});
+  }
+
   function addSignedReliefPixels(preview,doc,model,depths){
     var faces=['top','bottom','front','back','left','right'].filter(function(face){return model.faces[face].id===doc.id});
     if(doc.w!==16||doc.h!==16||doc.layout||!faces.length)throw new Error('Depth relief needs a supported static 16×16 block face texture.');
@@ -265,10 +278,12 @@
       }
       return false;
     }
-    var width=170*model.width,height=170*model.height,halfX=width/2,halfY=height/2,halfZ=width/2,cellX=width/16,cellY=height/16,cellZ=width/16;
-    positive.forEach(function(rect){
-      var materials=sameMaterial(reliefMaterial(doc,layer,rect,null,'front'));
+    positive.forEach(function(source){
+      var material=reliefMaterial(doc,layer,source,null,'front');
       faces.forEach(function(face){
+        var rect=MT.clipFaceRect(model.faces[face],source);
+        if(!rect)return;
+        var materials=sameMaterial(rect===source?material:reliefMaterial(doc,layer,rect,null,'front'));
         var only=[face];
         ['x-','x+','y-','y+'].forEach(function(edge){
           var length=edge==='x-'||edge==='x+'?rect.h:rect.w,visible=false;
@@ -279,49 +294,20 @@
           }
           if(visible){var side=edgeNames[face][edge];only.push(side);materials[side]=reliefMaterial(doc,layer,rect,edge,face)}
         });
-        var cx,cy,cz,w,h,d;
-        if(face==='top'||face==='bottom'){
-          cx=-halfX+(rect.x+rect.w/2)*cellX;cz=face==='top'?-halfZ+(rect.y+rect.h/2)*cellZ:halfZ-(rect.y+rect.h/2)*cellZ;
-          cy=face==='top'?-halfY-rect.depth/2*cellY:halfY+rect.depth/2*cellY;
-          w=rect.w*cellX;h=rect.depth*cellY;d=rect.h*cellZ;
-        }else if(face==='front'||face==='back'){
-          cx=face==='front'?-halfX+(rect.x+rect.w/2)*cellX:halfX-(rect.x+rect.w/2)*cellX;
-          cy=-halfY+(rect.y+rect.h/2)*cellY;
-          cz=face==='front'?halfZ+rect.depth/2*cellZ:-halfZ-rect.depth/2*cellZ;
-          w=rect.w*cellX;h=rect.h*cellY;d=rect.depth*cellZ;
-        }else{
-          cx=face==='right'?halfX+rect.depth/2*cellX:-halfX-rect.depth/2*cellX;
-          cy=-halfY+(rect.y+rect.h/2)*cellY;
-          cz=face==='right'?halfZ-(rect.x+rect.w/2)*cellZ:-halfZ+(rect.x+rect.w/2)*cellZ;
-          w=rect.depth*cellX;h=rect.h*cellY;d=rect.w*cellZ;
-        }
-        preview.box(cx,cy,cz,w,h,d,materials,null,only);
+        drawBlockRelief(preview,model,face,rect,0,rect.depth,materials,only);
       });
     });
-    negative.forEach(function(rect){
-      var depth=-rect.depth,materials=sameMaterial(reliefMaterial(doc,layer,rect,null,'front'));
+    negative.forEach(function(source){
+      var depth=-source.depth,material=reliefMaterial(doc,layer,source,null,'front');
       faces.forEach(function(face){
+        var rect=MT.clipFaceRect(model.faces[face],source);
+        if(!rect)return;
+        var materials=sameMaterial(rect===source?material:reliefMaterial(doc,layer,rect,null,'front'));
         var only=[floorNames[face]];
         ['x-','x+','y-','y+'].forEach(function(edge){
           if(edgeVisible(rect,edge,depth)){var side=edgeNames[face][edge];only.push(side);materials[side]=reliefMaterial(doc,layer,rect,edge,face)}
         });
-        var cx,cy,cz,w,h,d;
-        if(face==='top'||face==='bottom'){
-          cx=-halfX+(rect.x+rect.w/2)*cellX;cz=face==='top'?-halfZ+(rect.y+rect.h/2)*cellZ:halfZ-(rect.y+rect.h/2)*cellZ;
-          cy=face==='top'?-halfY+depth/2*cellY:halfY-depth/2*cellY;
-          w=rect.w*cellX;h=depth*cellY;d=rect.h*cellZ;
-        }else if(face==='front'||face==='back'){
-          cx=face==='front'?-halfX+(rect.x+rect.w/2)*cellX:halfX-(rect.x+rect.w/2)*cellX;
-          cy=-halfY+(rect.y+rect.h/2)*cellY;
-          cz=face==='front'?halfZ-depth/2*cellZ:-halfZ+depth/2*cellZ;
-          w=rect.w*cellX;h=rect.h*cellY;d=depth*cellZ;
-        }else{
-          cx=face==='right'?halfX-depth/2*cellX:-halfX+depth/2*cellX;
-          cy=-halfY+(rect.y+rect.h/2)*cellY;
-          cz=face==='right'?halfZ-(rect.x+rect.w/2)*cellZ:-halfZ+(rect.x+rect.w/2)*cellZ;
-          w=depth*cellX;h=rect.h*cellY;d=rect.w*cellZ;
-        }
-        preview.box(cx,cy,cz,w,h,d,materials,null,only,0,floorNames[face]);
+        drawBlockRelief(preview,model,face,rect,-depth,0,materials,only,floorNames[face]);
       });
     });
   }
@@ -338,7 +324,7 @@
       count+=rects.length*faces.length;
       if(count>380)throw new Error('This relief has too many raised areas for a Minecraft block model. Reduce or merge the raised areas.');
       var composite=surfaces[doc.layers.indexOf(layer)];
-      rects.forEach(function(rect){rectangles.push({layer:layer,rect:rect,depth:rect.depth,material:reliefMaterial(doc,layer,rect,null,'front',composite)});});
+      rects.forEach(function(rect){rectangles.push({layer:layer,rect:rect,depth:rect.depth,composite:composite,material:reliefMaterial(doc,layer,rect,null,'front',composite)});});
       for(var i=0;i<256;i++)if(layer.data.data[i*4+3]&&layer.opacity>0&&depths[i]>0){
         var voxel={base:heights[i],top:heights[i]+depths[i]};
         byPixel[i].push(voxel);heights[i]+=depths[i];
@@ -371,33 +357,19 @@
       left:{'x-':'back','x+':'front','y-':'top','y+':'bottom'},
       right:{'x-':'front','x+':'back','y-':'top','y+':'bottom'}
     };
-    var width=170*model.width,height=170*model.height,halfX=width/2,halfY=height/2,halfZ=width/2,cellX=width/16,cellY=height/16,cellZ=width/16;
     rectangles.forEach(function(item){
-      var r=item.rect,layer=item.layer,cx,cy,cz,w,h,d;
-      var edgeMap=edgeNames;
+      var layer=item.layer;
       faces.forEach(function(face){
-        var only=[face],materials=sameMaterial(item.material);
+        var r=MT.clipFaceRect(model.faces[face],item.rect);
+        if(!r)return;
+        var material=r===item.rect?item.material:reliefMaterial(doc,layer,r,null,'front',item.composite);
+        var only=[face],materials=sameMaterial(material);
         ['x-','x+','y-','y+'].forEach(function(edge){
           if(!edgeCovered(r,edge,r.base,r.base+item.depth)){
-            var side=edgeMap[face][edge];only.push(side);materials[side]=reliefMaterial(doc,layer,r,edge,face);
+            var side=edgeNames[face][edge];only.push(side);materials[side]=reliefMaterial(doc,layer,r,edge,face);
           }
         });
-        if(face==='top'||face==='bottom'){
-          cx=-halfX+(r.x+r.w/2)*cellX;cz=face==='top'?-halfZ+(r.y+r.h/2)*cellZ:halfZ-(r.y+r.h/2)*cellZ;
-          cy=face==='top'?-halfY-(r.base+item.depth/2)*cellY:halfY+(r.base+item.depth/2)*cellY;
-          w=r.w*cellX;h=item.depth*cellY;d=r.h*cellZ;
-        }else if(face==='front'||face==='back'){
-          cx=face==='front'?-halfX+(r.x+r.w/2)*cellX:halfX-(r.x+r.w/2)*cellX;
-          cy=-halfY+(r.y+r.h/2)*cellY;
-          cz=face==='front'?halfZ+(r.base+item.depth/2)*cellY:-halfZ-(r.base+item.depth/2)*cellY;
-          w=r.w*cellX;h=r.h*cellY;d=item.depth*cellY;
-        }else{
-          cx=face==='right'?halfX+(r.base+item.depth/2)*cellY:-halfX-(r.base+item.depth/2)*cellY;
-          cy=-halfY+(r.y+r.h/2)*cellY;
-          cz=face==='right'?halfZ-(r.x+r.w/2)*cellZ:-halfZ+(r.x+r.w/2)*cellZ;
-          w=item.depth*cellY;h=r.h*cellY;d=r.w*cellZ;
-        }
-        preview.box(cx,cy,cz,w,h,d,materials,null,only);
+        drawBlockRelief(preview,model,face,r,r.base,r.base+item.depth,materials,only);
       });
     });
   }
@@ -436,7 +408,7 @@
       });
       var depth=rect.depth*scaleX;
       preview.box(-w/2+(rect.x+rect.w/2)*scaleX,-h/2+(rect.y+rect.h/2)*scaleY,
-        baseDepth/2+(rect.base+rect.depth/2)*scaleX,rect.w*scaleX,rect.h*scaleY,depth,materials,null,only);
+        baseDepth/2+(rect.base+rect.depth/2)*scaleX,rect.w*scaleX,rect.h*scaleY,depth,materials,{only:only,reflect:SHEET_BACK});
     });
     negative.forEach(function(rect){
       var depth=-rect.depth,materials=sameMaterial(reliefMaterial(doc,layer,rect,null,'front')),only=['front','back'];
@@ -444,7 +416,7 @@
         if(edgeVisible(rect,edge,depth)){var side=sideNames[edge];only.push(side);materials[side]=reliefMaterial(doc,layer,rect,edge,'front')}
       });
       preview.box(-w/2+(rect.x+rect.w/2)*scaleX,-h/2+(rect.y+rect.h/2)*scaleY,
-        -depth*scaleX/2,rect.w*scaleX,rect.h*scaleY,baseDepth-depth*scaleX,materials,null,only);
+        -depth*scaleX/2,rect.w*scaleX,rect.h*scaleY,baseDepth-depth*scaleX,materials,{only:only,reflect:SHEET_BACK});
     });
   }
   function addItemReliefPixels(preview,doc,w,h,baseDepth){
@@ -494,7 +466,7 @@
       });
       var depth=item.depth*scaleX;
       preview.box(-w/2+(r.x+r.w/2)*scaleX,-h/2+(r.y+r.h/2)*scaleY,
-        baseDepth/2+(r.base+item.depth/2)*scaleX,r.w*scaleX,r.h*scaleY,depth,materials,null,only);
+        baseDepth/2+(r.base+item.depth/2)*scaleX,r.w*scaleX,r.h*scaleY,depth,materials,{only:only,reflect:SHEET_BACK});
     });
   }
   function skinUV(x, y, w, h, depth) {
@@ -514,9 +486,9 @@
       [2, 10, 4, 12, 4, 16, 48, 0, 48, .5]
     ];
     parts.forEach(function (p) {
-      self.box(p[0] * k, p[1] * k, 0, p[2] * k, p[3] * k, p[4] * k, sameMaterial(m), skinUV(p[5], p[6], p[2], p[3], p[4]));
+      self.box(p[0] * k, p[1] * k, 0, p[2] * k, p[3] * k, p[4] * k, sameMaterial(m), {uv: skinUV(p[5], p[6], p[2], p[3], p[4])});
       self.box(p[0] * k, p[1] * k, 0, (p[2] + p[9]) * k, (p[3] + p[9]) * k, (p[4] + p[9]) * k,
-        sameMaterial(m), skinUV(p[7], p[8], p[2], p[3], p[4]));
+        sameMaterial(m), {uv: skinUV(p[7], p[8], p[2], p[3], p[4])});
     });
     this.width = 220; this.height = 300;
   };
@@ -561,10 +533,12 @@
           var flat = await this.material({id: doc.id}, doc);
           if (token !== this.token) return;
           this.materials = [flat];
-          if (shape === 'floor') this.box(0, 60, 0, 170, 0, 170, sameMaterial(flat), null, ['top', 'bottom']);
+          var sheet = sameMaterial(flat);
+          if (shape === 'floor') this.box(0, 60, 0, 170, 0, 170, sheet, {only: ['top', 'bottom'], reflect: {bottom: ' scaleY(-1)'}});
           else {
-            this.box(0, 0, 0, 170, 170, 0, sameMaterial(flat), null, ['front', 'back'], shape === 'cross' ? 45 : 0);
-            if (shape === 'cross') this.box(0, 0, 0, 170, 170, 0, sameMaterial(flat), null, ['front', 'back'], -45);
+            var cross = shape === 'cross', options = {only: ['front', 'back'], reflect: SHEET_BACK, angle: cross ? 45 : 0};
+            this.box(0, 0, 0, 170, 170, 0, sheet, options);
+            if (cross) this.box(0, 0, 0, 170, 170, 0, sheet, Object.assign({}, options, {angle: -45}));
           }
         } else {
           var model = faceModel || MT.blockModel(doc.e), names = Object.keys(model.faces), materials = {}, cache = {};
@@ -576,7 +550,13 @@
           if (token !== this.token) return;
           names.forEach(function (n, i) { materials[n] = loaded[i]; });
           this.materials = Array.from(new Set(loaded));
-          this.box(0, 0, 0, 170 * model.width, 170 * model.height, 170 * model.width, materials);
+          var width = 170 * model.width, height = 170 * model.height;
+          if (model.faceSpan) {
+            var span = 170 * model.faceSpan;
+            this.box(0, 0, 0, span, height, span, materials, {only: ['top', 'bottom']});
+            this.box(0, 0, 0, span, height, width, materials, {only: ['front', 'back']});
+            this.box(0, 0, 0, width, height, span, materials, {only: ['left', 'right']});
+          } else this.box(0, 0, 0, width, height, width, materials);
           var rendered = new Set();
           this.materials.forEach(function (material) {
             if (!material.depths || rendered.has(material.doc.id)) return;
@@ -592,7 +572,7 @@
         var ratio = Math.min(170 / m.w, 170 / m.h), w = m.w * ratio, h = m.h * ratio;
         var depth = item ? 6 : 1;
         if (m.depths) depth = Math.max(depth, -Math.min(0, ...m.depths) * w / 16 + 2);
-        this.box(0, 0, 0, w, h, depth, sameMaterial(m), null, ['front', 'back']);
+        this.box(0, 0, 0, w, h, depth, sameMaterial(m), {only: ['front', 'back'], reflect: SHEET_BACK});
         if (item) {
           this.itemEdges(m, w, h, depth);
           if (m.depths) addItemReliefPixels(this, doc, w, h, depth);

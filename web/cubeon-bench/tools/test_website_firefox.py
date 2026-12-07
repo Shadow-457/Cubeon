@@ -81,9 +81,10 @@ SUITE = r"""
       assert($('#edHex').value==='#1357BD','Mobile custom HEX color');snapshot('mobile-color-chooser');
       document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert($('#colorChooser').hidden,'Mobile chooser Escape');
       click('#edDetails');assert(!$('#mpal')&&!$('#spal'),'Palette selection was not removed');
-      const modal=$('#modal .mb').getBoundingClientRect();assert(modal.left>=0&&modal.right<=innerWidth&&modal.top>=0&&modal.bottom<=innerHeight,'Mobile pack details are clipped');
-      snapshot('mobile-pack-details');click('#modal [data-x]');
-      pass('mobile custom color chooser, exact HEX entry, and pack metadata dialog without palette selection');
+      await Promise.all($('#modal').getAnimations().map(animation=>animation.finished));
+      const drawer=$('#modal').getBoundingClientRect();assert(drawer.left>=0&&drawer.right<=innerWidth&&drawer.top>=0&&drawer.bottom<=innerHeight,'Mobile pack details are clipped');
+      snapshot('mobile-pack-details');click('#modal [data-close-drawer]');
+      pass('mobile custom color chooser, exact HEX entry, and pack metadata drawer without palette selection');
     }else{
       click('[data-go="library"]');assert($('#libCount').textContent==='3,964 textures','Library texture count');
       choose('#libCat','entity');assert($('#libCount').textContent==='743 textures','Entity count');
@@ -137,9 +138,13 @@ SUITE = r"""
       assert(water===$('.pv-face-front canvas'),'Animation replaced its drawing surface');
       await open('item/diamond_sword');native('item/diamond_sword');await preview();
       assert(document.querySelectorAll('.pv-item-edge').length>0,'Transparent item needs edge geometry');snapshot('item-preview');
+      $('#pvW').style.transform='rotateY(180deg)';
+      const rear=$('#pvW .pv-face-back'),rearTransform=new DOMMatrix(getComputedStyle(rear).transform),rearBox=rear.getBoundingClientRect();
+      assert(rearTransform.m11>0&&rearTransform.m33<0,'The rear sprite must follow the item outline in model space');
+      assert(document.elementFromPoint(rearBox.x+rearBox.width/2,rearBox.y+rearBox.height/2)===rear,'The rotated item must expose its back face');
       await open('entity/player/wide/steve','skin');native('entity/player/wide/steve');await preview();
       assert(document.querySelectorAll('#pvW .pv-face').length===72,'Skin body and overlay faces');snapshot('skin-preview');
-      pass('full animation PNGs, cropped animated faces, transparent item edges, and real Steve skin');
+      pass('full animation PNGs, cropped animated faces, aligned rear item edges, and real Steve skin');
 
       await open('gui/title/minecraft');native('gui/title/minecraft');$('#edZoom').value=4;$('#edZoom').dispatchEvent(new Event('input'));
       const area=$('#edArea');area.scrollLeft=400;area.scrollTop=200;

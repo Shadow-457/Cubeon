@@ -309,10 +309,24 @@
         var source = model.faces[faceMap[direction]], key = 'cubeon_base_' + direction;
         textures[key] = textureReference(source.id, namespace);
         faces[direction] = {texture: '#' + key, cullface: direction};
+        if (source.uv) {
+          var uv = source.uv;
+          faces[direction].uv = [uv[0], uv[1], uv[0] + uv[2], uv[1] + uv[3]];
+        }
         if (source.tint) faces[direction].tintindex = 0;
       });
       var inset = (16 - 16 * model.width) / 2, top = 16 * model.height;
-      modelJson = {textures: textures, elements: [{from: [inset, 0, inset], to: [16 - inset, top, 16 - inset], faces: faces}]};
+      var elements = [{from: [inset, 0, inset], to: [16 - inset, top, 16 - inset], faces: faces}];
+      if (model.faceSpan) {
+        Object.values(faces).forEach(function (face) { face.uv = [0, 0, 16, 16]; });
+        ['north', 'south', 'west', 'east'].forEach(function (direction) { delete faces[direction].cullface; });
+        elements = [
+          {from: [0, 0, 0], to: [16, top, 16], faces: {up: faces.up, down: faces.down}},
+          {from: [0, 0, inset], to: [16, top, 16 - inset], faces: {north: faces.north, south: faces.south}},
+          {from: [inset, 0, 0], to: [16 - inset, top, 16], faces: {west: faces.west, east: faces.east}}
+        ];
+      }
+      modelJson = {textures: textures, elements: elements};
       var overlays = ['north', 'south', 'west', 'east'].map(function (direction) {
         var source = model.faces[{north: 'back', south: 'front', west: 'left', east: 'right'}[direction]];
         return {direction: direction, source: source && source.overlay};
@@ -382,7 +396,7 @@
       return false;
     }
     var edgeNames = {
-      top: {'x-': 'west', 'x+': 'east', 'y-': 'south', 'y+': 'north'},
+      top: {'x-': 'west', 'x+': 'east', 'y-': 'north', 'y+': 'south'},
       bottom: {'x-': 'west', 'x+': 'east', 'y-': 'south', 'y+': 'north'},
       front: {'x-': 'west', 'x+': 'east', 'y-': 'up', 'y+': 'down'},
       back: {'x-': 'east', 'x+': 'west', 'y-': 'up', 'y+': 'down'},
@@ -399,7 +413,9 @@
       return true;
     }
     rectangles.forEach(function (item) {
-      var r = item.rect, x = r.x, y = r.y, direction = {top: 'up', bottom: 'down', front: 'south', back: 'north', left: 'west', right: 'east'}[item.surface];
+      var r = MT.clipFaceRect(model.faces[item.surface], item.rect);
+      if (!r) return;
+      var x = r.x, y = r.y, direction = {top: 'up', bottom: 'down', front: 'south', back: 'north', left: 'west', right: 'east'}[item.surface];
       var uv = [x, y, x + r.w, y + r.h], makeFace = function (coordinates) { return {texture: '#' + item.alias, uv: coordinates}; };
       var faces = {}; faces[direction] = makeFace(uv);
       ['x-', 'x+', 'y-', 'y+'].forEach(function (edge) {
@@ -408,30 +424,15 @@
           edge === 'y-' ? [x, y, x + r.w, y + 1] : [x, y + r.h - 1, x + r.w, y + r.h];
         faces[edgeNames[item.surface][edge]] = makeFace(edgeUv);
       });
-      var inset = (16 - 16 * model.width) / 2, top = 16 * model.height;
-      var x0 = inset + x * model.width, x1 = inset + (x + r.w) * model.width;
-      var z0 = inset + 16 - (y + r.h) * model.width, z1 = inset + 16 - y * model.width;
-      var sideZ0 = inset + x * model.width, sideZ1 = inset + (x + r.w) * model.width;
-      var topY = top - y * model.height, bottomY = top - (y + r.h) * model.height, base = r.base, depth = item.depth, from, to;
-      if (item.surface === 'top') {
-        from = [x0, top + base, z0]; to = [x1, top + base + depth, z1];
-      } else if (item.surface === 'bottom') {
-        from = [x0, -base - depth, z0]; to = [x1, -base, z1];
-      } else if (item.surface === 'front') {
-        from = [x0, bottomY, 16 - inset + base]; to = [x1, topY, 16 - inset + base + depth];
-      } else if (item.surface === 'back') {
-        from = [16 - x1, bottomY, inset - base - depth]; to = [16 - x0, topY, inset - base];
-      } else if (item.surface === 'left') {
-        from = [inset - base - depth, bottomY, sideZ0]; to = [inset - base, topY, sideZ1];
-      } else {
-        from = [16 - inset + base, bottomY, 16 - sideZ1]; to = [16 - inset + base + depth, topY, 16 - sideZ0];
-      }
+      var bounds = MT.blockFaceBounds(model, item.surface, r, r.base, r.base + item.depth);
+      var from = bounds[0], to = bounds[1];
       modelJson.elements.push({from: from, to: to, faces: faces});
     });
-    recessed.forEach(function(rect){
-      var x=rect.x,y=rect.y,depth=-rect.depth,uv=[x,y,x+rect.w,y+rect.h];
+    recessed.forEach(function(source){
       surfaces.forEach(function(surface){
-        var direction={top:'up',bottom:'down',front:'south',back:'north',left:'west',right:'east'}[surface];
+        var rect=MT.clipFaceRect(model.faces[surface],source);
+        if(!rect)return;
+        var x=rect.x,y=rect.y,depth=-rect.depth,uv=[x,y,x+rect.w,y+rect.h];
         var floor={top:'down',bottom:'up',front:'north',back:'south',left:'east',right:'west'}[surface];
         var faces={};faces[floor]={texture:'#cubeon_relief_0',uv:uv};
         var wallUv={'x-':[x,y,x+1,y+rect.h],'x+':[x+rect.w-1,y,x+rect.w,y+rect.h],
@@ -445,17 +446,7 @@
           }
           if(visible)faces[edgeNames[surface][edge]]={texture:'#cubeon_relief_0',uv:wallUv[edge]};
         });
-        var inset=(16-16*model.width)/2,top=16*model.height;
-        var x0=inset+x*model.width,x1=inset+(x+rect.w)*model.width;
-        var z0=inset+16-(y+rect.h)*model.width,z1=inset+16-y*model.width;
-        var sideZ0=inset+x*model.width,sideZ1=inset+(x+rect.w)*model.width;
-        var topY=top-y*model.height,bottomY=top-(y+rect.h)*model.height,from,to;
-        if(surface==='top'){from=[x0,top-depth,z0];to=[x1,top,z1]}
-        else if(surface==='bottom'){from=[x0,0,z0];to=[x1,depth,z1]}
-        else if(surface==='front'){from=[x0,bottomY,16-inset-depth];to=[x1,topY,16-inset]}
-        else if(surface==='back'){from=[16-x1,bottomY,inset];to=[16-x0,topY,inset+depth]}
-        else if(surface==='left'){from=[inset,bottomY,sideZ0];to=[inset+depth,topY,sideZ1]}
-        else{from=[16-inset-depth,bottomY,16-sideZ1];to=[16-inset,topY,16-sideZ0]}
+        var bounds=MT.blockFaceBounds(model,surface,rect,-depth,0),from=bounds[0],to=bounds[1];
         modelJson.elements.push({from:from,to:to,faces:faces});
       });
     });

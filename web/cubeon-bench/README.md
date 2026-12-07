@@ -44,10 +44,12 @@ or HTTPS provides the complete IndexedDB storage and app installation workflow.
 
 ## Editing and projects
 
-Home's first-project area starts a skin or texture pack. Projects support
+Choose **New project** on Home to open the project sidebar and start a skin or
+texture pack. Projects support
 renaming, duplication, favorites, search, sorting, and export. Deleted projects
-stay in **Settings → Trash** until permanently removed. Pack details include
-description, creator, version, Minecraft compatibility, and an optional PNG icon.
+stay in **Settings → Trash** until permanently removed. **Pack details** opens
+the same sidebar to edit the description, creator, version, Minecraft
+compatibility, and an optional PNG icon.
 
 The library contains 3,964 original Minecraft PNGs with native proportions,
 transparency, and animation sheets. New packs support original, 2×, and 4× scale;
@@ -64,8 +66,9 @@ On supported 3D textures, set a layer's **3D depth** to raise its pixels.
 Previously saved per-pixel cuts and recesses continue to appear in the preview
 and resource-pack export. Click a block face in Preview to edit its mapped
 texture; relief and recess walls appear on every matching block face.
-The canvas opens fitted to its available space. Its footer puts **Fit**, zoom,
-and Help within reach. **Canvas settings** contains grid and Hand panning.
+The canvas opens fitted to its available space. Its footer contains **Fit**,
+zoom, **Grid**, **Hand** panning, and **Help**. For skin projects, use **Skin guide**
+in the right sidebar to outline the head, body, and limbs.
 Manual zoom stays put;
 Fit follows window/sidebar changes. Tool guidance explains what to do next.
 **Colors in this texture** offers reusable source colors with exact alpha.
@@ -156,7 +159,7 @@ may need one hard refresh. Hosted updates wait for **Save and update**.
 
 ## Shortcuts
 
-Open **F1** or **?** for the searchable, grouped shortcut guide. Ctrl below
+Press **F1** or **?** to open the searchable **Keyboard shortcuts** sidebar. Ctrl below
 also supports ⌘ on Mac. Click a frame to use frame commands; click the canvas
 to use pixel commands. Text fields keep their normal typing and clipboard keys.
 
@@ -169,10 +172,13 @@ to use pixel commands. Text fields keep their normal typing and clipboard keys.
 | Export project / texture PNG | Ctrl Shift E / Ctrl Alt E |
 | Search textures | Ctrl F |
 | Previous / next tab; close texture tab | Alt ← / →; Shift W |
+| Previous / next texture page | `,` / `.` |
 | Canvas / 3D preview | P |
-| Draw / erase / fill / pick | B / E / G / I |
-| Line / rectangle / ellipse / select | L / R / O / M |
+| Draw / erase / fill / select | 1 / 2 / 3 / 4 or B / E / G / M |
+| Pick color / line / rectangle / ellipse | 5 / 6 / 7 / 8 or I / L / R / O |
 | Lighten / darken / color picker | U / D / C |
+| Mirror left–right / top–bottom | Shift X / Shift Y |
+| Add layer | Shift N |
 | Temporary color pick / filled shape | Alt + click / hold Shift while drawing |
 | Select all / deselect pixels | Ctrl A / Ctrl Shift A or Escape |
 | Copy / cut / paste pixels | Ctrl C / X / V on canvas |
