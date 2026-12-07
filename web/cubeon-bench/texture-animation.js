@@ -125,15 +125,25 @@
     }
     return null;
   }
+  function transformPixels(source, target, width, height, kind, channels) {
+    if (kind === 'clear') return;
+    var w = kind === 'rot' ? height : width, h = kind === 'rot' ? width : height;
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var sx = kind === 'fh' ? width - 1 - x : kind === 'rot' ? y : x;
+      var sy = kind === 'fv' ? height - 1 - y : kind === 'rot' ? height - 1 - x : y;
+      var from = (sy * width + sx) * channels, to = (y * w + x) * channels;
+      target.set(source.subarray(from, from + channels), to);
+    }
+  }
   function transform(image, kind) {
     var w = kind === 'rot' ? image.height : image.width, h = kind === 'rot' ? image.width : image.height;
-    var result = new ImageData(w, h), sw = image.width, sh = image.height;
-    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
-      if (kind === 'clear') continue;
-      var sx = kind === 'fh' ? sw - 1 - x : kind === 'rot' ? y : x;
-      var sy = kind === 'fv' ? sh - 1 - y : kind === 'rot' ? sh - 1 - x : y;
-      var start = (sy * sw + sx) * 4; result.data.set(image.data.subarray(start, start + 4), (y * w + x) * 4);
-    }
+    var result = new ImageData(w, h);
+    transformPixels(image.data, result.data, image.width, image.height, kind, 4);
+    return result;
+  }
+  function transformDepthMap(map, kind) {
+    var result = new Uint8Array(256);
+    transformPixels(map, result, 16, 16, kind, 1);
     return result;
   }
   function transformAnimation(doc, kind) {
@@ -160,5 +170,5 @@
   }
   window.TextureAnimation = {copy: copy, hasOverride: hasOverride, effectiveEntry: effectiveEntry, supported: supported,
     layout: layout, frameRect: frameRect, physicalRect: physicalRect, crop: crop, copyFrame: copyFrame, change: change,
-    transformAnimation: transformAnimation, paintFrame: paintFrame};
+    transformAnimation: transformAnimation, transformDepthMap: transformDepthMap, paintFrame: paintFrame};
 })();

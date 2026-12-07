@@ -36,6 +36,18 @@ def preview_pixel(page, x=0, y=0, face=None):
     }''', {'x': x, 'y': y, 'face': face})
 
 
+def relief_preview_pixel(page, x=0, y=0, face='top'):
+    return page.evaluate('''async p=>{
+      const face=document.querySelector('.pv-face-'+p.face+'[data-relief-pixel]');
+      const match=face&&/url\\(["']?(.*?)["']?\\)/.exec(getComputedStyle(face).backgroundImage);
+      if(!match)throw new Error('3D relief texture is missing');
+      const image=new Image();image.src=match[1];await image.decode();
+      const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+      const context=canvas.getContext('2d');context.drawImage(image,0,0);
+      return Array.from(context.getImageData(p.x,p.y,1,1).data);
+    }''', {'x': x, 'y': y, 'face': face})
+
+
 def draw(page, start, end=None, shift=False):
     page.locator('#ec').evaluate('''(cv,o)=>{
       const r=cv.getBoundingClientRect(), point=p=>({button:0,pointerId:17,bubbles:true,shiftKey:o.shift,
@@ -93,59 +105,111 @@ def choose_tool(page, name):
 
 
 def run(browser, url, artifacts):
-    context = browser.new_context(viewport={'width': 1440, 'height': 900}, accept_downloads=True)
+    context = browser.new_context(viewport={'width': 1440, 'height': 900}, color_scheme='light', accept_downloads=True)
     context.route('https://fonts.googleapis.com/**', lambda route: route.fulfill(status=200, content_type='text/css', body=''))
     page = context.new_page()
+    cdp = context.new_cdp_session(page)
+    # Exercise current preview assets instead of a stale waiting service-worker cache.
+    cdp.send('Network.setBypassServiceWorker', {'bypass': True})
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.goto(url, wait_until='domcontentloaded', timeout=15000)
     page.wait_for_function('window.CB && window.Ed && window.Workspace')
+    assert page.locator('#guest').evaluate('e=>getComputedStyle(e).borderRadius') == '0px'
     page.evaluate('async()=>{await CB.ready;CB.D.set.calm=true;await enterApp({name:"Builder"})}')
     page.locator('#app.on').wait_for()
     page.wait_for_function('navigator.serviceWorker.controller && document.querySelector("#connectionBadge").dataset.ready==="true"', timeout=30000)
     page.screenshot(path=str(artifacts / 'before-home.png'))
+    assert page.get_by_role('heading', name='Your workshop').is_visible()
     assert page.locator('#home-grid .first-project').count()==1
     assert page.locator('#home-grid .pc.add').count()==0
     assert page.locator('#home-lib').count()==0
     home_radii = page.evaluate('''()=>{
       const radius=selector=>getComputedStyle(document.querySelector(selector)).borderRadius;
-      return [radius('#v-home .hero'),radius('#v-home .first-project'),radius('#v-home .card'),radius('#app .nvb'),radius('#app .usr')];
+      return [radius('.home-empty'),radius('#v-home .first-project'),radius('#streak'),radius('#app .nvb'),radius('#app .usr'),radius('#app .usr .av')];
     }''')
-    assert home_radii == ['3px','3px','3px','3px','3px'], home_radii
+    assert home_radii == ['0px'] * 6, home_radii
     sidebar_spacing = page.evaluate('''()=>{
       const style=selector=>getComputedStyle(document.querySelector(selector));
-      return [style('.sb').paddingTop,style('.sb').rowGap,style('.sbb').paddingLeft,
-        style('.workspace-label').paddingLeft,style('.workspace-label').marginTop,
-        style('.workspace-label').marginBottom];
+      return [style('.sb').paddingTop,style('.sb').rowGap,style('.sbb').paddingLeft];
     }''')
-    assert sidebar_spacing == ['24px','16px','8px','8px','0px','0px'], sidebar_spacing
+    assert sidebar_spacing == ['24px','24px','8px'], sidebar_spacing
     home_padding = page.evaluate('''()=>{
       const padding=selector=>{
         const style=getComputedStyle(document.querySelector(selector));
         return [style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft];
       };
-      return [padding('#v-home .hero .hl'),padding('#v-home .hero .hr'),padding('#v-home .card'),padding('#v-home .first-project')];
+      return [padding('.home-empty'),padding('#streak')];
     }''')
-    assert home_padding == [
-      ['24px','24px','24px','24px'],
-      ['24px','24px','24px','24px'],
-      ['24px','24px','24px','24px'],
-      ['20px','24px','20px','24px']
-    ], home_padding
+    assert home_padding == [['24px','24px','24px','24px']] * 2, home_padding
     page.set_viewport_size({'width': 390, 'height': 844})
+    mobile_sidebar_radii = page.evaluate('''()=>{
+      const radius=selector=>getComputedStyle(document.querySelector(selector)).borderRadius;
+      return [radius('#app .nvb'),radius('#app .usr'),radius('#app .usr .av')];
+    }''')
+    assert mobile_sidebar_radii == ['0px','0px','0px'], mobile_sidebar_radii
     mobile_home_padding = page.evaluate('''()=>{
       const style=getComputedStyle(document.querySelector('#v-home .card'));
       return [style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft];
     }''')
     assert mobile_home_padding == ['20px','20px','20px','20px'], mobile_home_padding
+    assert page.locator('#app [data-new]:visible').count() == 1
+    assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+    nav_motion = page.locator('.nv').evaluate('''nav=>{
+      CB.D.set.calm=false;
+      CB.renderAll();
+      const indicator=nav.querySelector('.nav-indicator');
+      const buttons=[...nav.querySelectorAll('.nvb')];
+      const widths=buttons.map(button=>button.getBoundingClientRect().width);
+      const settings=nav.querySelector('[data-go="settings"]');
+      settings.click();
+      const result={
+        transitions:indicator.getAnimations().map(animation=>animation.transitionProperty),
+        stableButtons:buttons.every((button,index)=>button.getBoundingClientRect().width===widths[index]),
+        accentMovesWithFill:getComputedStyle(indicator).boxShadow!=='none' &&
+          getComputedStyle(settings).boxShadow==='none'
+      };
+      CB.D.set.calm=true;
+      CB.go('home');
+      return result;
+    }''')
+    assert nav_motion == {'transitions': ['transform'], 'stableButtons': True, 'accentMovesWithFill': True}, nav_motion
     page.set_viewport_size({'width': 1440, 'height': 900})
+    light_background = page.locator('body').evaluate('e=>getComputedStyle(e).backgroundColor')
+    page.locator('#tTop').click()
+    page.evaluate('async()=>{await CB.save();await LocalStore.flush()}')
+    page.reload(wait_until='domcontentloaded')
+    page.locator('#app.on').wait_for()
+    assert page.locator('html').get_attribute('data-theme') == 'dark'
+    assert page.locator('body').evaluate('e=>getComputedStyle(e).backgroundColor') != light_background
+    page.screenshot(path=str(artifacts / 'dark-home.png'))
     page.locator('#home-grid .first-project').click()
+    assert page.evaluate('''()=>{
+      const style=selector=>getComputedStyle(document.querySelector(selector));
+      return style('.mb').padding === style('#streak').padding &&
+        ['.mb','#mn','#mcreate','#mminecraft'].every(selector=>style(selector).borderRadius === '0px');
+    }''')
     page.locator('#mn').fill('Workshop pack')
     page.locator('#mcreate').click()
     page.wait_for_function('document.querySelector("#edArea").style.display!=="none" && document.querySelector("#edName").textContent==="Workshop pack"')
     pack_id = page.evaluate('CB.D.projects[0].id')
     page.wait_for_function('document.querySelector("#ec").getBoundingClientRect().height <= document.querySelector("#edArea").clientHeight-64')
     page.screenshot(path=str(artifacts / 'before-editor.png'))
+    for width in (320, 390, 950):
+        page.set_viewport_size({'width': width, 'height': 844})
+        assert page.evaluate('''()=>{
+          const header=document.querySelector('.edt'),footer=document.querySelector('.canvas-footer');
+          const dock=document.querySelector('#edTools').getBoundingClientRect();
+          const area=document.querySelector('#edArea').getBoundingClientRect();
+          const fit=document.querySelector('#edFit').getBoundingClientRect();
+          return header.scrollWidth<=header.clientWidth && footer.scrollWidth<=footer.clientWidth &&
+            dock.right<=area.left && fit.right<=footer.getBoundingClientRect().right;
+        }'''), width
+        if width == 390:
+            page.screenshot(path=str(artifacts / 'dark-editor-mobile.png'))
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    page.wait_for_function('document.querySelector("#ec").getBoundingClientRect().width >= 400')
+    print('PASS: workspace theme survives reload, one Home create action, and editor controls fit narrow viewports', flush=True)
     assert not page.locator('#et').is_hidden()
     raw = pixel(page)
     assert page.locator('#ec').bounding_box()['width'] >= 400
@@ -223,6 +287,8 @@ def run(browser, url, artifacts):
         page.keyboard.press('ArrowLeft')
     assert page.evaluate('CB.D.set.editorLeft === 460 && CB.D.set.editorRight === 460')
     page.locator('#edBack').click()
+    assert page.locator('#homeNew').is_visible() and page.locator('#homeAll').is_visible()
+    assert page.locator('#home-grid .pc.add').count() == 0
     page.set_viewport_size({'width': 950, 'height': 900})
     page.evaluate('id=>Ed.open(CB.find(id))', pack_id)
     page.wait_for_function('document.querySelector("#edArea").style.display!=="none"')
@@ -302,9 +368,18 @@ def run(browser, url, artifacts):
     draw(page, [0, 0])
     composite_pixel = pixel(page)
     assert composite_pixel == [17, 170, 238, 255]
+    page.locator('[data-layer-opacity]').first.evaluate('''el=>{
+      el.value='50';
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+    }''')
+    page.wait_for_timeout(100)
+    composite_pixel = pixel(page)
     page.locator('#edTabs [data-id="preview"]').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-texture]")')
     assert preview_pixel(page) == composite_pixel
+    relief_pixel = relief_preview_pixel(page)
+    assert relief_pixel == composite_pixel, (relief_pixel, composite_pixel)
     page.locator('[data-layer-visibility]').first.click()
     page.wait_for_timeout(100)
     assert preview_pixel(page) == base_pixel
@@ -312,6 +387,9 @@ def run(browser, url, artifacts):
     page.wait_for_timeout(100)
     assert preview_pixel(page) == composite_pixel
     assert page.locator('.pv-face[data-relief-pixel]').count() >= 5
+    top_relief_size = page.locator('.pv-face-top[data-relief-pixel]').first.evaluate(
+        'e=>[parseFloat(getComputedStyle(e).width),parseFloat(getComputedStyle(e).height)]')
+    assert min(top_relief_size) > 170 / 16, top_relief_size
     assert page.evaluate('(id)=>{const p=CB.find(id);return p.textureLayers["block/stone"].layers.length===2&&p.textureLayers["block/stone"].layers.some(l=>l.name==="Blue overlay")}', pack_id)
     relief_export = page.evaluate('''async id=>{
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
@@ -328,9 +406,11 @@ def run(browser, url, artifacts):
     page.locator('#layerAdd').click()
     assert page.locator('[data-layer-depth]').first.input_value() == '1'
     choose_color(page, '#F04488')
+    page.locator('#edSize [data-v="1"]').click()
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
     grass_pixel = pixel(page, 1, 1)
+    assert grass_pixel == [240, 68, 136, 255], grass_pixel
     page.locator('#edTabs [data-id="preview"]').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-texture]")')
     assert page.locator('.pv-face[data-relief-pixel]').count() >= 5
@@ -364,6 +444,7 @@ def run(browser, url, artifacts):
     page.locator('#layerAdd').click()
     assert page.locator('[data-layer-depth]').first.input_value() == '1'
     choose_color(page, '#F04488')
+    page.locator('#edSize [data-v="1"]').click()
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
     page.locator('#edTabs [data-id="preview"]').click()
@@ -371,7 +452,10 @@ def run(browser, url, artifacts):
     side_preview_faces = page.locator('.pv-face[data-relief-pixel]').evaluate_all(
         'faces=>Array.from(new Set(faces.map(face=>Array.from(face.classList).find(name=>name.startsWith("pv-face-")))))')
     assert {'pv-face-front', 'pv-face-back', 'pv-face-left', 'pv-face-right'} <= set(side_preview_faces)
+    side_relief_center_y = page.locator('.pv-face-front[data-relief-pixel]').first.evaluate(
+        'e=>new DOMMatrix(getComputedStyle(e).transform).m42')
     page.screenshot(path=str(artifacts / 'grass-block-side-relief-preview.png'))
+    assert abs(side_relief_center_y - (-85 + 1.5 * 170 / 16)) < .01, side_relief_center_y
     side_export = page.evaluate('''async id=>{
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
       const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/grass_block.json']));
@@ -611,6 +695,7 @@ def run(browser, url, artifacts):
 
     # Restart the app while completely offline and open a texture never requested.
     page.evaluate('async()=>{await CB.save();await LocalStore.flush()}')
+    cdp.send('Network.setBypassServiceWorker', {'bypass': False})
     context.set_offline(True)
     page.reload(wait_until='domcontentloaded')
     page.wait_for_function('window.CB && window.Ed && document.querySelector("#app").classList.contains("on")')
@@ -657,7 +742,7 @@ def run(browser, url, artifacts):
       const radius=selector=>getComputedStyle(document.querySelector(selector)).borderRadius;
       return [radius('.ed [data-t="pencil"]'),radius('.ed #edExport'),radius('.ed .tab'),radius('.ed .tool-dock .tool-group')];
     }''')
-    assert editor_radii == ['0px','3px','3px','3px'], editor_radii
+    assert editor_radii == ['0px'] * 4, editor_radii
     texture(page, 'block/oak_door_bottom')
     assert page.locator('[data-layer-depth]').count() > 0
     assert page.evaluate('id=>!MinecraftTextures.reliefModel(MinecraftTextures.resolve(id))', 'block/oak_door_bottom')
@@ -668,18 +753,18 @@ def run(browser, url, artifacts):
     page.locator('#edTabs [data-id="preview"]').click()
     page.wait_for_function('document.querySelector("#pvW .pv-face[data-relief-pixel]")')
     print('PASS: static item depth exports on both sides; special block textures show depth in the 3D preview', flush=True)
-    page.evaluate('()=>document.documentElement.setAttribute("data-theme","dark")')
+    assert page.locator('html').get_attribute('data-theme') == 'dark'
     page.wait_for_function('getComputedStyle(document.querySelector("#edWrap")).backgroundColor==="rgb(32, 38, 33)"')
     page.screenshot(path=str(artifacts / 'dark-editor.png'))
     print('PASS: pinned 3D preview with overflowing tabs, unique daily texture count, dark transparency checkerboard', flush=True)
     page.locator('#edBack').click()
     project_card_radius = page.locator('#v-home .pc').first.evaluate('e=>getComputedStyle(e).borderRadius')
-    assert project_card_radius == '3px', project_card_radius
+    assert project_card_radius == '0px', project_card_radius
     project_card_padding = page.locator('#v-home .pi').first.evaluate('''e=>{
       const style=getComputedStyle(e);
       return [style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft];
     }''')
-    assert project_card_padding == ['16px','24px','16px','24px'], project_card_padding
+    assert project_card_padding == ['12px','16px','12px','16px'], project_card_padding
     page.locator('[data-go="settings"]').first.click()
     page.set_viewport_size({'width': 390, 'height': 844})
     page.locator('[data-settings="profile"]').click()

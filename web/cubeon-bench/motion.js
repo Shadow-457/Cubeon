@@ -19,18 +19,19 @@
       animate(child, [{opacity: 0, transform: 'translateY(6px)'}, {opacity: 1, transform: 'translateY(0)'}], {delay: i * 12, fill: 'backwards', duration: 280});
     });
   }
-  function nav() {
+  function nav(slide) {
     var host = document.querySelector('.nv'), active = host && host.querySelector('[aria-current="page"]');
     if (!active || !host.getClientRects().length) return;
     var indicator = host.querySelector('.nav-indicator');
+    var shouldSlide = Boolean(slide && indicator);
     if (!indicator) {
       indicator = document.createElement('span'); indicator.className = 'nav-indicator'; indicator.setAttribute('aria-hidden', 'true'); host.prepend(indicator);
     }
     var origin = host.getBoundingClientRect(), box = active.getBoundingClientRect();
+    indicator.classList.toggle('sliding', shouldSlide);
     indicator.style.width = box.width + 'px'; indicator.style.height = box.height + 'px';
     indicator.style.transform = 'translate3d(' + (box.left - origin.left) + 'px,' + (box.top - origin.top) + 'px,0)';
     host.classList.add('has-indicator');
-    requestAnimationFrame(function () { indicator.classList.add('ready'); });
   }
   function editor(host) {
     animate(host, [{opacity: 0}, {opacity: 1}], {duration: 160});
@@ -72,7 +73,7 @@
     running.forEach(function (animation) { animation.cancel(); });
     panels.forEach(function (state, element) { element.hidden = !state.visible; state.animation = null; });
   }
-  window.addEventListener('resize', nav, {passive: true});
+  window.addEventListener('resize', function () { nav(false); }, {passive: true});
   preference.addEventListener('change', function () {
     sync();
     if (window.bench) window.bench.setReduced(reduced());

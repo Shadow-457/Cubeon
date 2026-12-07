@@ -95,9 +95,9 @@
     function region(){return target.animated&&$('importScope').value==='frame'?target.frame:{w:target.w,h:target.h};}
     function size(){var r=region(),value=$('importResolution').value;return value==='current'?{w:r.w,h:r.h}:value==='source'&&oriented?{w:oriented.width,h:oriented.height}:{w:Number(value),h:Math.max(1,Math.round(Number(value)*r.h/r.w))};}
     function resolutions(){
-      var r=region(),locked=target.animated||target.skin;
+      var r=region(),locked=target.animated||target.skin||!!target.sizeLock;
       $('importResolution').innerHTML='<option value="current">'+r.w+' × '+r.h+' · Current</option>'+(locked?'':[16,32,64,128,256,512,1024].filter(function(w){return w!==r.w&&Math.round(w*r.h/r.w)>=1&&w*Math.round(w*r.h/r.w)<=MAX_PIXELS;}).map(function(w){return '<option value="'+w+'">'+w+' × '+Math.round(w*r.h/r.w)+'</option>';}).join('')+'<option value="source">Image size</option>');
-      $('importResolution').disabled=locked;$('importResolutionHint').textContent=target.skin?'Minecraft skins keep their 64 × 64 layout.':target.animated?'Frame size stays fixed to preserve the animation.':'Keep the current size for a drop-in replacement.';
+      $('importResolution').disabled=locked;$('importResolutionHint').textContent=target.skin?'Minecraft skins keep their 64 × 64 layout.':target.animated?'Frame size stays fixed to preserve the animation.':target.sizeLock||'Keep the current size for a drop-in replacement.';
     }
     $('importDestination').textContent=target.name;$('importDestinationMeta').textContent=target.path;
     $('importTintRow').hidden=$('importTintHint').hidden=!target.tintColor;$('importTint').checked=!!target.viewTint;

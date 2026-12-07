@@ -7,6 +7,7 @@
   /* ---------- state ---------- */
   var E={p:null,catalog:MT,loading:false,docs:{},pending:{},open:[],cur:null,last:null,doc:null,faceModel:null,tool:'pencil',color:'#7AC24A',alpha:100,size:1,mx:false,my:false,zoom:16,grid:true,uv:true,cat:'',q:'',page:0,res:[],ri:0,lb:0};
   var BC={},hover=null,drag=null,activeToken=0,clipboard=null;
+  var thumbnailStates=new WeakMap(), TEXTURES_PER_PAGE=24;
   var panning=null,lastTool=null,PALETTE_PAGE=16,frameClipboard=null,spaceHand=null;
   var TOOL_HELP={pencil:['Draw','Drag on the canvas to draw.'],eraser:['Erase','Drag to erase pixels.'],fill:['Fill','Click to fill connected pixels of the same color.'],pick:['Pick','Click a pixel to reuse its color.'],line:['Line','Drag to draw a line.'],rect:['Rectangle','Drag an outline. Hold Shift to fill it.'],ellipse:['Ellipse','Drag an oval. Hold Shift to fill it.'],select:['Select','Drag to select pixels, then copy or clear.'],light:['Lighten','Drag to make pixels lighter.'],dark:['Darken','Drag to make pixels darker.']};
   var ec=$('#ec'),eo=$('#eo'),ectx=ec.getContext('2d'),octx=eo.getContext('2d'),wrap=$('#edWrap'),tintCanvas=document.createElement('canvas');
@@ -72,13 +73,13 @@
     var x=Math.max(r.x,s.x),y=Math.max(r.y,s.y);return {x:x,y:y,w:Math.max(0,Math.min(r.x+r.w,s.x+s.w)-x),h:Math.max(0,Math.min(r.y+r.h,s.y+s.h)-y)};
   }
   function base(e,w,h){
-    var key=(e.url||e.src)+':'+w+':'+h;
-    if(!BC[key])BC[key]=MT.load(e).then(function(img){
+    var cache=BC,key=(e.url||e.src)+':'+w+':'+h;
+    if(!cache[key])cache[key]=MT.load(e).then(function(img){
       var cv=document.createElement('canvas');cv.width=w;cv.height=h;
       var ctx=cv.getContext('2d');ctx.imageSmoothingEnabled=false;ctx.drawImage(img,0,0,w,h);
       return ctx.getImageData(0,0,w,h);
-    });
-    return BC[key];
+    }).catch(function(error){delete cache[key];throw error;});
+    return cache[key];
   }
   function dec(edit,project){return codec.decode(edit,project)}
   async function getDoc(id){
@@ -95,7 +96,7 @@
       var doc={id:id,source:e,e:e,w:data.width,h:data.height,data:data,animationOverride:override,
         frame:view&&Number.isInteger(view.frame)?view.frame:0,frameView:view?!!view.frames:!!(override!==undefined?override:e.animation),
         undo:[],redo:[],cv:cv,ctx:ctx,zoom:0,panX:0,panY:0,fitMode:true,version:0,used:performance.now()};
-      var stack=loadLayers(project,id,data);doc.layers=stack.layers;doc.activeLayerId=stack.activeLayerId;doc.data=composite(doc);
+      var stack=loadLayers(project,id,data);doc.layers=stack.layers;doc.activeLayerId=stack.activeLayerId;doc.data=composite(doc);ctx.putImageData(doc.data,0,0);
       doc.viewTint=project.tintView&&Object.prototype.hasOwnProperty.call(project.tintView,id)?!!project.tintView[id]:D.set.naturalColors!==false;
       doc.committed=codec.encode(doc.data);doc.committedAnimation=JSON.stringify(override);refreshEntry(doc);return docs[id]=doc;
     })();
@@ -108,14 +109,23 @@
   }
   function drawEnt(cv,e){
     if(!e)return;
-    var doc=E.docs[e.id],edit=E.p.edits[e.id],source;
-    if(doc){doc.ctx.putImageData(doc.data,0,0);source=doc.cv}
-    else if(edit){
-      var data=dec(edit,E.p);source=document.createElement('canvas');source.width=data.width;source.height=data.height;
-      source.getContext('2d').putImageData(data,0,0);
-    }
-    if(source)e=TA.effectiveEntry(e,doc?doc.animationOverride:TA.hasOverride(E.p,e.id)?E.p.animations[e.id]:undefined,source.width,source.height);
-    MT.draw(cv,Object.assign({},e,{viewTint:doc?doc.viewTint:E.p.tintView&&E.p.tintView[e.id]!==undefined?E.p.tintView[e.id]:D.set.naturalColors!==false}),source);
+    var doc=E.docs[e.id],edit=E.p.edits[e.id],asset=e.url||e.src;
+    var viewTint=doc?doc.viewTint:E.p.tintView&&E.p.tintView[e.id]!==undefined?E.p.tintView[e.id]:D.set.naturalColors!==false;
+    var animation=doc?doc.animationOverride:TA.hasOverride(E.p,e.id)?E.p.animations[e.id]:undefined;
+    var state=thumbnailStates.get(cv),version=doc&&doc.version;
+    if(state&&state.asset===asset&&state.doc===doc&&state.version===version&&state.edit===edit&&
+      state.animation===animation&&state.viewTint===viewTint&&cv.dataset.textureState!=='error')return;
+    thumbnailStates.set(cv,{asset:asset,doc:doc,version:version,edit:edit,animation:animation,viewTint:viewTint});
+    try{
+      var source=doc&&doc.cv;
+      if(!source&&edit){
+        var data=dec(edit,E.p);
+        source=document.createElement('canvas');source.width=data.width;source.height=data.height;
+        source.getContext('2d').putImageData(data,0,0);
+      }
+      if(source)e=TA.effectiveEntry(e,animation,source.width,source.height);
+      MT.draw(cv,Object.assign({},e,{viewTint:viewTint}),source);
+    }catch(error){cv.dataset.textureState='error';cv.title=error.message;}
   }
 
   /* ---------- pixels & tools ---------- */
@@ -216,7 +226,15 @@
       if(token!==activeToken||E.doc!==d)return;
       pushUndo(d);d.layers=[makeLayer('Base',original,'base')];d.activeLayerId='base';d.selection=null;d.animationOverride=undefined;d.frame=0;d.frameView=false;redraw();setZoom(fitZoom(d),true);commit(d);return;
     }
-    try{var result=TA.transformAnimation(d,kind),layerResults=d.layers.map(function(layer){return TA.transformAnimation(Object.assign({},d,{data:layer.data}),kind).data});pushUndo(d);applyAnimationChange(d,result,layerResults)}catch(error){CB.toast(error.message)}
+    try{
+      var result=TA.transformAnimation(d,kind),layerResults=d.layers.map(function(layer){return TA.transformAnimation(Object.assign({},d,{data:layer.data}),kind).data});
+      pushUndo(d);
+      if(!d.layout&&d.w===16&&d.h===16)d.layers.forEach(function(layer){
+        layer.depthMap=TA.transformDepthMap(layer.depthMap,kind);
+        layer.recessMap=TA.transformDepthMap(layer.recessMap,kind);
+      });
+      applyAnimationChange(d,result,layerResults);
+    }catch(error){CB.toast(error.message)}
   }
   function applyAnimationChange(d,result,layerResults){
     d.selection=null;
@@ -385,25 +403,52 @@
   }
 
   /* ---------- left list ---------- */
-  function list(){var q=E.q.trim().toLowerCase();return ents().filter(function(e){return MT.within(e,E.cat)&&MT.matches(e,q)})}
-  function pageSize(){var g=$('#edGrid'),h=g.clientHeight,w=g.clientWidth;if(!h||!w)return 12;var cw=(w-28-16)/3,rows=Math.max(1,Math.floor((h-12)/(cw+30)));return rows*3}
+  function list(){return MT.search(ents(),E.q).filter(function(e){return MT.within(e,E.cat)})}
+  function pageForTexture(id){
+    var index=list().findIndex(function(entry){return entry.id===id;});
+    return index<0?0:Math.floor(index/TEXTURES_PER_PAGE);
+  }
   function renderLeft(){
-    var skin=E.p.type==='skin';$('#edCat').style.display=skin?'none':'';
-    $('#edFolders').style.display=skin?'none':'';
+    var skin=E.p.type==='skin';
+    $('#edCat').hidden=skin;
+    $('#edFolders').hidden=skin;
     $('#edCat').value=E.cat.split('/')[0];
-    var nav=E.catalog.navigation(E.cat);if($('#edFolders').innerHTML!==nav)$('#edFolders').innerHTML=nav;
-    var all=list(),ps=pageSize(),pages=Math.max(1,Math.ceil(all.length/ps));
-    if(E.page>=pages)E.page=pages-1;if(E.page<0)E.page=0;
-    var items=all.slice(E.page*ps,E.page*ps+ps),g=$('#edGrid');
-    g.innerHTML=items.map(function(e){return '<button class="tx" type="button" data-id="'+e.id+'" aria-pressed="'+(E.cur===e.id||(E.cur==='preview'&&E.last===e.id))+'" title="'+esc(e.src)+' · '+e.w+'×'+e.h+'"><canvas data-id="'+e.id+'"></canvas>'+(E.p.edits[e.id]?'<i class="dot"></i>':'')+'<span>'+esc(e.n)+'</span></button>'}).join('')||'<div class="mu" style="grid-column:1/-1;padding:20px 4px">No textures match.</div>';
-    $$('canvas[data-id]',g).forEach(function(cv){drawEnt(cv,entry(cv.dataset.id))});
+    var nav=E.catalog.navigation(E.cat);
+    if($('#edFolders').innerHTML!==nav)$('#edFolders').innerHTML=nav;
+    var all=list(),pages=Math.max(1,Math.ceil(all.length/TEXTURES_PER_PAGE));
+    E.page=Math.max(0,Math.min(E.page,pages-1));
+    var items=all.slice(E.page*TEXTURES_PER_PAGE,(E.page+1)*TEXTURES_PER_PAGE),grid=$('#edGrid');
+    var pageKey=JSON.stringify([E.p.id,items.map(function(entry){return entry.id;})]);
+    var changed=grid.dataset.texturePage!==pageKey;
+    if(changed){
+      grid.dataset.texturePage=pageKey;
+      grid.innerHTML=items.map(function(entry){
+        return '<button class="tx" type="button" data-id="'+esc(entry.id)+'" title="'+esc(entry.src)+'">'+
+          '<span class="texture-thumb"><canvas data-id="'+esc(entry.id)+'" aria-hidden="true"></canvas></span>'+
+          '<span class="texture-row-text"><b>'+esc(entry.n)+'</b><small></small></span>'+
+          '<span class="texture-edited" title="Edited texture" aria-label="Edited texture" hidden></span></button>';
+      }).join('')||'<div class="texture-no-results">No textures match in this folder.</div>';
+      grid.scrollTop=0;
+    }
+    $$('.tx',grid).forEach(function(button,index){
+      var entry=items[index],doc=E.docs[entry.id],edit=E.p.edits[entry.id],active=(E.cur==='preview'?E.last:E.cur)===entry.id;
+      var width=doc?doc.w:edit&&edit.w||entry.w,height=doc?doc.h:edit&&edit.h||entry.h;
+      var animation=doc?doc.layout:TA.hasOverride(E.p,entry.id)?E.p.animations[entry.id]:entry.animation;
+      var meta=width+' × '+height+(animation?' · Animated':'');
+      button.setAttribute('aria-pressed',String(active));
+      button.querySelector('.texture-edited').hidden=!edit;
+      var label=button.querySelector('small');
+      if(label.textContent!==meta)label.textContent=meta;
+      drawEnt(button.querySelector('canvas'),entry);
+      if(changed&&active)grid.scrollTop=Math.max(0,button.offsetTop-grid.clientHeight/2);
+    });
     $('#edCount').textContent=all.length.toLocaleString()+(all.length===1?' texture':' textures');
     var h='<button class="pgb" type="button" data-pg="'+(E.page-1)+'" aria-label="Previous page"'+(E.page===0?' disabled':'')+'>'+ic('chevl')+'</button>';
     var st=Math.max(0,Math.min(E.page-2,pages-5)),en=Math.min(pages,st+5);
     for(var i=st;i<en;i++)h+='<button class="pgb" type="button" data-pg="'+i+'" aria-current="'+(i===E.page)+'">'+(i+1)+'</button>';
     h+='<button class="pgb" type="button" data-pg="'+(E.page+1)+'" aria-label="Next page"'+(E.page>=pages-1?' disabled':'')+'>'+ic('chevr')+'</button>';
-    $('#edPager').innerHTML=pages>1?h:'';
-    $('#edPager').style.display=pages>1?'':'none';
+    var pager=$('#edPager');if(pager.innerHTML!==h)pager.innerHTML=h;
+    pager.hidden=pages<=1;
   }
 
   /* ---------- tabs ---------- */
@@ -430,7 +475,7 @@
     $('#edEmpty').style.display=pv?'none':'flex';
     $('#edEmpty b').textContent=id?'Loading texture…':'No texture open';
     $('#edEmpty span').textContent=id?'': 'Pick one from the list on the left, or search for it above.';
-    $('#edRight').classList.add('off');$('#faceBar').style.display='none';
+    $('#edRight').classList.add('off');$('#faceBar').hidden=true;$('#edRetry').hidden=true;
     persist();renderTabs();renderLeft();sync();
     var target=pv?E.last:id;
     if(!target){if(pv){$('#pvW').innerHTML='';$('#pvT').textContent='Open a texture to preview it'}return}
@@ -441,17 +486,13 @@
       else{
         $('#edEmpty').style.display='none';$('#edArea').style.display='';$('#edHud').style.display='';
         $('#edRight').classList.remove('off');var preferredZoom=d.zoom;redraw();setZoom(d.fitMode?fitZoom(d):preferredZoom||fitZoom(d));
-        if(d.e.cat==='block'){
-          var model=E.faceModel||MT.blockModel(d.e,E.catalog),faces=[model.faces.top.id,model.faces.front.id,model.faces.bottom.id];
-          $('#faceBar').style.display=new Set(faces).size>1?'':'none';
-          $$('[data-face]',$('#faceBar')).forEach(function(b){var face=b.dataset.face==='sides'?'front':b.dataset.face;b.setAttribute('aria-pressed',model.faces[face].id===d.id)});
-        }
+        renderFaceBar(d);
       }
       sync();pruneDocs();
     }catch(err){
       if(token!==activeToken)return;
       if(pv)$('#pvT').textContent=err.message;
-      else{$('#edEmpty b').textContent='Could not load texture';$('#edEmpty span').textContent=err.message}
+      else{$('#edEmpty b').textContent='Could not load texture';$('#edEmpty span').textContent=err.message;$('#edRetry').hidden=false;}
     }
   }
   function openTex(id,keepModel){var e=entry(id);if(!e)return;if(!keepModel)E.faceModel=null;id=e.id;ed.classList.remove('l-open','r-open');if(E.open.indexOf(id)<0)E.open.push(id);activate(id)}
@@ -461,24 +502,84 @@
   }
 
   /* ---------- 3D preview ---------- */
-  function buildPreview(){return preview.build(E.doc,E.p.type==='skin',Motion.reduced(),E.faceModel||(E.doc.e.cat==='block'?MT.blockModel(E.doc.e,E.catalog):null))}
+  var FACE_LABELS={top:'Top',front:'Front',right:'Right',back:'Back',left:'Left',bottom:'Bottom'};
+  function blockFaceGroups(model){
+    var groups=new Map();
+    Object.keys(FACE_LABELS).forEach(function(face){
+      var id=model.faces[face].id,group=groups.get(id);
+      if(!group){group={id:id,faces:[]};groups.set(id,group);}
+      group.faces.push(face);
+    });
+    groups.forEach(function(group){
+      var sides=group.faces.length>1&&group.faces.every(function(face){return face!=='top'&&face!=='bottom';});
+      group.face=sides?'sides':group.faces[0];
+      group.label=group.faces.length===6?'All faces':sides?'Sides':group.faces.map(function(face){return FACE_LABELS[face];}).join(' / ');
+    });
+    Object.values(model.faces).forEach(function(material){
+      if(material.overlay&&!groups.has(material.overlay))groups.set(material.overlay,{id:material.overlay,face:'overlay',label:'Side overlay'});
+    });
+    return Array.from(groups.values());
+  }
+  function renderFaceBar(doc){
+    var bar=$('#faceBar');
+    if(doc.e.cat!=='block'||MT.blockPreviewKind(doc.e)!=='box'){bar.hidden=true;return;}
+    var model=E.faceModel||MT.blockModel(doc.e,E.catalog),groups=blockFaceGroups(model);
+    bar.hidden=groups.length<2||!groups.some(function(group){return group.id===doc.id;});
+    if(bar.hidden)return;
+    bar.innerHTML=groups.map(function(group){
+      return '<button class="canvas-control" type="button" data-face="'+group.face+'" data-face-texture="'+esc(group.id)+
+        '" aria-pressed="'+(group.id===doc.id)+'" title="'+esc(entry(group.id).n)+'">'+group.label+'</button>';
+    }).join('');
+  }
+  function renderTextureGuide(doc){
+    var guide=$('#textureGuide');guide.hidden=!doc;
+    if(!doc)return;
+    var hint='Keep the image layout in place. This preview shows the texture sheet.';
+    if(E.p.type==='skin'){
+      hint='Use the skin guide in Canvas settings to see the head, body, and limbs.';
+    }else if(/^entity\/player\/(wide|slim)\//.test(doc.e.textureId||doc.id)){
+      hint='Each region maps to a part of the player model. Check the placement in 3D preview.';
+    }else if(doc.layout){
+      hint='Paint one frame at a time. Open Frames to preview the sequence and change timing.';
+    }else if(doc.e.cat==='item'){
+      hint='Transparent pixels shape the item’s outline. Use 3D preview to check its front, back, and edges.';
+    }else if(doc.e.cat==='block'){
+      var shape=MT.blockPreviewKind(doc.e);
+      if(shape==='box'){
+        var model=E.faceModel||MT.blockModel(doc.e,E.catalog);
+        var group=blockFaceGroups(model).find(function(group){return group.id===doc.id;});
+        if(group)hint=group.label==='All faces'?'All faces share this texture in the preview.':
+          group.face==='overlay'?'This transparent overlay is drawn over the side faces.':
+          'Preview placement · '+group.label+'. Use the face buttons beside the canvas to open a related texture.';
+      }else hint=shape==='cross'?'This preview crosses two copies of the texture. Keep the background transparent.':
+        'This preview shows a flat surface. Paint within the existing shape to preserve its outline.';
+    }
+    $('#guideName').textContent=doc.e.n;
+    $('#guideSize').textContent=doc.w+' × '+doc.h+' px'+(doc.layout?' · '+doc.layout.steps.length+' frames':'');
+    $('#guideHint').textContent=hint;
+    $('#guidePreview').hidden=E.cur==='preview';
+  }
+  function buildPreview(){
+    if(E.doc.e.cat==='block'&&!E.faceModel)E.faceModel=MT.blockModel(E.doc.e,E.catalog);
+    return preview.build(E.doc,E.p.type==='skin',Motion.reduced(),E.faceModel);
+  }
 
   /* ---------- search ---------- */
   function renderRes(){
-    var q=$('#edQ').value.trim().toLowerCase(),box=$('#edRes');
-    if(!q){box.classList.remove('on');E.res=[];return}
-    E.res=ents().filter(function(e){return MT.matches(e,q)}).slice(0,8);if(E.ri>=E.res.length)E.ri=0;
+    var q=$('#edQ').value.trim(),box=$('#edRes');
+    if(!q){box.classList.remove('on');E.res=[];E.ri=0;return}
+    E.res=MT.search(ents(),q).slice(0,8);if(E.ri>=E.res.length)E.ri=0;
     box.innerHTML=E.res.length?E.res.map(function(e,i){return '<button class="rs'+(i===E.ri?' on':'')+'" type="button" data-id="'+e.id+'"><canvas data-id="'+e.id+'"></canvas><span>'+esc(e.n)+'</span><small>'+esc(e.folder)+'/</small></button>'}).join(''):'<div class="rs none">No textures match</div>';
     box.classList.add('on');$$('canvas[data-id]',box).forEach(function(cv){drawEnt(cv,entry(cv.dataset.id))});
   }
   function pickRes(id,keepModel){
-    $('#edQ').value='';E.q='';E.cat=entry(id).folder;$('#edRes').classList.remove('on');
-    var all=list(),ps=pageSize(),ix=all.map(function(e){return e.id}).indexOf(id);E.page=ix>-1?Math.floor(ix/ps):0;
+    $('#edQ').value='';E.q='';E.cat=entry(id).folder;renderRes();
+    E.page=pageForTexture(id);
     openTex(id,keepModel);
   }
   $('#edQ').addEventListener('input',function(){E.q=this.value;E.page=0;E.ri=0;renderLeft();renderRes()});
   $('#edQ').addEventListener('keydown',function(e){
-    if(e.key==='ArrowDown'){e.preventDefault();E.ri=Math.min(E.res.length-1,E.ri+1);renderRes()}
+    if(e.key==='ArrowDown'){e.preventDefault();E.ri=Math.max(0,Math.min(E.res.length-1,E.ri+1));renderRes()}
     else if(e.key==='ArrowUp'){e.preventDefault();E.ri=Math.max(0,E.ri-1);renderRes()}
     else if(e.key==='Enter'){if(E.res[E.ri])pickRes(E.res[E.ri].id)}
     else if(e.key==='Escape'){this.value='';E.q='';E.page=0;renderLeft();renderRes();this.blur()}
@@ -566,9 +667,9 @@
     $('#edCat').value=E.cat.split('/')[0];
     $$('.tg[data-e]',ed).forEach(function(b){b.setAttribute('aria-checked',String(!!E[b.dataset.e]))});
     $('#rowUV').style.display=E.p.type==='skin'?'':'none';
-    var d=E.doc;$('#edRight').classList.toggle('off',!d||E.cur==='preview');$('#edUndo').disabled=!d||!d.undo.length;$('#edRedo').disabled=!d||!d.redo.length;
+    var d=E.doc;renderTextureGuide(d);$('#edRight').classList.toggle('off',!d||E.cur==='preview');$('#edUndo').disabled=!d||!d.undo.length;$('#edRedo').disabled=!d||!d.redo.length;
     var visible=!!d&&E.cur!=='preview';$('#canvasBar').hidden=!visible;$('#canvasFooter').hidden=!visible;$('#edTools').hidden=!visible;
-    if(d){var r=viewRect(d);$('#canvasTextureName').textContent=d.e.n||d.id.split('/').pop();$('#canvasDocumentMeta').textContent=d.layout?(d.frameView?'Editing frame '+(d.frame+1)+' of '+d.layout.steps.length:'Full animation sheet'):'Pixel canvas';}
+    if(d){$('#canvasTextureName').textContent=d.e.n||d.id.split('/').pop();$('#canvasDocumentMeta').textContent=d.layout?(d.frameView?'Editing frame '+(d.frame+1)+' of '+d.layout.steps.length:'Full animation sheet'):'';}
     var help=E.hand?['Hand','Zoom in, then drag to move around. Click Hand again to paint.']:TOOL_HELP[E.tool];
     $('#canvasToolName').textContent=help[0];$('#canvasToolHint').textContent=help[1];var tg=$('#toolGuide');if(tg)tg.textContent=help[1];
     $('#canvasPan').setAttribute('aria-pressed',String(!!E.hand));area.classList.toggle('hand-mode',!!E.hand);
@@ -609,13 +710,15 @@
     if(t.closest('#canvasZoomOut')){setZoom(E.zoom/1.25,false);return}
     if(b=t.closest('#edSize .sg')){E.size=+b.dataset.v;sync();ovl();return}
     if(b=t.closest('#edFolders [data-folder]')){E.cat=b.dataset.folder;E.page=0;renderLeft();sync();persist();return}
-    if(b=t.closest('#faceBar [data-face]')){if(E.doc){E.faceModel=E.faceModel||MT.blockModel(E.doc.e,E.catalog);var face=b.dataset.face==='sides'?'front':b.dataset.face;openTex(E.faceModel.faces[face].id,true)}return}
+    if(b=t.closest('#faceBar [data-face-texture]')){if(E.doc){E.faceModel=E.faceModel||MT.blockModel(E.doc.e,E.catalog);pickRes(b.dataset.faceTexture,true)}return}
+    if(t.closest('#guidePreview')){activate('preview');return}
+    if(t.closest('#edRetry')){activate(E.cur);return}
     if(b=t.closest('.tg[data-e]')){var k=b.dataset.e;E[k]=!E[k];if(k==='grid'||k==='uv'){setZoom(E.zoom)}sync();return}
     if(b=t.closest('.cw')){setColor(b.dataset.c);return}
     if(b=t.closest('[data-pg]')){if(b.disabled)return;E.page=+b.dataset.pg;renderLeft();return}
     if(b=t.closest('.tx[data-id]')){openTex(b.dataset.id);return}
     if(b=t.closest('[data-x]')){e.stopPropagation();closeTab(b.dataset.x);return}
-    if(b=t.closest('#edTabs .tab')){if(b.dataset.id!=='preview')E.faceModel=null;activate(b.dataset.id);return}
+    if(b=t.closest('#edTabs .tab')){activate(b.dataset.id);return}
     if(b=t.closest('[data-a]')){transform(b.dataset.a);return}
     if(t.closest('#edFit')){if(E.doc){E.doc.panX=E.doc.panY=0;setZoom(fitZoom(E.doc),true);area.scrollLeft=area.scrollTop=0;}return}
     if(t.closest('#edUndo')){undo();return}
@@ -747,7 +850,10 @@
     var version=d.version,project=E.p,frame=d.layout?TA.frameRect(d.layout,d.frame):null;
     try{
       var shared=d.layout?d.layout.steps.filter(function(step){return step.index===d.layout.steps[Math.min(d.frame,d.layout.steps.length-1)].index;}).length:1;
-      var result=await ImageImporter.open({name:d.e.n||d.id,path:d.e.src,w:d.w,h:d.h,skin:E.p.type==='skin',animated:!!d.layout,frame:frame,frameNumber:d.frame,shared:shared,tintColor:MT.tintColor(d.e),viewTint:d.viewTint},file);
+      var sizeLock='';
+      if(d.layers.length>1)sizeLock='All layers share the current texture size.';
+      else if(d.layers.some(function(layer){return layer.depth||layer.depthMap.some(Boolean)||layer.recessMap.some(Boolean);}))sizeLock='Keep the current size to preserve the 3D depth.';
+      var result=await ImageImporter.open({name:d.e.n||d.id,path:d.e.src,w:d.w,h:d.h,skin:E.p.type==='skin',animated:!!d.layout,frame:frame,frameNumber:d.frame,shared:shared,tintColor:MT.tintColor(d.e),viewTint:d.viewTint,sizeLock:sizeLock},file);
       if(!result)return;
       if(token!==activeToken||E.doc!==d||E.p!==project||d.version!==version){CB.toast('The open texture changed. Import the image again into the current texture.');return;}
       var image=result.data;
@@ -757,6 +863,7 @@
         if(image.width!==r.w||image.height!==r.h)throw new Error('Keep the current dimensions to preserve this animation.');
         var next=clone(activeLayer(d).data);for(var y=0;y<r.h;y++)next.data.set(image.data.subarray(y*r.w*4,(y+1)*r.w*4),((r.y+y)*d.w+r.x)*4);image=next;
       }
+      if(sizeLock&&(image.width!==d.w||image.height!==d.h))throw new Error(sizeLock);
       pushUndo(d);activeLayer(d).data=image;activeLayer(d).dirty=true;d.selection=null;redraw();setZoom(fitZoom(d),true);ovl();
       var saved=await commit(d);
       if(saved)CB.toast(result.scope==='frame'?'Image applied to frame '+(d.frame+1)+'. Undo restores its pixels.':'Texture replaced. Image applied and saved locally. Undo restores the previous pixels.');
@@ -797,7 +904,7 @@
     }
     E.loading=false;$('#edQ').disabled=false;$('#edCat').innerHTML=E.catalog.options();
     var migrated={};Object.keys(p.edits).forEach(function(id){var e=entry(id);migrated[e?e.id:id]=p.edits[id]});p.edits=migrated;
-    $('#edQ').value='';$('#edRes').classList.remove('on');
+    $('#edQ').value='';renderRes();
     E.open=(p.open||[]).map(function(id){var e=entry(id);return e&&e.id}).filter(Boolean);
     E.open=Array.from(new Set(E.open));
     var initial=entry(p.type==='skin'?'skin':p.texture||p.block||'block/grass_block_top'),first=initial?initial.id:ents()[0].id;
@@ -806,6 +913,7 @@
     if(cur===null||(cur!=='preview'&&E.open.indexOf(cur)<0))cur=E.open[0];
     var last=entry(p.last);E.last=cur==='preview'?(last&&E.open.includes(last.id)?last.id:E.open[0]):cur;
     E.cat=p.type==='skin'?'':(E.catalog.folders[p.folder]?p.folder:entry(E.last).folder);
+    E.page=pageForTexture(E.last);
     preview.reset();setColor((D.set.recent||[])[0]||'#7ac24a');setAlpha(100);refreshDetails();return activate(cur);
   }
   function close(){

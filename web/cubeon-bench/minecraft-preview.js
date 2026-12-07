@@ -104,10 +104,10 @@
       var overlay = m.overlayCanvas = crop(m.overlay, time, false, m.overlayCanvas); if(m.overlay.viewTint!==false)tint(overlay, '#91bd59');
       m.canvas.getContext('2d').drawImage(overlay, 0, 0, m.canvas.width, m.canvas.height);
     }
-    if(m.doc.layers&&m.canvas.width===16&&m.canvas.height===16){
-      var heights=MT.reliefHeights(m.doc.layers),pixels=m.canvas.getContext('2d').getImageData(0,0,16,16);
-      for(var i=0;i<256;i++)if(heights[i]<0)pixels.data[i*4+3]=0;
-      m.canvas.getContext('2d').putImageData(pixels,0,0);
+    if (m.depths && m.depths.some(function (depth) { return depth < 0; })) {
+      var ctx = m.canvas.getContext('2d'), pixels = ctx.getImageData(0, 0, 16, 16);
+      for (var i = 0; i < 256; i++) if (m.depths[i] < 0) pixels.data[i * 4 + 3] = 0;
+      ctx.putImageData(pixels, 0, 0);
     }
     m.w = m.canvas.width; m.h = m.canvas.height;
     if (m.animated) m.surfaces.forEach(function (surface) {paintSurface(m, surface);});
@@ -117,21 +117,27 @@
     }
   }
   function paintSurface(material, surface) {
-    var cv = surface.canvas, ctx = cv.getContext('2d'), u = surface.uv, scale = material.w / 64;
+    var cv = surface.canvas, ctx = cv.getContext('2d'), u = surface.uv;
     ctx.clearRect(0, 0, cv.width, cv.height); ctx.imageSmoothingEnabled = false;
-    if (u) ctx.drawImage(material.canvas, u[0]*scale, u[1]*scale, u[2]*scale, u[3]*scale, 0, 0, cv.width, cv.height);
+    if (u) ctx.drawImage(material.canvas, u[0]*material.w, u[1]*material.h, u[2]*material.w, u[3]*material.h, 0, 0, cv.width, cv.height);
     else ctx.drawImage(material.canvas, 0, 0, cv.width, cv.height);
   }
 
-  Preview.prototype.material = async function (spec, current, full) {
+  function staticDepths(doc) {
+    if (doc.w !== 16 || doc.h !== 16 || doc.layout || !doc.layers) return null;
+    var depths = MT.reliefHeights(doc.layers);
+    return depths.some(function (depth) { return depth !== 0; }) ? depths : null;
+  }
+
+  Preview.prototype.material = async function (spec, current, full, relief) {
     var doc = spec.id === current.id ? current : await this.getDoc(spec.id);
     var overlay = spec.overlay ? await this.getDoc(spec.overlay) : null;
-    var m = {doc: doc, overlay: overlay, tint: spec.tint, full: full, elements: [], surfaces: [], key: null,
+    var m = {doc: doc, overlay: overlay, tint: spec.tint, full: full, uv: spec.uv, depths: relief ? staticDepths(doc) : null, elements: [], surfaces: [], key: null,
       animated: !full && !!(doc.e.animation || overlay && overlay.e.animation)};
     updateMaterial(m, 0); return m;
   };
 
-  Preview.prototype.box = function (cx, cy, cz, w, h, depth, materials, uv, only, angle) {
+  Preview.prototype.box = function (cx, cy, cz, w, h, depth, materials, uv, only, angle, innerFloor) {
     var specs = {
       front: [w, h, 'translateZ(' + depth / 2 + 'px)'],
       back: [w, h, 'rotateY(180deg) translateZ(' + depth / 2 + 'px)'],
@@ -143,6 +149,9 @@
     Object.keys(specs).forEach(function (name) {
       if (only && !only.includes(name)) return;
       var s = specs[name], m = materials[name], u = uv && uv[name];
+      var units = u ? 64 : 16;
+      u = u || m.uv;
+      if (u) u = u.map(function (value) { return value / units; });
       var el = document.createElement('div'); el.className = 'pv-face pv-face-' + name;
       el.dataset.texture = m.doc.e.src;
       if (m.doc.id) {
@@ -150,27 +159,50 @@
         el.title = 'Click to edit ' + m.doc.e.n;
       }
       if(m.relief)el.dataset.reliefPixel='true';
-      el.style.width = s[0] + 'px'; el.style.height = s[1] + 'px';
-      el.style.left = -s[0] / 2 + 'px'; el.style.top = -s[1] / 2 + 'px';
+      // Slight overlap closes raster seams between independently projected faces.
+      var overlap = m.relief || !only && depth > 0 ? 1 : 0;
+      var faceWidth = s[0] + overlap, faceHeight = s[1] + overlap;
+      el.style.width = faceWidth + 'px'; el.style.height = faceHeight + 'px';
+      el.style.left = -faceWidth / 2 + 'px'; el.style.top = -faceHeight / 2 + 'px';
       if (m.animated) {
-        var canvas = document.createElement('canvas'), scale = m.w / 64;
+        var canvas = document.createElement('canvas');
         canvas.className = 'pv-texture'; canvas.setAttribute('aria-hidden', 'true');
-        canvas.width = u ? u[2]*scale : m.w; canvas.height = u ? u[3]*scale : m.h;
+        canvas.width = u ? Math.max(1, Math.round(u[2] * m.w)) : m.w;
+        canvas.height = u ? Math.max(1, Math.round(u[3] * m.h)) : m.h;
         var surface = {canvas:canvas, uv:u};m.surfaces.push(surface);paintSurface(m, surface);el.appendChild(canvas);
-      } else el.style.backgroundImage = 'url("' + m.url + '")';
-      if (u) {
-        var scale = m.w / 64, kx = s[0] / (u[2] * scale), ky = s[1] / (u[3] * scale);
-        el.style.backgroundSize = m.w * kx + 'px ' + m.h * ky + 'px';
-        el.style.backgroundPosition = -u[0] * scale * kx + 'px ' + -u[1] * scale * ky + 'px';
-      } else el.style.backgroundSize = '100% 100%';
-      el.style.transform = (angle ? 'rotateY(' + angle + 'deg) ' : '') + 'translate3d(' + cx + 'px,' + cy + 'px,' + cz + 'px) ' + s[2];
+      } else {
+        el.style.backgroundImage = 'url("' + m.url + '")';
+        if (u) {
+          var atlasWidth = faceWidth / u[2], atlasHeight = faceHeight / u[3];
+          el.style.backgroundSize = atlasWidth + 'px ' + atlasHeight + 'px';
+          el.style.backgroundPosition = -u[0] * atlasWidth + 'px ' + -u[1] * atlasHeight + 'px';
+        } else el.style.backgroundSize = '100% 100%';
+      }
+      var innerTurn = '';
+      if (innerFloor) {
+        innerTurn = name !== innerFloor ? ' rotateY(180deg) scaleX(-1)' :
+          name === 'top' || name === 'bottom' ? ' rotateX(180deg)' : ' rotateY(180deg)';
+        el.dataset.cavity = 'true';
+      }
+      el.style.transform = (angle ? 'rotateY(' + angle + 'deg) ' : '') + 'translate3d(' + cx + 'px,' + cy + 'px,' + cz + 'px) ' + s[2] + innerTurn;
       m.elements.push(el); self.world.appendChild(el);
     });
   };
 
   function sameMaterial(m) { return {front: m, back: m, left: m, right: m, top: m, bottom: m}; }
-  function reliefMaterial(doc,layer,rect,edge,surface){
-    var source=layer.data.data;
+  function layerSurfaceImages(layers){
+    var canvas=document.createElement('canvas'),source=document.createElement('canvas');
+    canvas.width=canvas.height=source.width=source.height=16;
+    var ctx=canvas.getContext('2d'),sourceCtx=source.getContext('2d');
+    return layers.map(function(layer){
+      if(layer.visible&&layer.opacity>0){
+        sourceCtx.putImageData(layer.data,0,0);ctx.globalAlpha=layer.opacity;ctx.drawImage(source,0,0);ctx.globalAlpha=1;
+      }
+      return ctx.getImageData(0,0,16,16);
+    });
+  }
+  function reliefMaterial(doc,layer,rect,edge,surface,composite){
+    var blended=!edge&&composite,source=blended?composite.data:layer.data.data,opacity=blended?1:layer.opacity;
     if(edge){
       var xEdge=edge==='x-'||edge==='x+';
       var horizontal=xEdge?(surface==='top'||surface==='bottom'):(surface!=='left'&&surface!=='right');
@@ -183,7 +215,7 @@
         var py=xEdge?rect.y+index:(edge==='y-'?rect.y:rect.y+rect.h-1);
         var from=(py*16+px)*4,to=(y*width+x)*4;
         image.data[to]=source[from];image.data[to+1]=source[from+1];image.data[to+2]=source[from+2];
-        image.data[to+3]=Math.round(source[from+3]*layer.opacity);
+        image.data[to+3]=Math.round(source[from+3]*opacity);
       }
       canvas.getContext('2d').putImageData(image,0,0);
       return {doc:{id:doc.id,e:{src:doc.e.src,n:doc.e.n}},url:canvas.toDataURL(),elements:[],surfaces:[],relief:true};
@@ -192,7 +224,7 @@
     for(var y=0;y<rect.h;y++)for(var x=0;x<rect.w;x++){
       var from=((rect.y+y)*16+rect.x+x)*4,to=(y*rect.w+x)*4;
       image.data[to]=source[from];image.data[to+1]=source[from+1];image.data[to+2]=source[from+2];
-      image.data[to+3]=Math.round(source[from+3]*layer.opacity);
+      image.data[to+3]=Math.round(source[from+3]*opacity);
     }
     var canvas=document.createElement('canvas');canvas.width=rect.w;canvas.height=rect.h;
     canvas.getContext('2d').putImageData(image,0,0);
@@ -218,7 +250,7 @@
     }
     var edgeNames={
       top:{'x-':'left','x+':'right','y-':'back','y+':'front'},
-      bottom:{'x-':'left','x+':'right','y-':'back','y+':'front'},
+      bottom:{'x-':'left','x+':'right','y-':'front','y+':'back'},
       front:{'x-':'left','x+':'right','y-':'top','y+':'bottom'},
       back:{'x-':'right','x+':'left','y-':'top','y+':'bottom'},
       left:{'x-':'back','x+':'front','y-':'top','y+':'bottom'},
@@ -249,17 +281,17 @@
         });
         var cx,cy,cz,w,h,d;
         if(face==='top'||face==='bottom'){
-          cx=-halfX+(rect.x+rect.w/2)*cellX;cz=-halfZ+(rect.y+rect.h/2)*cellZ;
+          cx=-halfX+(rect.x+rect.w/2)*cellX;cz=face==='top'?-halfZ+(rect.y+rect.h/2)*cellZ:halfZ-(rect.y+rect.h/2)*cellZ;
           cy=face==='top'?-halfY-rect.depth/2*cellY:halfY+rect.depth/2*cellY;
           w=rect.w*cellX;h=rect.depth*cellY;d=rect.h*cellZ;
         }else if(face==='front'||face==='back'){
           cx=face==='front'?-halfX+(rect.x+rect.w/2)*cellX:halfX-(rect.x+rect.w/2)*cellX;
-          cy=halfY-(rect.y+rect.h/2)*cellY;
+          cy=-halfY+(rect.y+rect.h/2)*cellY;
           cz=face==='front'?halfZ+rect.depth/2*cellZ:-halfZ-rect.depth/2*cellZ;
           w=rect.w*cellX;h=rect.h*cellY;d=rect.depth*cellZ;
         }else{
           cx=face==='right'?halfX+rect.depth/2*cellX:-halfX-rect.depth/2*cellX;
-          cy=halfY-(rect.y+rect.h/2)*cellY;
+          cy=-halfY+(rect.y+rect.h/2)*cellY;
           cz=face==='right'?halfZ-(rect.x+rect.w/2)*cellZ:-halfZ+(rect.x+rect.w/2)*cellZ;
           w=rect.depth*cellX;h=rect.h*cellY;d=rect.w*cellZ;
         }
@@ -275,37 +307,38 @@
         });
         var cx,cy,cz,w,h,d;
         if(face==='top'||face==='bottom'){
-          cx=-halfX+(rect.x+rect.w/2)*cellX;cz=-halfZ+(rect.y+rect.h/2)*cellZ;
+          cx=-halfX+(rect.x+rect.w/2)*cellX;cz=face==='top'?-halfZ+(rect.y+rect.h/2)*cellZ:halfZ-(rect.y+rect.h/2)*cellZ;
           cy=face==='top'?-halfY+depth/2*cellY:halfY-depth/2*cellY;
           w=rect.w*cellX;h=depth*cellY;d=rect.h*cellZ;
         }else if(face==='front'||face==='back'){
           cx=face==='front'?-halfX+(rect.x+rect.w/2)*cellX:halfX-(rect.x+rect.w/2)*cellX;
-          cy=halfY-(rect.y+rect.h/2)*cellY;
+          cy=-halfY+(rect.y+rect.h/2)*cellY;
           cz=face==='front'?halfZ-depth/2*cellZ:-halfZ+depth/2*cellZ;
           w=rect.w*cellX;h=rect.h*cellY;d=depth*cellZ;
         }else{
           cx=face==='right'?halfX-depth/2*cellX:-halfX+depth/2*cellX;
-          cy=halfY-(rect.y+rect.h/2)*cellY;
+          cy=-halfY+(rect.y+rect.h/2)*cellY;
           cz=face==='right'?halfZ-(rect.x+rect.w/2)*cellZ:-halfZ+(rect.x+rect.w/2)*cellZ;
           w=depth*cellX;h=rect.h*cellY;d=rect.w*cellZ;
         }
-        preview.box(cx,cy,cz,w,h,d,materials,null,only);
+        preview.box(cx,cy,cz,w,h,d,materials,null,only,0,floorNames[face]);
       });
     });
   }
-  function addReliefPixels(preview,doc,model){
-    var depthField=MT.reliefHeights(doc.layers);
+  function addReliefPixels(preview,doc,model,depthField){
     if(depthField.some(function(depth){return depth<0}))return addSignedReliefPixels(preview,doc,model,depthField);
     var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
     if(!layers.length)return;
     var faces=['top','bottom','front','back','left','right'].filter(function(face){return model.faces[face].id===doc.id});
     if(doc.w!==16||doc.h!==16||doc.layout||!faces.length)throw new Error('Raised pixels need a supported static 16×16 block face texture.');
+    var surfaces=layerSurfaceImages(doc.layers);
     var heights=new Float32Array(256),byPixel=Array.from({length:256},function(){return []}),rectangles=[],count=0;
     layers.forEach(function(layer){
       var depths=MT.layerDepths(layer),rects=MT.reliefRectangles(layer.data,layer.opacity,heights,depths);
       count+=rects.length*faces.length;
       if(count>380)throw new Error('This relief has too many raised areas for a Minecraft block model. Reduce or merge the raised areas.');
-      rects.forEach(function(rect){rectangles.push({layer:layer,rect:rect,depth:rect.depth,material:reliefMaterial(doc,layer,rect)});});
+      var composite=surfaces[doc.layers.indexOf(layer)];
+      rects.forEach(function(rect){rectangles.push({layer:layer,rect:rect,depth:rect.depth,material:reliefMaterial(doc,layer,rect,null,'front',composite)});});
       for(var i=0;i<256;i++)if(layer.data.data[i*4+3]&&layer.opacity>0&&depths[i]>0){
         var voxel={base:heights[i],top:heights[i]+depths[i]};
         byPixel[i].push(voxel);heights[i]+=depths[i];
@@ -332,7 +365,7 @@
     }
     var edgeNames={
       top:{'x-':'left','x+':'right','y-':'back','y+':'front'},
-      bottom:{'x-':'left','x+':'right','y-':'back','y+':'front'},
+      bottom:{'x-':'left','x+':'right','y-':'front','y+':'back'},
       front:{'x-':'left','x+':'right','y-':'top','y+':'bottom'},
       back:{'x-':'right','x+':'left','y-':'top','y+':'bottom'},
       left:{'x-':'back','x+':'front','y-':'top','y+':'bottom'},
@@ -350,17 +383,17 @@
           }
         });
         if(face==='top'||face==='bottom'){
-          cx=-halfX+(r.x+r.w/2)*cellX;cz=-halfZ+(r.y+r.h/2)*cellZ;
+          cx=-halfX+(r.x+r.w/2)*cellX;cz=face==='top'?-halfZ+(r.y+r.h/2)*cellZ:halfZ-(r.y+r.h/2)*cellZ;
           cy=face==='top'?-halfY-(r.base+item.depth/2)*cellY:halfY+(r.base+item.depth/2)*cellY;
           w=r.w*cellX;h=item.depth*cellY;d=r.h*cellZ;
         }else if(face==='front'||face==='back'){
           cx=face==='front'?-halfX+(r.x+r.w/2)*cellX:halfX-(r.x+r.w/2)*cellX;
-          cy=halfY-(r.y+r.h/2)*cellY;
+          cy=-halfY+(r.y+r.h/2)*cellY;
           cz=face==='front'?halfZ+(r.base+item.depth/2)*cellY:-halfZ-(r.base+item.depth/2)*cellY;
           w=r.w*cellX;h=r.h*cellY;d=item.depth*cellY;
         }else{
           cx=face==='right'?halfX+(r.base+item.depth/2)*cellY:-halfX-(r.base+item.depth/2)*cellY;
-          cy=halfY-(r.y+r.h/2)*cellY;
+          cy=-halfY+(r.y+r.h/2)*cellY;
           cz=face==='right'?halfZ-(r.x+r.w/2)*cellZ:-halfZ+(r.x+r.w/2)*cellZ;
           w=item.depth*cellY;h=r.h*cellY;d=r.w*cellZ;
         }
@@ -420,12 +453,14 @@
     var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
     if(!layers.length)return;
     if(!MT.reliefItem(doc.e)||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Raised item pixels need a static 16×16 item texture.');
+    var surfaces=layerSurfaceImages(doc.layers);
     var heights=new Float32Array(256),byPixel=Array.from({length:256},function(){return []}),rectangles=[],count=0;
     layers.forEach(function(layer){
       var depths=MT.layerDepths(layer),rects=MT.reliefRectangles(layer.data,layer.opacity,heights,depths);
       count+=rects.length;
       if(count>380)throw new Error('This relief has too many raised areas for an item model. Reduce or merge the raised areas.');
-      rects.forEach(function(rect){rectangles.push({layer:layer,rect:rect,depth:rect.depth,material:reliefMaterial(doc,layer,rect,null,'front')});});
+      var composite=surfaces[doc.layers.indexOf(layer)];
+      rects.forEach(function(rect){rectangles.push({layer:layer,rect:rect,depth:rect.depth,material:reliefMaterial(doc,layer,rect,null,'front',composite)});});
       for(var i=0;i<256;i++)if(layer.data.data[i*4+3]&&layer.opacity>0&&depths[i]>0){
         byPixel[i].push({base:heights[i],top:heights[i]+depths[i]});
         heights[i]+=depths[i];
@@ -521,50 +556,46 @@
         if (token !== this.token) return;
         this.materials = [skinMat]; this.skin(skinMat, doc.e.id.includes('/slim/'));
       } else if (doc.e.cat === 'block') {
-        var name = (doc.e.textureId || doc.e.id).slice(6);
-        var cross = /(?:_sapling|_flower|_tulip|_orchid|_mushroom|_fern)$/.test(name) || /^(short_grass|tall_grass_(top|bottom)|fern|dead_bush|dandelion|poppy|allium|azure_bluet|cornflower|lily_of_the_valley|wither_rose|sugar_cane|fire_[01]|soul_fire_[01])$/.test(name);
-        var plane = /(?:_door_(top|bottom)|_trapdoor)$/.test(name) || /^(ladder|vine|lily_pad|rail.*|.*_rail.*)$/.test(name);
-        var hasRelief = MT.reliefHeights(doc.layers || []).some(function (depth) { return depth !== 0; });
-        if ((cross || plane) && !hasRelief) {
+        var shape = MT.blockPreviewKind(doc.e);
+        if (shape !== 'box' && !staticDepths(doc)) {
           var flat = await this.material({id: doc.id}, doc);
           if (token !== this.token) return;
           this.materials = [flat];
-          if (/^(lily_pad|rail.*|.*_rail.*)$/.test(name)) this.box(0, 60, 0, 170, 0, 170, sameMaterial(flat), null, ['top', 'bottom']);
+          if (shape === 'floor') this.box(0, 60, 0, 170, 0, 170, sameMaterial(flat), null, ['top', 'bottom']);
           else {
-            this.box(0, 0, 0, 170, 170, 0, sameMaterial(flat), null, ['front', 'back'], cross ? 45 : 0);
-            if (cross) this.box(0, 0, 0, 170, 170, 0, sameMaterial(flat), null, ['front', 'back'], -45);
+            this.box(0, 0, 0, 170, 170, 0, sameMaterial(flat), null, ['front', 'back'], shape === 'cross' ? 45 : 0);
+            if (shape === 'cross') this.box(0, 0, 0, 170, 170, 0, sameMaterial(flat), null, ['front', 'back'], -45);
           }
         } else {
           var model = faceModel || MT.blockModel(doc.e), names = Object.keys(model.faces), materials = {}, cache = {};
           var loaded = await Promise.all(names.map(function (n) {
             var spec = model.faces[n], key = JSON.stringify(spec);
-            if (!cache[key]) cache[key] = self.material(spec, doc);
+            if (!cache[key]) cache[key] = self.material(spec, doc, false, true);
             return cache[key];
           }));
           if (token !== this.token) return;
           names.forEach(function (n, i) { materials[n] = loaded[i]; });
           this.materials = Array.from(new Set(loaded));
           this.box(0, 0, 0, 170 * model.width, 170 * model.height, 170 * model.width, materials);
-          if(hasRelief)addReliefPixels(this,doc,model);
+          var rendered = new Set();
+          this.materials.forEach(function (material) {
+            if (!material.depths || rendered.has(material.doc.id)) return;
+            rendered.add(material.doc.id);
+            addReliefPixels(self, material.doc, model, material.depths);
+          });
         }
         this.width = 270; this.height = 270;
       } else {
-        var m = await this.material({id: doc.id}, doc);
+        var item = doc.e.cat === 'item', m = await this.material({id: doc.id}, doc, false, item);
         if (token !== this.token) return;
         this.materials = [m];
         var ratio = Math.min(170 / m.w, 170 / m.h), w = m.w * ratio, h = m.h * ratio;
-        var depth = doc.e.cat === 'item' ? 6 : 1;
-        if (doc.e.cat === 'item') {
-          var itemDepths = MT.reliefHeights(doc.layers || []), maxRecess = 0;
-          for (var i = 0; i < itemDepths.length; i++) maxRecess = Math.max(maxRecess, -itemDepths[i]);
-          depth = Math.max(depth, maxRecess * w / 16 + 2);
-        }
+        var depth = item ? 6 : 1;
+        if (m.depths) depth = Math.max(depth, -Math.min(0, ...m.depths) * w / 16 + 2);
         this.box(0, 0, 0, w, h, depth, sameMaterial(m), null, ['front', 'back']);
-        if (doc.e.cat === 'item') {
+        if (item) {
           this.itemEdges(m, w, h, depth);
-          if(MT.reliefHeights(doc.layers||[]).some(function(depth){return depth!==0})){
-            addItemReliefPixels(this,doc,w,h,depth);
-          }
+          if (m.depths) addItemReliefPixels(this, doc, w, h, depth);
         }
         this.width = 230; this.height = 230;
       }

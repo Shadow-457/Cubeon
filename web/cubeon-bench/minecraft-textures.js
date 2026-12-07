@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var entries = window.MINECRAFT_TEXTURES || [], images = new Map(), localReady;
+  var entries = window.MINECRAFT_TEXTURES || [], images = new Map(), drawRequests = new WeakMap(), localReady;
   var aliases = {
     grass_block: 'grass_block_top', dirt_path: 'dirt_path_top', podzol: 'podzol_top',
     mycelium: 'mycelium_top', magma_block: 'magma', melon: 'melon_side',
@@ -23,32 +23,48 @@
       var script = document.createElement('script');
       script.src = 'textures-local.js';
       script.onload = ok;
-      script.onerror = function () { fail(new Error('Could not load the local Minecraft textures.')); };
+      script.onerror = function () { script.remove(); fail(new Error('Could not load the local Minecraft textures.')); };
       document.head.appendChild(script);
-    });
+    }).catch(function (error) { localReady = null; throw error; });
     return localReady;
+  }
+
+  function readImage(src) {
+    return new Promise(function (resolve, reject) {
+      var image = new Image();
+      image.onload = function () { resolve(image); };
+      image.onerror = reject;
+      image.src = src;
+    });
+  }
+
+  async function readTexture(entry) {
+    if (entry.url || location.protocol !== 'file:') {
+      try { return await readImage(entry.url || entry.src); }
+      catch (_) {
+        if (entry.url) throw new Error('Could not load ' + entry.src);
+      }
+    }
+    await localSources();
+    var id = entry.src.replace(/^textures\//, '').replace(/\.png$/, '');
+    var src = window.MINECRAFT_TEXTURE_SOURCES && window.MINECRAFT_TEXTURE_SOURCES[id];
+    if (src) {
+      try { return await readImage(src); } catch (_) {}
+    }
+    throw new Error('Could not load ' + entry.src);
   }
 
   function load(e) {
     e = typeof e === 'string' ? resolve(e) : e;
     if (!e) return Promise.reject(new Error('Texture not found.'));
     var key = e.url || e.src;
-    if (!images.has(key)) images.set(key, (!e.url && location.protocol === 'file:' ? localSources() : Promise.resolve()).then(function () {
-      return new Promise(function (ok, fail) {
-        var img = new Image();
-        img.onload = function () { ok(img); };
-        var sourceId = e.src.replace(/^textures\//, '').replace(/\.png$/, '');
-        img.onerror = function () {
-          if (e.url || img.src.startsWith('data:')) { fail(new Error('Could not load ' + e.src)); return; }
-          localSources().then(function () {
-            var source = window.MINECRAFT_TEXTURE_SOURCES[sourceId];
-            if (!source) { fail(new Error('Could not load ' + e.src)); return; }
-            img.src = source;
-          }, fail);
-        };
-        img.src = e.url || (location.protocol === 'file:' ? window.MINECRAFT_TEXTURE_SOURCES[sourceId] : e.src);
+    if (!images.has(key)) {
+      var pending = readTexture(e).catch(function (error) {
+        if (images.get(key) === pending) images.delete(key);
+        throw error;
       });
-    }));
+      images.set(key, pending);
+    }
     return images.get(key);
   }
 
@@ -117,22 +133,120 @@
     cv.width = cv.height = 96;
     cv.dataset.texture = e.id;
     cv.dataset.textureSource = e.url || e.src;
+    cv.dataset.textureState = 'loading';
+    cv.removeAttribute('title');
+    var request = {};
+    drawRequests.set(cv, request);
     function paint(img) {
-      if (cv.dataset.texture !== e.id || cv.dataset.textureSource !== (e.url || e.src)) return;
+      if (drawRequests.get(cv) !== request) return;
       var f = frame(e, 0, img.width, img.height), ctx = cv.getContext('2d');
       var scale = Math.min(96 / f.w, 96 / f.h);
       ctx.clearRect(0, 0, 96, 96); ctx.imageSmoothingEnabled = false;
       ctx.drawImage(img, f.x, f.y, f.w, f.h, (96 - f.w * scale) / 2, (96 - f.h * scale) / 2, f.w * scale, f.h * scale);
       var color=tintColor(e);
       if(color&&e.viewTint!==false&&(!window.CB||window.CB.D.set.naturalColors!==false))ctx.putImageData(tintImage(ctx.getImageData(0,0,96,96),color),0,0);
+      cv.dataset.textureState = 'ready';
     }
     if (source) { paint(source); return Promise.resolve(); }
-    return load(e).then(paint).catch(function (err) { cv.title = err.message; });
+    return load(e).then(paint).catch(function (err) {
+      if (drawRequests.get(cv) !== request) return;
+      cv.dataset.textureState = 'error';
+      cv.title = err.message;
+    });
   }
 
   function matches(e, query) {
     query = query.trim().toLowerCase();
     return !query || (e.n + ' ' + e.id + ' ' + e.src).toLowerCase().replace(/_/g, ' ').includes(query.replace(/_/g, ' '));
+  }
+
+  var searchIndexes = new WeakMap();
+
+  function searchText(value) {
+    return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  function editDistance(query, word, limit) {
+    if (Math.abs(query.length - word.length) > limit) return limit + 1;
+    var previous = Array.from({length: word.length + 1}, function (_, i) { return i; });
+    var earlier;
+    for (var i = 1; i <= query.length; i++) {
+      var current = [i], rowMinimum = i;
+      for (var j = 1; j <= word.length; j++) {
+        var cost = query[i - 1] === word[j - 1] ? 0 : 1;
+        var distance = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost);
+        if (i > 1 && j > 1 && query[i - 1] === word[j - 2] && query[i - 2] === word[j - 1]) {
+          distance = Math.min(distance, earlier[j - 2] + 1);
+        }
+        current[j] = distance;
+        rowMinimum = Math.min(rowMinimum, distance);
+      }
+      if (rowMinimum > limit) return limit + 1;
+      earlier = previous;
+      previous = current;
+    }
+    return previous[word.length];
+  }
+
+  function textureScore(row, literal, phrase, compact, terms) {
+    if (row.paths.includes(literal)) return 100;
+    if (row.name === phrase || row.compact === compact) return 90;
+    if (row.name.startsWith(phrase) || row.compact.startsWith(compact)) return 80;
+    if (row.name.includes(phrase) || row.compact.includes(compact)) return 70;
+    if (row.pathText.includes(phrase)) return 60;
+
+    var total = 0;
+    for (var term of terms) {
+      var best = 0;
+      for (var word of row.words) {
+        if (word === term) { best = 5; break; }
+        if (word.startsWith(term)) best = Math.max(best, 4);
+        else if (word.includes(term)) best = Math.max(best, 3);
+      }
+      if (!best && term.length >= 3) {
+        var limit = term.length >= 8 ? 2 : 1;
+        for (var nameWord of row.nameWords) {
+          if (nameWord.length < 3) continue;
+          var distance = editDistance(term, nameWord, limit);
+          if (distance <= limit) best = Math.max(best, 3 - distance);
+          if (best === 2) break;
+        }
+      }
+      if (!best) return 0;
+      total += best;
+    }
+    return 10 * total / terms.length;
+  }
+
+  function search(source, query) {
+    var literal = query.trim().toLowerCase();
+    if (!literal) return source;
+    var phrase = searchText(literal);
+    if (!phrase) return [];
+
+    var index = searchIndexes.get(source);
+    if (!index) {
+      var rows = source.map(function (entry) {
+        var name = searchText(entry.n), nameWords = name.split(' ');
+        var paths = [entry.id.toLowerCase(), entry.src.toLowerCase()];
+        var pathText = paths.map(searchText).join(' ');
+        return {entry: entry, name: name, nameWords: nameWords, compact: nameWords.join(''),
+          paths: paths, pathText: pathText, words: Array.from(new Set(nameWords.concat(pathText.split(' '))))};
+      });
+      index = {rows: rows, query: null, results: []};
+      searchIndexes.set(source, index);
+    }
+    if (index.query === literal) return index.results;
+
+    var compact = phrase.replace(/ /g, ''), terms = Array.from(new Set(phrase.split(' '))), matches = [];
+    index.rows.forEach(function (row) {
+      var score = textureScore(row, literal, phrase, compact, terms);
+      if (score) matches.push({entry: row.entry, score: score, nameLength: row.name.length});
+    });
+    matches.sort(function (a, b) { return b.score - a.score || a.nameLength - b.nameLength; });
+    index.results = matches.map(function (match) { return match.entry; });
+    index.query = literal;
+    return index.results;
   }
 
   function within(e, folder) {
@@ -165,6 +279,23 @@
       return '<button type="button" class="folder-button" data-folder="' + escape(f) + '"><span>' + escape(f.split('/').pop()) + '/</span><small>' + folders[f].toLocaleString() + '</small></button>';
     }).join('') + '</div>';
   }
+
+  function blockPreviewKind(entry) {
+    var name = (entry.textureId || entry.id).slice(6);
+    if (/(?:_sapling|_flower|_tulip|_orchid|_mushroom|_fern)$/.test(name) ||
+        /^(short_grass|tall_grass_(top|bottom)|fern|dead_bush|dandelion|poppy|allium|azure_bluet|cornflower|lily_of_the_valley|wither_rose|sugar_cane|fire_[01]|soul_fire_[01])$/.test(name)) return 'cross';
+    if (/^(lily_pad|rail.*|.*_rail.*)$/.test(name)) return 'floor';
+    if (/(?:_door_(top|bottom)|_trapdoor)$/.test(name) || /^(ladder|vine)$/.test(name)) return 'plane';
+    return 'box';
+  }
+
+  // Texture-space bounds of faces with unused border pixels.
+  var faceUV = {
+    'block/cactus_top': [1, 1, 14, 14],
+    'block/cactus_bottom': [1, 1, 14, 14],
+    'block/dirt_path_side': [0, 1, 16, 15],
+    'block/enchanting_table_side': [0, 4, 16, 12]
+  };
 
   function blockModel(e, catalog) {
     var byId = (catalog || vanilla).byId, prefix = e.namespace && e.namespace !== 'minecraft' ? e.namespace + ':block/' : 'block/';
@@ -201,7 +332,9 @@
     var side = exists(special.side) || exists(root + '_side') || exists(root) || e.id;
     var top = exists(special.top) || exists(root + '_top') || exists(root + '_end') || side;
     var bottom = exists(special.bottom) || exists(root + '_bottom') || top;
-    function material(id, tint, overlay) { return {id: id, tint: tint || null, overlay: overlay || null}; }
+    function material(id, tint, overlay) {
+      return {id: id, tint: tint || null, overlay: overlay || null, uv: faceUV[id] || null};
+    }
     var leafTint = /^(oak|jungle|acacia|dark_oak|mangrove)_leaves$/.test(name) ? '#77ab2f' : name === 'spruce_leaves' ? '#619961' : name === 'birch_leaves' ? '#80a755' : null;
     var waterTint = /^water_(still|flow)$/.test(name) ? '#3f76e4' : null;
     var tint = leafTint || waterTint;
@@ -291,5 +424,5 @@
   }
   var vanilla = catalog(entries);
   window.MinecraftTextures = Object.assign(vanilla, {catalog: catalog, load: load, bytes: bytes, release: release,
-    frame: frame, draw: draw, matches: matches, within: within, blockModel: blockModel,reliefModel:reliefModel,reliefItem:reliefItem,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,tintColor:tintColor,tintImage:tintImage});
+    frame: frame, draw: draw, matches: matches, search: search, within: within, blockModel: blockModel, blockPreviewKind: blockPreviewKind,reliefModel:reliefModel,reliefItem:reliefItem,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,tintColor:tintColor,tintImage:tintImage});
 })();
