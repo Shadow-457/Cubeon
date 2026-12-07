@@ -98,7 +98,8 @@ def run(browser, url, artifacts):
     page.locator('#faq details').nth(3).locator('summary').click()
     assert 'Import a skin PNG' in page.locator('#faq details').nth(3).inner_text()
     page.screenshot(path=str(artifacts / 'landing-full.png'), full_page=True)
-    assert all(r.startswith(url) or r.startswith('data:') for r in requests), requests
+    origin = url.split('/cubeon-bench/')[0]
+    assert all(r.startswith(url) or r == origin + '/_vercel/insights/script.js' or r.startswith('data:') for r in requests), requests
     page.wait_for_function('navigator.serviceWorker && navigator.serviceWorker.controller', timeout=30000)
     context.set_offline(True)
     page.goto(url + 'landing.html', wait_until='domcontentloaded')

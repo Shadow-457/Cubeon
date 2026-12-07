@@ -1,8 +1,16 @@
 /* Bump the version whenever a shipped application asset changes. */
 'use strict';
-var VERSION = 'cubeon-bench-v2-20261208-6';
+var VERSION = 'cubeon-bench-v2-20261208-7';
 var DEVELOPMENT = ['localhost','127.0.0.1','[::1]'].includes(self.location.hostname);
 var ROOT = new URL('./', self.location.href);
+function cleanResponse(response) {
+  if (!response || !response.redirected) return response;
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: new Headers(response.headers)
+  });
+}
 var SHELL = ['index.html', 'workspace.html', 'entry.js', 'workbench.css', 'app.css', 'studio.css', 'fonts/Inter.ttf', 'minecraft-textures.js', 'textures-manifest.js', 'textures-local.js',
   'local-store.js', 'texture-codec.js', 'texture-animation.js', 'archive.js', 'vendor/fflate.js', 'resource-packs.js',
   'motion.js', 'minecraft-preview.js', 'color-chooser.js', 'animation-controls.js', 'image-import.js', 'image-import.css', 'editor.js', 'ui-dialog.js',
@@ -13,7 +21,13 @@ var SHELL = ['index.html', 'workspace.html', 'entry.js', 'workbench.css', 'app.c
 self.addEventListener('install', function (event) {
   // An update waits until the user saves and chooses to reload.
   event.waitUntil(caches.open(VERSION).then(function (cache) {
-    return cache.addAll(SHELL.map(function (path) { return new Request(new URL(path, ROOT), {cache: 'reload'}); })).then(function(){if(DEVELOPMENT)return self.skipWaiting();});
+    return Promise.all(SHELL.map(function (path) {
+      var req = new Request(new URL(path, ROOT), {cache: 'reload'});
+      return fetch(req).then(function (res) {
+        if (!res.ok) throw new Error('Failed to cache ' + path + ': ' + res.status);
+        return cache.put(req, cleanResponse(res));
+      });
+    })).then(function(){if(DEVELOPMENT)return self.skipWaiting();});
   }));
 });
 self.addEventListener('activate', function (event) {
@@ -45,7 +59,7 @@ self.addEventListener('fetch', function (event) {
   }
   if (request.mode === 'navigate') {
     // Installed and offline sessions use one consistent app version.
-    event.respondWith(caches.open(VERSION).then(function (cache) { return cache.match(new URL(page, ROOT)); }).then(function (response) { return response || fetch(request); })); return;
+    event.respondWith(caches.open(VERSION).then(function (cache) { return cache.match(new URL(page, ROOT)); }).then(function (response) { return response ? cleanResponse(response) : fetch(request); })); return;
   }
   event.respondWith((async function () {
     var cache = await caches.open(VERSION), cached = await cache.match(request);

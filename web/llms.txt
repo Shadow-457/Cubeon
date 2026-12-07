@@ -14,6 +14,13 @@
 - The launcher is free. Minecraft requires compatible Java and graphics drivers. Source and bundled components retain their respective licenses.
 - Available binaries and stable/beta status are listed on the download page and GitHub releases; check those sources for current versions.
 
+## Cubeon Bench
+
+- [Cubeon Bench](https://www.ylet.online/cubeon-bench): free, browser-based Minecraft Java Edition texture, skin, and resource pack editor.
+- Built-in pixel art drawing tools (pencil, eraser, fill, color picker, mirror, layers, in-game Minecraft color palettes) with real Minecraft Java block, item, entity, GUI, and environment textures.
+- Supports `.mcmeta` animation frame ordering and timing, interactive 3D block and skin previews, 64 x 64 skin editing, and resource pack ZIP import/export.
+- Runs locally in modern browsers without an account, autosaves on-device, and works offline as a Progressive Web App (PWA).
+
 ## Official sources
 
 - [Project facts](https://www.ylet.online/about): product identity, platforms, profiles and limitations.

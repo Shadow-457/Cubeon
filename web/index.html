@@ -96,7 +96,18 @@ var p=(h<5||h>=20)?'night':h<8?'sunrise':h<17?'day':'sunset';var d=document.docu
       "url": "https://www.ylet.online/",
       "description": "Cubeon Launcher is a free, GPL-3.0 open-source Minecraft Java Edition desktop launcher for Windows and Linux. Manage versions, modded instances, skins, friends and local servers.",
       "applicationCategory": "GameApplication",
+      "applicationSubCategory": "Minecraft Java Edition Launcher",
       "operatingSystem": "Windows 10, Windows 11, Linux",
+      "softwareRequirements": "Compatible Java runtime (managed automatically by Cubeon) and OpenGL graphics drivers",
+      "featureList": [
+        "Isolated Minecraft Java Edition instances (Vanilla, Fabric, Quilt, Forge, NeoForge)",
+        "One-click Modrinth and CurseForge mod, modpack, resource pack and shader installs",
+        "Built-in Cubeon Cosmetics (wings, pets, hats, shoes, capes and 3D skins)",
+        "Local Java server hosting with plugin management and live console",
+        "Cubeon Doctor AI crash-log analyzer and automatic Java runtime repair",
+        "Playtime statistics, friends list and launcher chat",
+        "Integrated Cubeon Bench browser texture and skin workshop"
+      ],
       "isAccessibleForFree": true,
       "offers": {
         "@type": "Offer",
@@ -151,6 +162,53 @@ var p=(h<5||h>=20)?'night':h<8?'sunrise':h<17?'day':'sunset';var d=document.docu
       "targetProduct": {
         "@id": "https://www.ylet.online/#launcher"
       }
+    },
+    {
+      "@type": "SiteNavigationElement",
+      "@id": "https://www.ylet.online/#nav",
+      "name": "Cubeon Launcher navigation",
+      "hasPart": [
+        {
+          "@type": "WebPage",
+          "name": "Choosing a Minecraft Launcher",
+          "url": "https://www.ylet.online/minecraft-launcher"
+        },
+        {
+          "@type": "WebPage",
+          "name": "Download Cubeon Minecraft Launcher",
+          "url": "https://www.ylet.online/download"
+        },
+        {
+          "@type": "WebPage",
+          "name": "About Cubeon Launcher",
+          "url": "https://www.ylet.online/about"
+        },
+        {
+          "@type": "WebPage",
+          "name": "Cubeon Docs",
+          "url": "https://www.ylet.online/docs"
+        },
+        {
+          "@type": "WebPage",
+          "name": "Getting Started with Cubeon",
+          "url": "https://www.ylet.online/getting-started"
+        },
+        {
+          "@type": "WebPage",
+          "name": "Cubeon Bench Texture Editor",
+          "url": "https://www.ylet.online/cubeon-bench"
+        },
+        {
+          "@type": "WebPage",
+          "name": "Cubeon Cosmetics Store",
+          "url": "https://www.ylet.online/store"
+        },
+        {
+          "@type": "WebPage",
+          "name": "Cubeon Doctor Crash Analyzer",
+          "url": "https://www.ylet.online/doctor"
+        }
+      ]
     },
     {
       "@type": "FAQPage",
@@ -234,6 +292,14 @@ var p=(h<5||h>=20)?'night':h<8?'sunrise':h<17?'day':'sunset';var d=document.docu
           "acceptedAnswer": {
             "@type": "Answer",
             "text": "Yes. Open Settings, go to Import, and point it at the folder your mods live in. Cubeon lists everything it finds - mods, resource packs, shader packs, modpacks and worlds - and installs what you pick for the version you chose."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What is Cubeon Bench?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Cubeon Bench is Cubeon's free, browser-based Minecraft Java texture, skin, and resource pack editor. You can draw pixel textures, edit 64 × 64 skins, animate frames, preview blocks in 3D, and export resource pack ZIPs locally without an account."
           }
         },
         {
@@ -639,6 +705,7 @@ var p=(h<5||h>=20)?'night':h<8?'sunrise':h<17?'day':'sunset';var d=document.docu
       <div class="q"><button class="q-a" type="button" aria-expanded="false">How do I play with friends?<span class="plus" aria-hidden="true">+</span></button><div class="q-body"><div><p>In Chat, select Add a friend and enter their Cubeon ID. To play together, join the same Minecraft server using the address supplied by its owner. Match the server's Minecraft version and required mods, and check that it accepts local/offline profiles.</p></div></div></div>
       <div class="q"><button class="q-a" type="button" aria-expanded="false">Is it fast?<span class="plus" aria-hidden="true">+</span></button><div class="q-body"><div><p>In a test on one PC with the same Minecraft version, Cubeon averaged <strong>206 FPS</strong> in game against 152 for FastClient and 119 for SKLauncher - and its worst single second was 102 FPS, where the other two dropped to 37 and 33. The <a href="/benchmarks" style="color:var(--grass-dark);text-decoration:underline">benchmarks page</a> shows the test setup, results and limits.</p></div></div></div>
       <div class="q"><button class="q-a" type="button" aria-expanded="false">Can I bring my own mods or modpacks?<span class="plus" aria-hidden="true">+</span></button><div class="q-body"><div><p>Yes. Open Settings, go to Import, and point it at the folder your mods live in. Cubeon lists everything it finds - mods, resource packs, shader packs, modpacks and worlds - and installs what you pick for the version you chose.</p></div></div></div>
+      <div class="q" id="cubeon-bench-faq"><button class="q-a" type="button" aria-expanded="false">What is Cubeon Bench?<span class="plus" aria-hidden="true">+</span></button><div class="q-body"><div><p><a href="/cubeon-bench">Cubeon Bench</a> is Cubeon's free, browser-based Minecraft Java texture, skin, and resource pack editor. You can draw pixel textures, edit 64 &times; 64 skins, animate frames, preview blocks in 3D, and export resource pack ZIPs locally without an account.</p></div></div></div>
       <div class="q"><button class="q-a" type="button" aria-expanded="false">What does my computer need?<span class="plus" aria-hidden="true">+</span></button><div class="q-body"><div><p>Packaged builds are available for Windows 10 and 11 and 64-bit Linux. Choose the file for your system on the <a href="download.html">download page</a>; Apple Silicon and Intel macOS preview builds are also available. Windows and Linux stable files are on the <a href="https://github.com/Shadow-457/Cubeon/releases/latest">latest stable release</a>. Minecraft itself needs compatible Java and graphics drivers.</p></div></div></div>
       <div class="q"><button class="q-a" type="button" aria-expanded="false">Where are my name and skins kept, and who sees them?<span class="plus" aria-hidden="true">+</span></button><div class="q-body"><div><p>On your computer, in the <strong>.cubeon_launcher</strong> folder inside your user folder. Your skin and cape are shared so other Cubeon players see them when you play together. Change or remove them whenever you like.</p></div></div></div>
       <div class="q"><button class="q-a" type="button" aria-expanded="false">Will you email me?<span class="plus" aria-hidden="true">+</span></button><div class="q-body"><div><p>No. Cubeon never asks for an email address, so there is nothing to unsubscribe from.</p></div></div></div>
