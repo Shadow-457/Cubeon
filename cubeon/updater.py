@@ -4,7 +4,7 @@ The historical filename is retained for packaging and release stamping.
 The automatic update controller lives separately in auto_update.py.
 """
 
-APP_VERSION = "1.4.99"
+APP_VERSION = "1.4.100"
 
 # Public release filenames. Installed executables keep their existing names.
 RELEASE_ASSETS = {
