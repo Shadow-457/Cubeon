@@ -129,6 +129,7 @@ class ContentInstallTests(unittest.TestCase):
             self.assertIn("Cancel download", hint_message(button.tooltip))
             self.assertTrue(all("42%" in hint_message(c.tooltip) for c in [button, *details]))
             self.assertEqual(kw["mc_version"], "1.20.1")
+            self.core.list_mods = lambda *a, **kw: [{"filename": "demo.jar", "enabled": True}]
             return {"installed": ["demo.jar"], "failed": []}
         self.core.get_mod_download = lambda *a, **kw: {"filename": "demo.jar", "url": "offline"}
         self.core.install_mod_with_dependencies = install
@@ -151,6 +152,65 @@ class ContentInstallTests(unittest.TestCase):
         self.assertTrue(all(not c.disabled and text(c) == "Try again" for c in [row.content.controls[-1], *details]))
         details[1].on_click(None)
         self.assertEqual(len(QueuedThread.jobs), 1)
+
+    def test_installed_detail_shows_and_switches_exact_releases(self):
+        fns = self.build_mods()
+        old = dict(project_id="demo", slug="demo", display_name="Demo", filename="demo.jar",
+                   enabled=True, size_kb=1, version="1.0+1.20.1")
+        items = [old, dict(old, filename="demo-archived.jar.disabled", file_id="archive", enabled=False)]
+        self.core.list_mods = lambda *a, **kw: list(items)
+        releases = [
+            dict(id=release_id, filename=filename, url=f"offline/{release_id}", compatible=True,
+                 version_number=version, date_published=date, game_versions=["1.20.1"], loaders=["fabric"])
+            for release_id, filename, version, date in (
+                ("new", "demo.jar", "2.0+1.20.1", "2026-12-08"),
+                ("old", "demo.jar", "1.0+1.20.1", "2026-12-07"),
+                ("archive", "demo-archived.jar", "0.9+1.20.1", "2026-12-06"),
+            )
+        ]
+        row = fns["build_installed_row"](dict(old, file_id="old"))
+        with patch.object(self.core, "get_mod_versions", return_value=releases) as lookup:
+            row.on_click(None)
+            QueuedThread.jobs.pop()()
+            lookup.assert_called_once_with("demo", mc_version="1.20.1", loader="fabric")
+
+        def labels():
+            return [c.value for c in fz.walk(self.mods_root) if isinstance(c, ft.Text)]
+
+        self.assertIn("2.0+1.20.1", labels())
+        self.assertEqual([text(c) for c in self.detail_buttons()], ["Switch", "Switch", "Installed", "Switch"])
+
+        calls = []
+        def install(url, filename, *, file_id, **target):
+            calls.append((url, filename, file_id, target["mc_version"], target["loader"], target["version_id"]))
+            version = next(v["version_number"] for v in releases if v["id"] == file_id)
+            items[0] = dict(old, file_id=file_id, version=version)
+            return {"installed": [filename], "failed": []}
+        self.core.install_mod_with_dependencies = install
+
+        self.detail_buttons()[1].on_click(None)  # Switch from the version row.
+        QueuedThread.jobs.pop()()
+        self.assertIn("You're up to date", labels())
+        self.assertEqual([text(c) for c in self.detail_buttons()], ["Installed", "Switch", "Switch"])
+
+        self.detail_buttons()[1].on_click(None)
+        QueuedThread.jobs.pop()()
+        self.assertEqual([text(c) for c in self.detail_buttons()], ["Switch", "Switch", "Installed", "Switch"])
+        self.assertEqual(calls, [
+            ("offline/new", "demo.jar", "new", "1.20.1", "fabric", "1.20.1"),
+            ("offline/old", "demo.jar", "old", "1.20.1", "fabric", "1.20.1"),
+        ])
+
+    def test_pinned_detail_labels_the_requested_release(self):
+        fns = self.build_mods()
+        with patch.object(self.core, "get_mod_versions", wraps=self.core.get_mod_versions) as lookup:
+            row = fns["build_browse_row"]({"project_id": "demo", "title": "Demo", "file_id": "older"})
+            row.on_click(None)
+            QueuedThread.jobs.pop()()
+            self.assertEqual(lookup.call_args.kwargs["file_id"], "older")
+        labels = [c.value for c in fz.walk(self.mods_root) if isinstance(c, ft.Text)]
+        self.assertIn("Selected release", labels)
+        self.assertNotIn("Latest for your setup", labels)
 
     def test_pack_and_shader_unknown_sizes_and_clamped_percent(self):
         for kind in ("resourcepack", "shader"):

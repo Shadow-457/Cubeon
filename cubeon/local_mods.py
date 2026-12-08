@@ -162,16 +162,6 @@ def selection_warnings(review, selected):
     return warnings
 
 
-def _disabled_name(directory, filename):
-    if not os.path.lexists(os.path.join(directory, filename + '.disabled')):
-        return filename + '.disabled'
-    stem = filename.removesuffix('.jar')
-    index = 2
-    while os.path.lexists(os.path.join(directory, f'{stem}.previous-{index}.jar.disabled')):
-        index += 1
-    return f'{stem}.previous-{index}.jar.disabled'
-
-
 def import_entry(entry, mc_version, loader, *, version_id=None, replace=False):
     from . import storage
     storage.assert_writable()
@@ -208,7 +198,7 @@ def import_entry(entry, mc_version, loader, *, version_id=None, replace=False):
             try:
                 for previous in fresh['replaces']:
                     old = previous['filename']
-                    backup = _disabled_name(directory, old.removesuffix('.disabled'))
+                    backup = mods.disabled_backup_name(directory, old.removesuffix('.disabled'))
                     src, dst = os.path.join(directory, old), os.path.join(directory, backup)
                     os.rename(src, dst)
                     moved.append((src, dst))

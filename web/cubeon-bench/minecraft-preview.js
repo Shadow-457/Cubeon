@@ -373,10 +373,9 @@
       });
     });
   }
-  function addSignedItemReliefPixels(preview,doc,w,h,baseDepth,depths){
-    if(!MT.reliefItem(doc.e)||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Depth relief needs a static 16×16 item texture.');
+  function addSignedSheetReliefPixels(box,doc,w,h,baseDepth,depths){
     var layer={data:doc.data,opacity:1},flat=new Float32Array(256),positive=MT.reliefRectangles(doc.data,1,flat,depths),negative=MT.reliefRectangles(doc.data,1,flat,depths,'negative');
-    if(positive.length+negative.length>380)throw new Error('This relief has too many raised or recessed areas for an item model. Reduce or merge the affected areas.');
+    if(positive.length+negative.length>380)throw new Error('This preview has too many raised or recessed areas. Reduce or merge the affected areas.');
     var byPixel=Array.from({length:256},function(){return []});
     for(var i=0;i<256;i++)if(depths[i]>0)byPixel[i].push({base:0,top:depths[i]});
     function covered(index,from,to){
@@ -407,7 +406,7 @@
         if(visible){var side=sideNames[edge];only.push(side);materials[side]=reliefMaterial(doc,layer,rect,edge,'front')}
       });
       var depth=rect.depth*scaleX;
-      preview.box(-w/2+(rect.x+rect.w/2)*scaleX,-h/2+(rect.y+rect.h/2)*scaleY,
+      box(-w/2+(rect.x+rect.w/2)*scaleX,-h/2+(rect.y+rect.h/2)*scaleY,
         baseDepth/2+(rect.base+rect.depth/2)*scaleX,rect.w*scaleX,rect.h*scaleY,depth,materials,{only:only,reflect:SHEET_BACK});
     });
     negative.forEach(function(rect){
@@ -415,22 +414,21 @@
       ['x-','x+','y-','y+'].forEach(function(edge){
         if(edgeVisible(rect,edge,depth)){var side=sideNames[edge];only.push(side);materials[side]=reliefMaterial(doc,layer,rect,edge,'front')}
       });
-      preview.box(-w/2+(rect.x+rect.w/2)*scaleX,-h/2+(rect.y+rect.h/2)*scaleY,
+      box(-w/2+(rect.x+rect.w/2)*scaleX,-h/2+(rect.y+rect.h/2)*scaleY,
         -depth*scaleX/2,rect.w*scaleX,rect.h*scaleY,baseDepth-depth*scaleX,materials,{only:only,reflect:SHEET_BACK});
     });
   }
-  function addItemReliefPixels(preview,doc,w,h,baseDepth){
-    var depthField=MT.reliefHeights(doc.layers);
-    if(depthField.some(function(depth){return depth<0}))return addSignedItemReliefPixels(preview,doc,w,h,baseDepth,depthField);
+  function addSheetReliefPixels(box,doc,w,h,baseDepth,depthField){
+    if((doc.e.cat!=='block'&&!MT.reliefItem(doc.e))||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Depth relief needs a static 16×16 texture.');
+    if(depthField.some(function(depth){return depth<0}))return addSignedSheetReliefPixels(box,doc,w,h,baseDepth,depthField);
     var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
     if(!layers.length)return;
-    if(!MT.reliefItem(doc.e)||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Raised item pixels need a static 16×16 item texture.');
     var surfaces=layerSurfaceImages(doc.layers);
     var heights=new Float32Array(256),byPixel=Array.from({length:256},function(){return []}),rectangles=[],count=0;
     layers.forEach(function(layer){
       var depths=MT.layerDepths(layer),rects=MT.reliefRectangles(layer.data,layer.opacity,heights,depths);
       count+=rects.length;
-      if(count>380)throw new Error('This relief has too many raised areas for an item model. Reduce or merge the raised areas.');
+      if(count>380)throw new Error('This preview has too many raised areas. Reduce or merge the raised areas.');
       var composite=surfaces[doc.layers.indexOf(layer)];
       rects.forEach(function(rect){rectangles.push({layer:layer,rect:rect,depth:rect.depth,material:reliefMaterial(doc,layer,rect,null,'front',composite)});});
       for(var i=0;i<256;i++)if(layer.data.data[i*4+3]&&layer.opacity>0&&depths[i]>0){
@@ -465,7 +463,7 @@
         var side=sideNames[edge];only.push(side);materials[side]=reliefMaterial(doc,layer,r,edge,'front');
       });
       var depth=item.depth*scaleX;
-      preview.box(-w/2+(r.x+r.w/2)*scaleX,-h/2+(r.y+r.h/2)*scaleY,
+      box(-w/2+(r.x+r.w/2)*scaleX,-h/2+(r.y+r.h/2)*scaleY,
         baseDepth/2+(r.base+item.depth/2)*scaleX,r.w*scaleX,r.h*scaleY,depth,materials,{only:only,reflect:SHEET_BACK});
     });
   }
@@ -493,11 +491,12 @@
     this.width = 220; this.height = 300;
   };
 
-  Preview.prototype.itemEdges = function (m, w, h, depth) {
+  Preview.prototype.sheetEdges = function (m, w, h, depth, {angle = 0, y: offsetY = 0, z: offsetZ = 0} = {}) {
     var cv = m.canvas;
     if (cv.width * cv.height > 4096) return;
     var data = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
     var pw = w / cv.width, ph = h / cv.height, self = this;
+    var rotation = angle ? 'rotateY(' + angle + 'deg) ' : '';
     function opaque(x, y) { return x >= 0 && y >= 0 && x < cv.width && y < cv.height && data[(y * cv.width + x) * 4 + 3] > 0; }
     for (var y = 0; y < cv.height; y++) for (var x = 0; x < cv.width; x++) {
       if (!opaque(x, y)) continue;
@@ -509,10 +508,31 @@
        [0, 1, 'bottom', pw, depth, cx, cy + ph / 2, 'rotateX(-90deg)']].forEach(function (s) {
         if (opaque(x + s[0], y + s[1])) return;
         var el = document.createElement('div'); el.className = 'pv-face pv-face-' + s[2] + ' pv-item-edge';
-        el.style.cssText = 'width:' + s[3] + 'px;height:' + s[4] + 'px;left:' + -s[3] / 2 + 'px;top:' + -s[4] / 2 + 'px;background:' + color + ';transform:translate3d(' + s[5] + 'px,' + s[6] + 'px,0) ' + s[7];
+        el.style.cssText = 'width:' + s[3] + 'px;height:' + s[4] + 'px;left:' + -s[3] / 2 + 'px;top:' + -s[4] / 2 + 'px;background:' + color +
+          ';transform:' + rotation + 'translate3d(' + s[5] + 'px,' + (s[6] + offsetY) + 'px,' + offsetZ + 'px) ' + s[7];
         self.world.appendChild(el);
       });
     }
+  };
+
+  Preview.prototype.blockSheets = function (material, shape) {
+    var crossed = shape === 'cross', size = 170, self = this;
+    // Minecraft rescales the diagonal planes after rotating the cross by 45°.
+    var width = crossed ? size * .9 * Math.SQRT2 : size;
+    var y = shape === 'crop' ? size / 16 : 0, z = crossed ? 0 : size / 4;
+    var lowest = material.depths ? Math.min(0, ...material.depths) : 0;
+    var thickness = lowest < 0 ? 2 - lowest * width / 16 : 0;
+    var angles = crossed ? [45, -45] : [0, 90, 180, -90];
+    function placeOnSheets(cx, cy, cz, w, h, depth, faces, options) {
+      angles.forEach(function (angle) {
+        self.box(cx, cy + y, cz + z, w, h, depth, faces, Object.assign({}, options, {angle: angle}));
+      });
+    }
+    placeOnSheets(0, 0, 0, width, size, thickness, sameMaterial(material), {only: ['front', 'back'], reflect: SHEET_BACK});
+    if (thickness) angles.forEach(function (angle) {
+      self.sheetEdges(material, width, size, thickness, {angle: angle, y: y, z: z});
+    });
+    if (material.depths) addSheetReliefPixels(placeOnSheets, material.doc, width, size, thickness, material.depths);
   };
 
   Preview.prototype.build = async function (doc, skinProject, calm, faceModel) {
@@ -529,17 +549,14 @@
         this.materials = [skinMat]; this.skin(skinMat, doc.e.id.includes('/slim/'));
       } else if (doc.e.cat === 'block') {
         var shape = MT.blockPreviewKind(doc.e);
-        if (shape !== 'box' && !staticDepths(doc)) {
-          var flat = await this.material({id: doc.id}, doc);
+        var blockSheets = shape === 'cross' || shape === 'crop' || shape === 'seagrass';
+        if (blockSheets || (shape !== 'box' && !staticDepths(doc))) {
+          var flat = await this.material({id: doc.id, tint: blockSheets ? MT.tintColor(doc.e) : null}, doc, false, blockSheets);
           if (token !== this.token) return;
           this.materials = [flat];
-          var sheet = sameMaterial(flat);
-          if (shape === 'floor') this.box(0, 60, 0, 170, 0, 170, sheet, {only: ['top', 'bottom'], reflect: {bottom: ' scaleY(-1)'}});
-          else {
-            var cross = shape === 'cross', options = {only: ['front', 'back'], reflect: SHEET_BACK, angle: cross ? 45 : 0};
-            this.box(0, 0, 0, 170, 170, 0, sheet, options);
-            if (cross) this.box(0, 0, 0, 170, 170, 0, sheet, Object.assign({}, options, {angle: -45}));
-          }
+          if (blockSheets) this.blockSheets(flat, shape);
+          else if (shape === 'floor') this.box(0, 60, 0, 170, 0, 170, sameMaterial(flat), {only: ['top', 'bottom'], reflect: {bottom: ' scaleY(-1)'}});
+          else this.box(0, 0, 0, 170, 170, 0, sameMaterial(flat), {only: ['front', 'back'], reflect: SHEET_BACK});
         } else {
           var model = faceModel || MT.blockModel(doc.e), names = Object.keys(model.faces), materials = {}, cache = {};
           var loaded = await Promise.all(names.map(function (n) {
@@ -574,8 +591,8 @@
         if (m.depths) depth = Math.max(depth, -Math.min(0, ...m.depths) * w / 16 + 2);
         this.box(0, 0, 0, w, h, depth, sameMaterial(m), {only: ['front', 'back'], reflect: SHEET_BACK});
         if (item) {
-          this.itemEdges(m, w, h, depth);
-          if (m.depths) addItemReliefPixels(this, doc, w, h, depth);
+          this.sheetEdges(m, w, h, depth);
+          if (m.depths) addSheetReliefPixels(this.box.bind(this), doc, w, h, depth, m.depths);
         }
         this.width = 230; this.height = 230;
       }

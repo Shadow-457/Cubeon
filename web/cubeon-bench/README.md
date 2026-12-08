@@ -30,9 +30,9 @@ python3 tools/serve.py --port 8000
 
 Open **http://127.0.0.1:8000/cubeon-bench/**. Use the same address, port, and
 browser profile to access your saved projects. This server serves only the app.
-The main website also mounts it at `/cubeon-bench/`.
+The main website serves it at `/cubeon-bench`.
 
-The landing page is **http://127.0.0.1:8000/cubeon-bench/landing.html**. Explore
+The landing page is **http://127.0.0.1:8000/cubeon-bench/landing**. Explore
 the texture-editing stations, switch the screenshot theme, and inspect the
 interactive feature inventory. Google sign-in is marked **Coming soon**; guest
 links open the workspace. Its design and font assets work offline. Test the
@@ -54,17 +54,24 @@ compatibility, and an optional PNG icon.
 The library contains 3,964 original Minecraft PNGs with native proportions,
 transparency, and animation sheets. New packs support original, 2×, and 4× scale;
 imports retain their resolution. Block previews use companion faces, items show
-pixel edges, and skins use Minecraft's 64×64 layout. Imported JSON models are
-preserved in exports; previews use the built-in geometry.
+pixel edges, and skins use Minecraft's 64×64 layout. Rose bushes and other crossed
+textures preview on two diagonal planes. Crops such as wheat and aquatic plants
+such as seagrass use four inset planes. Layer depth follows those surfaces in the
+editor. Geometry export supports mapped cuboids and static 16×16 items. Imported
+JSON models are preserved in exports and previews use the built-in geometry.
 
 The default tools are **Draw**, **Erase**, **Fill**, and **Pick**. Choose a color,
 then paint on the canvas. **More tools** contains shapes, selection, and shading;
 their keyboard shortcuts also open the relevant controls. **More colors and
 opacity** contains HEX, opacity, studio colors, and recent colors. Mirroring
 and custom brush sizes are under **Brush settings**.
+Choose **Glow** in the canvas tool dock or press **J**. Drag with the selected
+color to paint a bright center and fading halo. Brush size controls the spread,
+and opacity controls the strength. Each stroke edits the active layer and
+exports with the texture pixels.
 On supported 3D textures, set a layer's **3D depth** to raise its pixels.
-Previously saved per-pixel cuts and recesses continue to appear in the preview
-and resource-pack export. Click a block face in Preview to edit its mapped
+Previously saved per-pixel cuts and recesses appear in the preview and in exports
+for supported models. Click a block face in Preview to edit its mapped
 texture; relief and recess walls appear on every matching block face.
 The canvas opens fitted to its available space. Its footer contains **Fit**,
 zoom, **Grid**, **Hand** panning, and **Help**. For skin projects, use **Skin guide**
@@ -177,6 +184,7 @@ to use pixel commands. Text fields keep their normal typing and clipboard keys.
 | Draw / erase / fill / select | 1 / 2 / 3 / 4 or B / E / G / M |
 | Pick color / line / rectangle / ellipse | 5 / 6 / 7 / 8 or I / L / R / O |
 | Lighten / darken / color picker | U / D / C |
+| Glow brush | J |
 | Mirror left–right / top–bottom | Shift X / Shift Y |
 | Add layer | Shift N |
 | Temporary color pick / filled shape | Alt + click / hold Shift while drawing |
@@ -215,6 +223,8 @@ catalog and offline/file-mode fallback:
 ```sh
 python3 tools/build_texture_catalog.py
 ```
+
+Run `node tools/test_preview.mjs` for the block and item geometry check.
 
 Browser checks require Playwright/Chromium, or Firefox and Pillow:
 

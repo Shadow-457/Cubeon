@@ -520,7 +520,7 @@ body.inapp .theme{display:none}
       <p class="status" id="status" role="status" aria-live="polite"></p>
     </div>
 
-    <p class="legal">Projects and imported packs stay in this browser on this device. Export a ZIP to back up or share your pack. <a href="landing.html">Explore Bench</a> · <a href="/">Back to Cubeon Launcher</a></p>
+    <p class="legal">Projects and imported packs stay in this browser on this device. Export a ZIP to back up or share your pack. <a href="landing">Explore Bench</a> · <a href="/">Back to Cubeon Launcher</a></p>
 
     <div class="onb-wrap" id="onb">
       <div class="pbar" aria-hidden="true"><i></i><i></i></div>
@@ -800,6 +800,9 @@ body.inapp .theme{display:none}
               <button class="tb" type="button" data-t="line" aria-pressed="false" aria-label="Line (L)" title="Line (L)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5"></path><circle cx="5" cy="19" r="1.500" fill="currentColor"></circle><circle cx="19" cy="5" r="1.500" fill="currentColor"></circle></svg></button>
               <button class="tb" type="button" data-t="rect" aria-pressed="false" aria-label="Rectangle (R)" title="Rectangle (R)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"></rect></svg></button>
               <button class="tb" type="button" data-t="ellipse" aria-pressed="false" aria-label="Ellipse (O)" title="Ellipse (O)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="12" rx="9" ry="7"/></svg></button>
+            </div>
+            <div class="tool-group">
+              <button class="tb" type="button" data-t="glow" aria-pressed="false" aria-label="Glow brush (J)" aria-keyshortcuts="J" title="Glow brush · J"><i data-i="sun"></i></button>
             </div>
           </div>
           <div class="edarea" id="edArea" tabindex="0" role="region" aria-label="Drawing canvas"><div class="edwrap" id="edWrap"><canvas id="ec" tabindex="0" aria-label="Editable texture"></canvas><canvas id="eo"></canvas></div></div>
@@ -1457,6 +1460,7 @@ body.inapp .theme{display:none}
 <script src="color-chooser.js"></script>
 <script src="animation-controls.js"></script>
 <script src="image-import.js"></script>
+<script src="glow-brush.js"></script>
 <script src="editor.js"></script>
 <script src="editor-layout.js"></script>
 <script src="workspace.js"></script>

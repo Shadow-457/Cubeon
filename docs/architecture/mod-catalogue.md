@@ -25,6 +25,13 @@ Pasted project/file links preserve provider and optional file identity. Release
 history is fetched in bounded pages on demand. A compatible file that cannot be
 downloaded directly offers its official page and the existing local-import flow.
 
+Opening an installed mod lists compatible releases for its instance.
+The Versions panel displays full release numbers and checks the inventory again
+after a switch. Java receipts identify the active build by provider release ID
+when available. Modrinth also resolves the dependencies for that exact release
+when two builds share a filename. A pasted file link keeps its requested release
+and labels it as selected.
+
 Source-qualified identities key rows, artwork, install claims and dependency
 lookups. Sidecars add `source`, `file_id` and `icon_url` alongside the existing
 project ID, slug and URL. Identified legacy sidecars default to Modrinth;

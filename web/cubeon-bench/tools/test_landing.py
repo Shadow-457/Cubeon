@@ -25,7 +25,7 @@ def capture_editor(browser, url):
     assets.mkdir(exist_ok=True)
     context = browser.new_context(viewport={'width':1440,'height':900},color_scheme='light')
     page = context.new_page()
-    page.goto(url + 'workspace.html', wait_until='domcontentloaded')
+    page.goto(url + 'workspace', wait_until='domcontentloaded')
     page.wait_for_function('window.CB && window.Ed')
     page.evaluate('async()=>{await CB.ready;CB.D.set.calm=true;await enterApp({name:"Pixel maker"})}')
     page.locator('#home-grid .first-project').click()
@@ -75,8 +75,8 @@ def run(browser, url, artifacts):
     assert page.locator('h1').inner_text() == 'Draw, animate, preview.'
     assert page.locator('button.btn:disabled').count() == 2
     assert page.locator('button.btn:disabled').all_inner_texts() == ['Google sign-in · Coming soon'] * 2
-    assert page.locator('a[href="workspace.html"]').filter(has_text='continue as guest').count() == 2
-    assert page.locator('a[href="landing.html"].brand').count() == 2
+    assert page.locator('a[href="workspace"]').filter(has_text='continue as guest').count() == 2
+    assert page.locator('a[href="landing"].brand').count() == 2
     assert page.locator('.links a[href="#editor"], .links a[href="#inside"], .links a[href="#faq"]').count() == 3
     assert page.locator('body').evaluate('e=>e.scrollWidth<=innerWidth')
     assert page.locator('.shot img').count() == 6
@@ -102,11 +102,15 @@ def run(browser, url, artifacts):
     assert all(r.startswith(url) or r == origin + '/_vercel/insights/script.js' or r.startswith('data:') for r in requests), requests
     page.wait_for_function('navigator.serviceWorker && navigator.serviceWorker.controller', timeout=30000)
     context.set_offline(True)
-    page.goto(url + 'landing.html', wait_until='domcontentloaded')
+    page.goto(url + 'landing.html?from=bookmark#faq', wait_until='domcontentloaded')
+    assert page.url == url + 'landing?from=bookmark#faq'
     assert page.locator('h1').inner_text() == 'Draw, animate, preview.'
-    page.locator('a[href="workspace.html"]').filter(has_text='continue as guest').first.click()
+    page.locator('a[href="workspace"]').filter(has_text='continue as guest').first.click()
+    page.wait_for_url(url + 'workspace')
     page.wait_for_function('window.CB && window.Ed')
     assert page.locator('#guest').is_visible()
+    page.goto(url + 'workspace.html?from=install', wait_until='domcontentloaded')
+    assert page.url == url + 'workspace?from=install'
     context.set_offline(False)
     context.close()
 
@@ -118,16 +122,17 @@ def run(browser, url, artifacts):
     mobile.screenshot(path=str(artifacts / 'landing-mobile.png'))
     mobile.screenshot(path=str(artifacts / 'landing-mobile-full.png'),full_page=True)
     assert mobile.locator('button.btn:disabled').count() == 2
-    assert mobile.locator('a[href="workspace.html"]').filter(has_text='continue as guest').count() == 2
+    assert mobile.locator('a[href="workspace"]').filter(has_text='continue as guest').count() == 2
     phone.close()
 
     fallback = browser.new_context(viewport={'width':1440,'height':900},java_script_enabled=False)
     static = fallback.new_page()
-    static.goto(url, wait_until='networkidle')
+    static.goto(url + 'landing.html?from=bookmark#faq', wait_until='networkidle')
+    assert static.url == url + 'landing?from=bookmark#faq'
     assert static.locator('.stairs .word').first.is_visible()
     assert static.locator('.step').first.evaluate('e=>getComputedStyle(e).animationName') == 'none'
     assert static.locator('button.btn:disabled').count() == 2
-    assert static.locator('a[href="workspace.html"]').filter(has_text='continue as guest').count() == 2
+    assert static.locator('a[href="workspace"]').filter(has_text='continue as guest').count() == 2
     fallback.close()
     assert not errors, errors
     print('PASS: supplied landing design, local assets and offline cache, responsive layout, disabled Google sign-in, guest links, interactive inventory, theme controls, FAQ and no-JS fallback', flush=True)

@@ -362,7 +362,9 @@ Mods is one content area with four selectors: **Mods**, **Modpacks**,
 to manage your files, or **Import mods** to add local JARs. Optional category and
 compatibility choices sit under **Filters**. Compact tiles show artwork, name,
 author, download count and installed status; click a tile for its description
-and versions. **Install** adds the matching build. Modpacks create their own
+and versions. **Install** adds the matching build. Open an installed mod's
+**Versions** tab and choose **Switch** beside a compatible release to replace
+the active build for that instance. Modpacks create their own
 instances and do not need to match the selected Minecraft version.
 If Quilt reports resource or shader ZIPs under `<mods>`, Cubeon moves those
 misplaced packs to the game folder's `mods_user_backup/` on the next launch.

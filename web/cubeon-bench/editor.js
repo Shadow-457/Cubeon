@@ -19,7 +19,8 @@
     ellipse:['Ellipse','Drag an oval. Hold Shift to fill it.','O'],
     select:['Select','Drag to select pixels, then copy or clear.','M'],
     light:['Lighten','Drag to make pixels lighter.','U'],
-    dark:['Darken','Drag to make pixels darker.','D']
+    dark:['Darken','Drag to make pixels darker.','D'],
+    glow:['Glow','Drag to add a bright center and a soft halo in the selected color.','J']
   };
   var toolKeys=new Map(),toolButtons=$$('#edTools button[data-t]');
   Object.keys(TOOL_HELP).forEach(function(tool){toolKeys.set(TOOL_HELP[tool][2].toLowerCase(),tool);});
@@ -158,7 +159,10 @@
     else if(t==='light'||t==='dark'){var layer=activeLayer(d),a=layer.data.data,i=(y*d.w+x)*4;if(a[i+3]){var k=t==='light'?1.14:.86;a[i]=Math.min(255,a[i]*k);a[i+1]=Math.min(255,a[i+1]*k);a[i+2]=Math.min(255,a[i+2]*k);layer.dirty=true}}
     else setPx(x,y,rgba());
   }
-  function stamp(x,y){var s=E.size,o=(s-1)>>1;for(var j=0;j<s;j++)for(var i=0;i<s;i++)apply(x-o+i,y-o+j)}
+  function stamp(x,y){
+    if(drag.t==='glow'){drag.glow(x,y);return}
+    var s=E.size,o=(s-1)>>1;for(var j=0;j<s;j++)for(var i=0;i<s;i++)apply(x-o+i,y-o+j);
+  }
   function plot(x,y){
     var d=E.doc,r=viewRect(d);stamp(x,y);
     if(E.mx)stamp(2*r.x+r.w-1-x,y);if(E.my)stamp(x,2*r.y+r.h-1-y);if(E.mx&&E.my)stamp(2*r.x+r.w-1-x,2*r.y+r.h-1-y);
@@ -348,7 +352,14 @@
     try{ec.setPointerCapture(e.pointerId)}catch(_){}
     if(t==='pick'){pickAt(c);drag={t:'pick'};return}
     if(t==='select'){drag={t:t,s:c,l:c};selectArea(c,c);return}
+    if(t==='glow'&&!E.alpha)return;
     pushUndo(d);drag={t:t,s:c,l:c};
+    if(t==='glow'){
+      var layer=activeLayer(d), previous=d.undo[d.undo.length-1];
+      var original=previous.layers.find(function(item){return item.id===layer.id}).data;
+      var glow=window.GlowBrush.stroke(layer.data,original,paintRect(d),rgba(),E.size);
+      drag.glow=function(x,y){if(glow(x,y))layer.dirty=true;};
+    }
     if(t==='fill'){fill(c[0],c[1])}
     else if(t==='line'||t==='rect'||t==='ellipse'){drag.snap=new Uint8ClampedArray(activeLayer(d).data.data);if(t==='line')line(c,c);else if(t==='ellipse')ellipse(c,c,e.shiftKey);else rectShape(c,c,e.shiftKey)}
     else plot(c[0],c[1]);
@@ -402,8 +413,15 @@
       FR.forEach(function(f){octx.strokeRect(f[0]*z+1,f[1]*z+1,f[2]*z-2,f[3]*z-2)});octx.setLineDash([]);
     }
     if(hover&&E.tool!=='fill'&&hover[0]>=r.x&&hover[1]>=r.y&&hover[0]<r.x+r.w&&hover[1]<r.y+r.h){
-      var s=E.size,o=(s-1)>>1;octx.lineWidth=2;octx.strokeStyle='rgba(0,0,0,.85)';octx.strokeRect((hover[0]-r.x-o)*z+1,(hover[1]-r.y-o)*z+1,s*z-2,s*z-2);
-      octx.strokeStyle='rgba(255,255,255,.9)';octx.lineWidth=1;octx.strokeRect((hover[0]-r.x-o)*z+2,(hover[1]-r.y-o)*z+2,s*z-4,s*z-4);
+      if(E.tool==='glow'){
+        octx.beginPath();
+        octx.arc((hover[0]-r.x+.5)*z,(hover[1]-r.y+.5)*z,window.GlowBrush.radius(E.size)*z,0,2*Math.PI);
+        octx.lineWidth=3;octx.strokeStyle='rgba(0,0,0,.85)';octx.stroke();
+        octx.lineWidth=1;octx.strokeStyle='rgba(255,255,255,.9)';octx.stroke();
+      }else{
+        var s=E.size,o=(s-1)>>1;octx.lineWidth=2;octx.strokeStyle='rgba(0,0,0,.85)';octx.strokeRect((hover[0]-r.x-o)*z+1,(hover[1]-r.y-o)*z+1,s*z-2,s*z-2);
+        octx.strokeStyle='rgba(255,255,255,.9)';octx.lineWidth=1;octx.strokeRect((hover[0]-r.x-o)*z+2,(hover[1]-r.y-o)*z+2,s*z-4,s*z-4);
+      }
     }
   }
   function fitZoom(d){var a=$('#edArea'),r=viewRect(d),style=getComputedStyle(a),x=parseFloat(style.paddingLeft)+parseFloat(style.paddingRight),y=parseFloat(style.paddingTop)+parseFloat(style.paddingBottom),z=Math.min((a.clientWidth-x)/r.w,(a.clientHeight-y)/r.h,48);return Math.max(.125,z>=1?Math.floor(z):Math.floor(z*8)/8)}
@@ -606,8 +624,11 @@
           var padding=Math.round(crop[1]*doc.h/16);
           if(padding)hint+=' The first '+padding+(padding===1?' pixel row sits':' pixel rows sit')+' above this face.';
         }
-      }else hint=shape==='cross'?'This preview crosses two copies of the texture. Keep the background transparent.':
-        'This preview shows a flat surface. Paint within the existing shape to preserve its outline.';
+      }else if(shape==='cross'){
+        hint='This preview crosses two copies of the texture. Keep the background transparent.';
+      }else if(shape==='crop'||shape==='seagrass'){
+        hint='This texture appears on four inset planes. Keep the background transparent.';
+      }else hint='This preview shows a flat surface. Paint within the existing shape to preserve its outline.';
     }
     $('#guideName').textContent=doc.e.n;
     $('#guideSize').textContent=doc.w+' × '+doc.h+' px'+(doc.layout?' · '+doc.layout.steps.length+' frames':'');

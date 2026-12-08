@@ -98,6 +98,57 @@ class InstallGraphTests(unittest.TestCase):
         self.assertIn("library-pin.jar", result["installed"])
         self.assertFalse((self.profile / "old.jar").exists())
 
+    def test_switch_uses_selected_build_when_filenames_match(self):
+        self.release("library", "library-new", "2.0")
+        self.release("library", "library-old", "1.0")
+        builds = [
+            self.release("main", "main-new", "2.0", dependencies=[
+                {"version_id": "library-new", "dependency_type": "required"}]),
+            self.release("main", "main-old", "1.0", dependencies=[
+                {"version_id": "library-old", "dependency_type": "required"}]),
+        ]
+        failed = self.release("main", "main-failed", "3.0")
+        for release in (*builds, failed):
+            release["files"][0]["filename"] = "main.jar"
+        backup = self.profile / "main.jar.disabled"
+        backup.write_bytes(jar("main", "0.1"))
+
+        def switch(release):
+            file = release["files"][0]
+            return mods.install_mod_with_dependencies(file["url"], file["filename"],
+                "1.21.11", "fabric", project_id="main", hashes=file["hashes"], file_id=release["id"])
+
+        def assert_active(release, dependency):
+            active = {entry["filename"]: entry for entry in mods.list_mods("1.21.11", "fabric") if entry["enabled"]}
+            self.assertEqual(set(active), {"main.jar", dependency + ".jar"})
+            self.assertEqual(active["main.jar"]["version"], release["version_number"])
+            self.assertEqual(active["main.jar"]["file_id"], release["id"])
+            self.assertEqual(backup.read_bytes(), jar("main", "0.1"))
+
+        for release, dependency in [(builds[0], "library-new"), (builds[1], "library-old"), (builds[0], "library-new")]:
+            self.assertEqual(switch(release)["failed"], [])
+            assert_active(release, dependency)
+
+        with patch.object(net, "download_to", side_effect=RuntimeError("download interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "download interrupted"):
+                switch(failed)
+        assert_active(builds[0], "library-new")
+
+    def test_reversible_switch_disables_the_old_file_with_an_existing_backup(self):
+        for name, version in (("demo-old.jar", "1.0"), ("demo-new.jar", "2.0")):
+            (self.profile / name).write_bytes(jar("demo", version))
+            mods.record_mod_source(str(self.profile), name, "demo", project_id="42",
+                                   source="curseforge", file_id=version)
+        (self.profile / "demo-old.jar.disabled").write_bytes(jar("demo", "0.9"))
+
+        mods.supersede_older_copies(str(self.profile), "demo-new.jar", "demo",
+                                    "42", reversible=True)
+        self.assertEqual({file.name for file in self.profile.glob("*.jar")}, {"demo-new.jar"})
+        self.assertEqual((self.profile / "demo-old.jar.disabled").read_bytes(), jar("demo", "0.9"))
+        backup = "demo-old.previous-2.jar.disabled"
+        self.assertEqual((self.profile / backup).read_bytes(), jar("demo", "1.0"))
+        self.assertEqual(mods._read_meta(str(self.profile), backup)["file_id"], "1.0")
+
     def test_missing_required_dependency_fails_before_main_publication(self):
         main = self.release("main", "missing", dependencies=[
             {"project_id": "absent", "dependency_type": "required"}])

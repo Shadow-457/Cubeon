@@ -225,7 +225,8 @@ class SEOTests(unittest.TestCase):
         for key, page in self.pages.items():
             self.assertIn('/cubeon-bench', page.links, key)
         self.assertIn('/', self.bench.links)
-        self.assertIn('workspace.html', self.bench.links)
+        self.assertIn('workspace', self.bench.links)
+        self.assertNotIn('workspace.html', self.bench.links)
         self.assertEqual((bench / 'index.html').read_bytes(), (bench / 'landing.html').read_bytes())
         self.assertEqual(self.bench.favicons[0]['href'], 'icons/bench-32.png')
         self.assertEqual(self.bench.meta['og:image'], [ORIGIN + '/cubeon-bench/og.png'])
@@ -233,6 +234,9 @@ class SEOTests(unittest.TestCase):
         workspace = Page((bench / 'workspace.html').read_text())
         self.assertIn('noindex', ','.join(workspace.meta['robots']))
         self.assertEqual(workspace.canonicals, [ORIGIN + '/cubeon-bench/workspace'])
+        manifest = json.loads((bench / 'manifest.webmanifest').read_text())
+        self.assertEqual(manifest['start_url'], '/cubeon-bench/workspace')
+        self.assertEqual(manifest['scope'], '/cubeon-bench/')
         for name in ('index', 'workspace'):
             source = (bench / f'{name}.html').read_text()
             self.assertIn('<base href="/cubeon-bench/">', source)

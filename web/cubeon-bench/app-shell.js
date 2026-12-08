@@ -57,7 +57,7 @@
       ['Previous / next texture page', ', / .'],
       ['Switch canvas / 3D preview', 'P'], ['Close panel / leave editor', 'Escape']]],
     ['Painting and selection', [
-      ['Lighten / darken', 'U / D'], ['Open color picker', 'C'],
+      ['Lighten / darken', 'U / D'], ['Glow brush', 'J'], ['Open color picker', 'C'],
       ['Pick color temporarily', 'Alt + click'], ['Filled rectangle / ellipse', 'Hold Shift while drawing'],
       ['Mirror left–right / top–bottom', 'Shift X / Shift Y'], ['Add layer', 'Shift N'],
       ['Smaller / larger brush', '[ / ]'], ['Undo', 'Ctrl / ⌘ Z'],

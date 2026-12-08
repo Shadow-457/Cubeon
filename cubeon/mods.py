@@ -881,12 +881,24 @@ def find_other_copies(profile_dir: str, filename: str,
         if want_source != other_source and (o_slug or o_pid):
             # Identical names across catalogues can identify different forks.
             continue
+        if want_pid and o_pid and want_pid != o_pid:
+            continue
         if (want_slug and o_slug and want_slug == o_slug) or \
            (want_pid and o_pid and want_pid == o_pid):
             out.append({"filename": other, "strong": True})
-        elif want_stem and len(want_stem) >= 3 and want_stem == o_stem:
+        elif not (want_slug and o_slug) and want_stem and len(want_stem) >= 3 and want_stem == o_stem:
             out.append({"filename": other, "strong": False})
     return out
+
+
+def disabled_backup_name(directory: str, filename: str) -> str:
+    if not os.path.lexists(os.path.join(directory, filename + '.disabled')):
+        return filename + '.disabled'
+    stem = filename.removesuffix('.jar')
+    index = 2
+    while os.path.lexists(os.path.join(directory, f'{stem}.previous-{index}.jar.disabled')):
+        index += 1
+    return f'{stem}.previous-{index}.jar.disabled'
 
 
 def supersede_older_copies(profile_dir: str, filename: str,
@@ -904,6 +916,9 @@ def supersede_older_copies(profile_dir: str, filename: str,
     moved = []
     for other in find_other_copies(profile_dir, filename, slug, project_id):
         name = other["filename"]
+        # This disabled sibling shares the newly installed JAR's receipt.
+        if name == filename + ".disabled":
+            continue
         src = os.path.join(profile_dir, name)
         try:
             if other["strong"] and not reversible:
@@ -912,11 +927,17 @@ def supersede_older_copies(profile_dir: str, filename: str,
                 if os.path.exists(meta):
                     os.remove(meta)
             elif not name.endswith(".disabled"):
-                if os.path.lexists(src + '.disabled'):
-                    # Preserve both variants rather than overwriting a disabled
-                    # backup on POSIX during a guessed-stem replacement.
-                    continue
-                os.rename(src, src + ".disabled")
+                backup = disabled_backup_name(profile_dir, name)
+                dst = os.path.join(profile_dir, backup)
+                os.rename(src, dst)
+                try:
+                    if backup != name + ".disabled":
+                        meta = _meta_path(profile_dir, name)
+                        if os.path.exists(meta):
+                            os.rename(meta, _meta_path(profile_dir, backup))
+                except OSError:
+                    os.rename(dst, src)
+                    raise
             else:
                 continue  # already disabled, nothing to do
         except OSError:
@@ -1910,7 +1931,8 @@ def get_mod_versions(project_id_or_slug: str, mc_version: str | None = None,
         versions = net.get_json(
             f"{MODRINTH_API}/version/{file_id}" if file_id else f"{MODRINTH_API}/project/{ref}/version",
             params=params or None, headers=modrinth_headers(),
-            timeout=timeout, attempts=attempts,
+            timeout=timeout,
+            **({"attempts": attempts} if attempts is not None else {}),
         )
         out = []
         for v in ([versions] if file_id else versions):
@@ -3522,7 +3544,8 @@ def installed_project_ids(mc_version: str | None, loader: str | None,
 
 def required_dependencies(project_id_or_slug: str, mc_version: str | None,
                           loader: str = "fabric",
-                          filename: str | None = None, *, cancel_event=None) -> list[dict]:
+                          filename: str | None = None, *, release_id: str | None = None,
+                          cancel_event=None) -> list[dict]:
     """Resolve the chosen build's complete required Modrinth dependency graph.
 
     Keep project IDs and exact version IDs distinct, as Modrinth specifies.
@@ -3558,13 +3581,13 @@ def required_dependencies(project_id_or_slug: str, mc_version: str | None,
     if not versions:
         raise ValueError(f"No compatible build found for {project_id_or_slug}")
     chosen = versions[0]
-    if filename:
-        wanted = filename.removesuffix(".disabled")
-        chosen = next((v for v in versions if any(
-            f.get("filename") == wanted for f in v.get("files", [])
-            if isinstance(f, dict))), None)
+    if filename or release_id:
+        wanted = filename.removesuffix(".disabled") if filename else None
+        chosen = next((v for v in versions if (not release_id or v.get("id") == release_id)
+                       and (not wanted or any(f.get("filename") == wanted for f in v.get("files", [])
+                                              if isinstance(f, dict)))), None)
         if chosen is None:
-            raise ValueError(f"Cannot find dependency metadata for {wanted}; refresh the mod's versions and retry")
+            raise ValueError(f"Cannot find dependency metadata for {wanted or release_id}; refresh the mod's versions and retry")
 
     # Traverse releases once, not filenames or display names. A cycle ends at
     # an already visited release; conflicting exact pins must not silently win.
@@ -3693,6 +3716,7 @@ def install_mod_with_dependencies(download_url: str, filename: str,
             status_cb("Checking dependencies...")
         for dep in required_dependencies(main_project, mc_version, loader,
                                          filename=filename,
+                                         **({"release_id": file_id} if file_id else {}),
                                          **({"cancel_event": cancel_event} if cancel_event is not None else {})):
             net.check_cancelled(cancel_event)
             dep_id = dep.get("project_id")

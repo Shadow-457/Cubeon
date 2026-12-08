@@ -606,11 +606,11 @@ if _row_click is not None:
     _t2 = _texts_of(_dialog2)
     while time.time() < _dl2:
         _t2 = _texts_of(_dialog2)
-        if "Install" in _t2 or "You're up to date" in _t2:
+        if "Switch" in _t2 or "You're up to date" in _t2:
             break
         time.sleep(0.05)
-    check("a fresh mod offers the one-click Install action",
-          "Install" in _t2 and "Latest for your setup" in _t2,
+    check("an installed mod offers to switch to the latest compatible release",
+          "Switch" in _t2 and "Latest for your setup" in _t2,
           f"{_t2[:15]}")
     _versions_tab = next(control for control in _walk(_dialog2) if getattr(control, "data", None) == "mod-detail-tab-versions")
     _versions_tab.on_click(None)

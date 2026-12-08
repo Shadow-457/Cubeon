@@ -89,7 +89,7 @@
   function tintColor(e) {
     e=typeof e==='string'?resolve(e):e;if(!e||e.namespace&&e.namespace!=='minecraft')return null;
     var name=e.id.replace(/^minecraft:/,'');
-    if(/^block\/(grass_block_(top|side_overlay)|short_grass|tall_grass_(top|bottom)|fern|large_fern_(top|bottom)|vine|sugar_cane)$/.test(name))return '#91bd59';
+    if(/^block\/(grass_block_(top|side_overlay)|short_grass|tall_grass_(top|bottom)|fern|large_fern_(top|bottom)|bush|bamboo_stage0|vine|sugar_cane)$/.test(name))return '#91bd59';
     if(/^block\/(oak|jungle|acacia|dark_oak|mangrove)_leaves$/.test(name))return '#77ab2f';
     if(name==='block/spruce_leaves')return '#619961';if(name==='block/birch_leaves')return '#80a755';
     if(/^block\/water_(still|flow)$/.test(name))return '#3f76e4';return null;
@@ -280,10 +280,37 @@
     }).join('') + '</div>';
   }
 
+  // Vanilla cross, tinted_cross, and cross_emissive textures.
+  var crossedTextures = new Set([
+    'acacia_sapling', 'allium', 'amethyst_cluster', 'azure_bluet', 'bamboo_stage0', 'birch_sapling',
+    'blue_orchid', 'brain_coral', 'brown_mushroom', 'bubble_coral', 'bush', 'cactus_flower',
+    'cave_vines', 'cave_vines_lit', 'cave_vines_plant', 'cave_vines_plant_lit', 'cherry_sapling',
+    'closed_eyeblossom', 'cobweb', 'cornflower', 'crimson_fungus', 'crimson_roots', 'dandelion',
+    'dark_oak_sapling', 'dead_brain_coral', 'dead_bubble_coral', 'dead_bush', 'dead_fire_coral',
+    'dead_horn_coral', 'dead_tube_coral', 'fern', 'fire_coral', 'firefly_bush', 'firefly_bush_emissive',
+    'golden_dandelion', 'hanging_roots', 'horn_coral', 'jungle_sapling', 'kelp', 'kelp_plant',
+    'large_amethyst_bud', 'large_fern_bottom', 'large_fern_top', 'lilac_bottom', 'lilac_top',
+    'lily_of_the_valley', 'medium_amethyst_bud', 'nether_sprouts', 'oak_sapling',
+    'open_eyeblossom', 'open_eyeblossom_emissive', 'orange_tulip', 'oxeye_daisy',
+    'pale_hanging_moss', 'pale_hanging_moss_tip', 'pale_oak_sapling', 'peony_bottom', 'peony_top',
+    'pink_tulip', 'poplar_sapling', 'poppy', 'red_mushroom', 'red_shrub', 'red_tulip',
+    'rose_bush_bottom', 'rose_bush_top', 'short_dry_grass', 'short_grass', 'small_amethyst_bud',
+    'spruce_sapling', 'sugar_cane', 'sunflower_bottom', 'sweet_berry_bush_stage0',
+    'sweet_berry_bush_stage1', 'sweet_berry_bush_stage2', 'sweet_berry_bush_stage3',
+    'tall_dry_grass', 'tall_grass_bottom', 'tall_grass_top', 'torchflower',
+    'torchflower_crop_stage0', 'torchflower_crop_stage1', 'tube_coral', 'twisting_vines',
+    'twisting_vines_plant', 'warped_fungus', 'warped_roots', 'weeping_vines', 'weeping_vines_plant',
+    'white_tulip', 'wither_rose'
+  ]);
+
   function blockPreviewKind(entry) {
-    var name = (entry.textureId || entry.id).slice(6);
-    if (/(?:_sapling|_flower|_tulip|_orchid|_mushroom|_fern)$/.test(name) ||
-        /^(short_grass|tall_grass_(top|bottom)|fern|dead_bush|dandelion|poppy|allium|azure_bluet|cornflower|lily_of_the_valley|wither_rose|sugar_cane|fire_[01]|soul_fire_[01])$/.test(name)) return 'cross';
+    var name = (entry.textureId || entry.id).split(':').pop().replace(/^block\//, '');
+    // Fire also uses a crossed approximation for the individual texture.
+    if (crossedTextures.has(name) || /^(?:soul_)?fire_[01]$/.test(name)) return 'cross';
+    if (entry.namespace && !vanilla.byId['block/' + name] &&
+        /(?:_sapling|_flower|_tulip|_orchid|_mushroom|_fern)$/.test(name)) return 'cross';
+    if (/^(?:beetroots_stage[0-3]|carrots_stage[0-3]|nether_wart_stage[0-2]|potatoes_stage[0-3]|wheat_stage[0-7])$/.test(name)) return 'crop';
+    if (/^(?:seagrass|tall_seagrass_(?:top|bottom))$/.test(name)) return 'seagrass';
     if (/^(lily_pad|rail.*|.*_rail.*)$/.test(name)) return 'floor';
     if (/(?:_door_(top|bottom)|_trapdoor)$/.test(name) || /^(ladder|vine)$/.test(name)) return 'plane';
     return 'box';
@@ -378,10 +405,8 @@
     var name=(e.textureId||e.id).split(':').pop().replace(/^block\//,'');
     var root=name.replace(/_(top|side|bottom|front|back|end)$/, '');
     var unsupported=/(?:_door(?:_(top|bottom))?|_trapdoor|_stairs|_slab|_fence(?:_gate)?|_wall|_pane|_bars|_button|_pressure_plate|_sign|_hanging_sign|_bed|_chest|_shulker_box|_head|_skull|_banner|_carpet|_snow|_cake|_torch|_lantern|_flower_pot|_candle|_coral|_rail|_anvil|_bell|_campfire|_composter|_lectern)$/;
-    if(/(?:_sapling|_flower|_tulip|_orchid|_mushroom|_fern)$/.test(name)||
-      /^(short_grass|tall_grass_(top|bottom)|fern|dead_bush|dandelion|poppy|allium|azure_bluet|cornflower|lily_of_the_valley|wither_rose|sugar_cane|fire_[01]|soul_fire_[01])$/.test(name)||
-      unsupported.test(name)||unsupported.test(root)||
-      /^(ladder|vine|lily_pad|rail.*|.*_rail.*)$/.test(name))return null;
+    if(blockPreviewKind(e)!=='box'||/^chorus_flower(?:_dead)?$/.test(name)||
+      unsupported.test(name)||unsupported.test(root))return null;
     var model=blockModel(e,catalog);
     return model.width>0&&model.width<=1&&model.height>0&&model.height<=1&&Object.keys(model.faces).some(function(face){return model.faces[face].id===e.id})?model:null;
   }

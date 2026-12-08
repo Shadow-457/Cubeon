@@ -553,7 +553,11 @@ class ZRustModsUITests(unittest.TestCase):
                     for v, d in (("2.0", "21"), ("1.0", "20"))]
         self.core.get_mod_details, self.core.get_mod_versions = details, releases
         installed = []
-        self.core.install_mod_with_dependencies = lambda *a, **k: installed.append(k) or {"installed": ["demo.hmod"], "failed": []}
+        def install(*args, **kwargs):
+            installed.append(kwargs)
+            self.items = [dict(self.items[0], file_id=kwargs["file_id"])]
+            return {"installed": ["demo.hmod"], "failed": []}
+        self.core.install_mod_with_dependencies = install
         self.view.open_mod_detail(self.hit)
         self.drain()
         self.assertEqual(calls, [("details", "horizon:demo"), ("releases", "horizon:demo")])

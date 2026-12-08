@@ -270,8 +270,9 @@ Screenshots stay under `archive/ui-captures/`.
 The public landing page has its own social card, sitemap entry and website
 navigation link. `/cubeon-bench/workspace` uses `noindex, follow`. Keep the
 production origin, workspace path, storage keys and service worker scope so
-returning users can reopen saved projects. The service worker uses its own
-versioned cache scoped to Bench. Update landing assets with
+returning users can reopen saved projects. The versioned Bench service worker
+redirects old `workspace.html` and `landing.html` bookmarks to their clean
+routes, including offline. Update landing assets with
 `python3 tools/prepare_bench_site.py`.
 
 ## Cosmetics Store and project notes

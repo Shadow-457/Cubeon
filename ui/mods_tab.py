@@ -1073,6 +1073,7 @@ class ModsView:
     def _refresh_after_install(self, target):
         # The installation has already succeeded. A repaint failure must not
         # turn that result into a failed download or encourage a second one.
+        snapshot = None
         try:
             snapshot = self._read_installed_snapshot(target)
             with thread_safe_ui.TREE_LOCK:
@@ -1081,6 +1082,7 @@ class ModsView:
                 self._apply_installed_snapshot(snapshot)
         except Exception:
             logging.getLogger(__name__).warning('post-install refresh failed', exc_info=True)
+        return snapshot
 
     def _render_installed_snapshot(self, all_mods, *, loading=False):
         """
@@ -1413,7 +1415,7 @@ class ModsView:
                     row.content.controls[2].disabled = bool(m.get("issue"))
                     row.content.controls[2].tooltip = hover_hint(m.get("issue"))
                 row.on_click = (
-                    (lambda event, metadata=metadata: self.open_mod_detail(metadata))
+                    (lambda event, metadata=metadata: self.open_mod_detail(metadata, from_installed=True))
                     if not m.get("protected") and (m.get("project_id") or m.get("slug")) else None
                 )
                 return row
@@ -1566,7 +1568,7 @@ class ModsView:
         # Clicking the row (not the switch/delete) opens the full mod menu.
         # Protected/system files have no store identity to look up.
         if not m.get("protected") and (m.get("project_id") or m.get("slug")):
-            row.on_click = lambda e, mm=m: self.open_mod_detail(mm)
+            row.on_click = lambda e, mm=m: self.open_mod_detail(mm, from_installed=True)
         self._remember_row(self.installed_rows, key, (m, row))
         return row
 
@@ -2595,10 +2597,11 @@ class ModsView:
             thread_safe_ui.refresh(self.catalogue_host)
         return True
 
-    def open_mod_detail(self, mod, content_type=None, *, force=False):
+    def open_mod_detail(self, mod, content_type=None, *, force=False, from_installed=False):
         """Open the full menu for one mod, keyed by its Modrinth id or slug.
         Manually dropped-in files have neither, so there is nothing to look
         up - those rows simply don't open a menu."""
+        mod = dict(mod)
         ref = (mod.get("project_id") or mod.get("slug") or "").strip()
         if not ref:
             return
@@ -2606,8 +2609,11 @@ class ModsView:
         content_type = content_type or self._ct()
         detail_source = mod_catalogue.source_of(mod)
         lookup_ref = mod_catalogue.identity(mod, ref) if detail_source != "modrinth" else ref
-        _, detail_mc, detail_loader, detail_version = self._installed_target(content_type)
-        detail_search_mc = self.current_mc_version_for_search()
+        detail_target = self._installed_target(content_type)
+        _, detail_mc, detail_loader, detail_version = detail_target
+        detail_search_mc = detail_mc or self.current_mc_version_for_search()
+        # The Installed row carries a receipt. Only catalogue file links pin the lookup.
+        release_pin = None if from_installed else mod.get("file_id")
         feedback = self.install_registry.project(
             (content_type, detail_mc, detail_loader, detail_version, detail_source), ref, mod.get("slug"))
         title = mod.get("title") or mod.get("display_name") or "Mod"
@@ -2661,20 +2667,76 @@ class ModsView:
             except ValueError:
                 return None
 
-        installed_now = {}
-        try:
-            items = self._cached_installed(content_type)
-            for m in items:
-                if m.get("filename"):
-                    installed_now[m["filename"]] = m
-        except Exception:
-            installed_now = {}
+        inventory = {"items": None}
+        completed_without_scan = None
 
-        def release_installed(version):
-            installed = installed_now.get(version.get("filename"))
-            if detail_source == "horizon" and installed:
-                return (installed.get("file_id") or installed.get("version")) == (version.get("file_id") or version.get("version_number"))
-            return bool(installed)
+        def active_releases(details):
+            # Reindex whenever an install or an inventory scan replaces the snapshot.
+            items = self.installed_snapshots.get(detail_target, ())
+            if completed_without_scan is not None and completed_without_scan[0] is items:
+                items = completed_without_scan[1]
+            if inventory["items"] is items:
+                return inventory
+
+            project_ids = {item.get("project_id") for item in (mod, details)} - {None, ""}
+            slugs = {str(item.get("slug") or "").lower() for item in (mod, details)} - {""}
+            files, releases = {}, set()
+            has_project = False
+            for item in items:
+                filename = item.get("filename")
+                if not filename:
+                    continue
+                if content_type != "mod":
+                    files[filename.removesuffix(".disabled")] = item
+                    continue
+                if detail_source != "horizon" and (filename.endswith(".disabled") or not item.get("enabled", True)):
+                    continue
+                source, project = item.get("source"), item.get("project_id")
+                slug = str(item.get("slug") or "").lower()
+                if source and source != detail_source:
+                    continue
+                if project and project_ids:
+                    if project not in project_ids:
+                        continue
+                    same_project = True
+                else:
+                    if slug and slugs and slug not in slugs:
+                        continue
+                    same_project = bool(slug and slug in slugs)
+                files[filename] = item
+                if same_project:
+                    has_project = True
+                    file_id = item.get("file_id") or (item.get("version") if detail_source == "horizon" else None)
+                    if file_id:
+                        releases.add(str(file_id))
+            inventory.update(items=items, files=files, releases=releases, has_project=has_project)
+            return inventory
+
+        def release_id(version):
+            return version.get("file_id") or version.get("id") or (
+                version.get("version_number") if detail_source == "horizon" else None)
+
+        def release_installed(version, details, versions):
+            active = active_releases(details)
+            wanted_id = release_id(version) if content_type == "mod" else None
+            if wanted_id and str(wanted_id) in active["releases"]:
+                return True
+            existing = active["files"].get(version.get("filename"))
+            if not existing:
+                return False
+            existing_id = existing.get("file_id") or (existing.get("version") if detail_source == "horizon" else None)
+            if existing_id and wanted_id:
+                return str(existing_id) == str(wanted_id)
+            if content_type == "mod":
+                same_file = [v.get("version_number") for v in versions if v.get("filename") == version.get("filename")]
+                if len(same_file) > 1:
+                    descriptor_version = existing.get("version")
+                    return bool(descriptor_version and version.get("version_number") == descriptor_version
+                                and same_file.count(descriptor_version) == 1)
+            return True
+
+        def release_label(version):
+            return str(version.get("version_number") or version.get("name") or version.get("filename") or "Version")
 
         # --- Shared install plumbing ---------------------------------------
         # One path for the top "Install latest" button and every row in the
@@ -2717,6 +2779,7 @@ class ModsView:
                                             eta=_eta.note(done, total)))
 
             def worker():
+                nonlocal completed_without_scan
                 try:
                     result = {"failed": []}
                     feedback.check_cancelled()
@@ -2729,8 +2792,8 @@ class ModsView:
                             hashes=v.get("hashes"),
                             status_cb=on_status, progress_cb=_install_progress,
                             cancel_event=feedback.cancel_event,
-                            **({"source": detail_source, "file_id": v.get("file_id") or v.get("id")}
-                               if detail_source != "modrinth" else {"file_id": v.get("id")}),
+                            file_id=release_id(v),
+                            **({"source": detail_source} if detail_source != "modrinth" else {}),
                         )
                     else:
                         core.download_content(
@@ -2742,21 +2805,23 @@ class ModsView:
                             title=details.get("title"),
                             cancel_event=feedback.cancel_event,
                             progress_cb=lambda done, total: on_status(progress_text(done, total)))
+                except Exception as ex:
+                    self._refresh_after_install(detail_target)
+                    on_error(ex)
+                    return
+                snapshot = self._refresh_after_install(detail_target)
+                with thread_safe_ui.TREE_LOCK:
+                    if snapshot is None and (not result.get("failed") or v["filename"] in result.get("installed", ())):
+                        completed_without_scan = (self.installed_snapshots.get(detail_target, ()), [{
+                            "filename": v["filename"], "file_id": release_id(v), "source": detail_source,
+                            "slug": details.get("slug"), "project_id": details.get("project_id"),
+                        }])
                     if result.get("failed"):
-                        self._refresh_after_install((content_type, detail_mc, detail_loader, detail_version))
                         on_error(RuntimeError("Installed, but dependencies failed: "
                                               + ", ".join(result["failed"])))
-                        self._check_install_issues((content_type, detail_mc, detail_loader, detail_version), result.get("compatibility"))
-                        return
-                    self._refresh_after_install((content_type, detail_mc, detail_loader, detail_version))
-                    with thread_safe_ui.TREE_LOCK:
-                        installed_now[v["filename"]] = {"filename": v["filename"],
-                                                       "file_id": v.get("file_id") or v.get("id"),
-                                                       "version": v.get("version_number")}
+                    else:
                         on_done(0)
-                    self._check_install_issues((content_type, detail_mc, detail_loader, detail_version), result.get("compatibility"))
-                except Exception as ex:
-                    on_error(ex)
+                self._check_install_issues(detail_target, result.get("compatibility"))
             try:
                 threading.Thread(target=worker, daemon=True).start()
             except Exception as error:
@@ -2764,6 +2829,11 @@ class ModsView:
 
         quick_state = {"repaints": []}
         release_state = {"error": None, "checked": False, "next_offset": None, "loading": False}
+
+        def repaint_actions():
+            if current():
+                for repaint in quick_state["repaints"]:
+                    repaint()
 
         def _external_action(url):
             def visit(event):
@@ -2778,11 +2848,18 @@ class ModsView:
                 ft.TextButton("Import from file", on_click=import_file),
             ], spacing=0)
 
-        def _install_button(v, details, *, label="Install", big=False):
+        def _install_button(v, details, versions, *, big=False):
             """An Install button that owns its busy / done / error states."""
             if v.get("compatible") and not v.get("url") and v.get("website_url"):
                 return _external_action(v["website_url"])
-            done = {"v": release_installed(v)}
+            done = {"v": release_installed(v, details, versions)}
+            def action_label():
+                if v.get("compatible") is False:
+                    return "Incompatible"
+                if content_type == "mod" and (active_releases(details)["has_project"]
+                        or any(release_installed(release, details, versions) for release in versions)):
+                    return "Switch"
+                return "Install"
             rust_target = content_type == "mod" and detail_source == "horizon" and rust_engine.is_instance(detail_version)
             blocked = (not detail_mc or not detail_loader or not detail_version
                        or not v.get('url') or not v.get('filename')
@@ -2794,7 +2871,7 @@ class ModsView:
                             if v.get('compatible') is False else
                             'Choose a compatible mod loader on the Play tab first.')
             fg = ON_ACCENT if big else self.ACCENT
-            text = ft.Text(label, size=13 if big else 12,
+            text = ft.Text(action_label(), size=13 if big else 12,
                            weight=ft.FontWeight.W_700,
                            color=TEXT_FAINT if done["v"] else fg)
             icon = ft.Icon(ft.Icons.CHECK_ROUNDED if done["v"]
@@ -2812,16 +2889,11 @@ class ModsView:
                 tooltip=hover_hint(blocked_note if blocked else None),
             )
 
-            seen = {"result": feedback.result_id}
             def paint(job):
-                if seen["result"] != job.result_id:
-                    seen["result"] = job.result_id
-                    if job.result == "success" and job.filename:
-                        installed_now.setdefault(job.filename, {"filename": job.filename})
-                done["v"] = release_installed(v)
+                done["v"] = release_installed(v, details, versions)
                 btn.disabled = job.cancelling if job.busy and job.cancellable else job.busy or done["v"] or blocked
                 text.value = action_text(job) if job.busy else (
-                    i18n.t("Installed") if done["v"] else "Try again" if job.result == "error" else label)
+                    i18n.t("Installed") if done["v"] else "Try again" if job.result == "error" and not blocked else action_label())
                 text.color = self.TEXT_DIM if job.busy else TEXT_FAINT if done["v"] else self.DANGER if job.result == "error" else fg
                 icon.icon = ft.Icons.CLOSE_ROUNDED if job.busy and job.cancellable else ft.Icons.CHECK_ROUNDED if done["v"] and not job.busy else ft.Icons.DOWNLOAD_ROUNDED
                 icon.color = text.color
@@ -2830,6 +2902,8 @@ class ModsView:
                     blocked_note if blocked else None))
 
             def on_click(e):
+                if not current() or detail_target != self._installed_target(content_type):
+                    return
                 if feedback.busy:
                     feedback.cancel()
                     return
@@ -2838,21 +2912,17 @@ class ModsView:
 
                 def finished(fixed):
                     feedback.finish(v.get("filename"))
-                    for _repaint in quick_state.get("repaints", []):
-                        try:
-                            _repaint()
-                        except Exception:
-                            pass
+                    repaint_actions()
                     if fixed:
                         dialogs.show_snack(self.page, f"Installed. Fixed {fixed} problem(s).",
                                            bgcolor=self.SURFACE_HI, text_color=self.TEXT)
 
                 def failed(ex):
+                    with thread_safe_ui.TREE_LOCK:
+                        feedback.finish(error=ex if isinstance(ex, net.DownloadCancelled) else f"Install failed: {ex}")
+                        repaint_actions()
                     if isinstance(ex, net.DownloadCancelled):
-                        feedback.finish(error=ex)
-                        self._refresh_after_install((content_type, detail_mc, detail_loader, detail_version))
                         return
-                    feedback.finish(v.get("filename"), error=f"Install failed: {ex}")
                     dialogs.show_snack(self.page, f"Install failed: {ex}",
                                        bgcolor=self.SURFACE_HI, text_color=self.TEXT)
 
@@ -2894,18 +2964,15 @@ class ModsView:
             return ft.Row(pills, spacing=8, run_spacing=8, wrap=True) if pills else None
 
         def _quick_action(details, versions):
-            """The one thing most people came to do, at the top: get the newest
-            build that matches their game, or see they already have it - no
-            scanning a long list required."""
-            compat = [v for v in versions if v.get("compatible") and v.get("url")]
-            compat.sort(key=lambda v: v.get("date_published") or "", reverse=True)
             holder = ft.Container(width=180)
 
             def _paint():
-                restricted = next((v for v in versions if v.get("compatible") and not v.get("url") and v.get("website_url")), None)
-                if not compat and restricted:
-                    holder.content = _external_action(restricted["website_url"])
-                elif not compat:
+                best = max((v for v in versions if v.get("compatible")
+                            and (v.get("url") and v.get("filename") or v.get("website_url"))),
+                           key=lambda v: v.get("date_published") or "", default=None)
+                if best and not (best.get("url") and best.get("filename")):
+                    holder.content = _external_action(best["website_url"])
+                elif best is None:
                     message = ("Couldn't check compatible releases." if release_state["error"]
                                or not release_state["checked"] else
                                next((v.get("compatibility_reason") for v in versions if v.get("compatibility_reason")),
@@ -2913,38 +2980,33 @@ class ModsView:
                     holder.content = ft.Column([
                         ft.Text(message, size=12.5, color=self.TEXT_DIM,
                                 tooltip=hover_hint(release_state["error"])),
-                        ft.TextButton(content="Retry", on_click=lambda event: self.open_mod_detail(mod, content_type, force=True),
+                        ft.TextButton(content="Retry", on_click=lambda event: self.open_mod_detail(
+                            mod, content_type, force=True, from_installed=from_installed),
                                       style=ft.ButtonStyle(color=self.ACCENT))], spacing=4)
                 else:
-                    best = compat[0]
-                    vnum = str(best.get("version_number")
-                               or best.get("name") or "").split("+", 1)[0]
-                    if release_installed(best):
+                    vnum = release_label(best)
+                    if release_installed(best, details, versions):
                         holder.content = ft.Row(
                             [ft.Icon(ft.Icons.CHECK_CIRCLE_ROUNDED, size=20,
                                      color=self.ACCENT),
                              ft.Column(
-                                 [ft.Text("You're up to date", size=13,
+                                 [ft.Text("Installed" if release_pin else "You're up to date", size=13,
                                           color=self.ACCENT,
                                           weight=ft.FontWeight.W_700),
-                                  ft.Text(f"{vnum} is installed", size=11.5,
-                                          color=self.TEXT_DIM)],
+                                  ft.Text(vnum if release_pin else f"{vnum} is installed", size=11.5,
+                                          color=self.TEXT_DIM, tooltip=hover_hint(vnum))],
                                  spacing=4, expand=True)],
                             spacing=12,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER)
                     else:
-                        holder.content = ft.Row(
-                            [ft.Column(
-                                [ft.Text("Latest for your setup", size=11,
-                                         color=ft.Colors.with_opacity(0.7, self.TEXT), font_family=self.FONT_MONO),
-                                 ft.Text(vnum, size=16, color=self.TEXT,
-                                         weight=ft.FontWeight.W_800,
-                                         font_family=self.FONT_MONO)],
-                                spacing=4, expand=True),
-                             _install_button(best, details,
-                                             label="Install", big=True)],
-                            spacing=12,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER)
+                        holder.content = ft.Column([
+                            ft.Text("Selected release" if release_pin else "Latest for your setup", size=11,
+                                    color=ft.Colors.with_opacity(0.7, self.TEXT), font_family=self.FONT_MONO),
+                            ft.Text(vnum, size=16, color=self.TEXT, weight=ft.FontWeight.W_800,
+                                    font_family=self.FONT_MONO, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+                                    tooltip=hover_hint(vnum)),
+                            _install_button(best, details, versions, big=True),
+                        ], spacing=4, alignment=ft.MainAxisAlignment.CENTER)
                 try:
                     thread_safe_ui.refresh(holder)
                 except Exception:
@@ -2977,10 +3039,6 @@ class ModsView:
         def _versions_section(details, versions):
             """Compatible builds first, and only a handful of them - a mod like
             Sodium has hundreds of releases across every Minecraft version."""
-            compat = [v for v in versions if v.get("compatible")]
-            compat.sort(key=lambda v: v.get("date_published") or "", reverse=True)
-            others = [v for v in versions if not v.get("compatible")]
-            others.sort(key=lambda v: v.get("date_published") or "", reverse=True)
             version_limit = {'value': 8}
             list_holder = ft.Column(spacing=4)
             more_text = ft.Text("", size=12, color=self.ACCENT,
@@ -2997,7 +3055,7 @@ class ModsView:
                 else:
                     ordered = sorted(versions, key=lambda v: (bool(v.get("compatible")), v.get("date_published") or ""), reverse=True)
                     for v in ordered[:version_limit['value']]:
-                        rows.append(_build_version_row(v, details))
+                        rows.append(_build_version_row(v, details, versions))
                     hidden = max(0, len(ordered) - version_limit['value'])
                     if release_state["loading"]:
                         more.visible, more.disabled = True, True
@@ -3048,7 +3106,7 @@ class ModsView:
                                 release_state["loading"] = False
                                 more.disabled = False
                                 if current():
-                                    _paint()
+                                    repaint_actions()
                     try:
                         threading.Thread(target=load_more, daemon=True, name="cubeon-mod-releases").start()
                     except Exception as error:
@@ -3142,10 +3200,9 @@ class ModsView:
 
             select(active["value"])
 
-        def _build_version_row(v, details):
-            vnum = str(v.get("version_number") or v.get("name")
-                       or "version").split("+", 1)[0]
-            already = release_installed(v)
+        def _build_version_row(v, details, versions):
+            vnum = release_label(v)
+            already = release_installed(v, details, versions)
 
             tags = list(v.get("loaders") or [])
             gv = v.get("game_versions") or []
@@ -3175,9 +3232,7 @@ class ModsView:
                             ],
                             spacing=4, expand=True,
                         ),
-                        _install_button(
-                            v, details,
-                            label="Installed" if already else "Install"),
+                        _install_button(v, details, versions),
                     ],
                     spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
@@ -3202,7 +3257,7 @@ class ModsView:
                         lookup_ref, mc_version=detail_search_mc,
                         loader=detail_loader if content_type == "mod" else None,
                         **({"force": True} if force else {}),
-                        **({"file_id": mod["file_id"]} if mod.get("file_id") else {})), None
+                        **({"file_id": release_pin} if release_pin else {})), None
                 except Exception as error:
                     return [], error
 
@@ -3222,20 +3277,15 @@ class ModsView:
                     for v in versions]
             details = {**mod, **details}
             try:
-                target = (content_type, detail_mc, detail_loader, detail_version)
                 with thread_safe_ui.TREE_LOCK:
-                    items = (self.installed_snapshots.get(target) if
-                             time.monotonic() - self.installed_snapshot_at.get(target, 0) < self.INSTALLED_CACHE_SECONDS
-                             else None)
-                if items is None:
-                    snapshot = self._read_installed_snapshot(target)
-                    items = snapshot.items
+                    previous_items = self.installed_snapshots.get(detail_target)
+                    needs_scan = (previous_items is None or time.monotonic() -
+                                  self.installed_snapshot_at.get(detail_target, 0) >= self.INSTALLED_CACHE_SECONDS)
+                if needs_scan:
+                    snapshot = self._read_installed_snapshot(detail_target)
                     with thread_safe_ui.TREE_LOCK:
-                        self._apply_installed_snapshot(snapshot)
-                with thread_safe_ui.TREE_LOCK:
-                    installed_now.clear()
-                    installed_now.update((m['filename'].removesuffix('.disabled'), m)
-                                         for m in items if m.get('filename'))
+                        if self.installed_snapshots.get(detail_target) is previous_items:
+                            self._apply_installed_snapshot(snapshot)
             except Exception:
                 logging.getLogger(__name__).debug('detail installed scan failed', exc_info=True)
             if not details and not versions:
@@ -3482,9 +3532,9 @@ class ModsView:
                             title=mod.get("title"),
                             fix_cb=_note_fix, cancel_event=feedback.cancel_event)
 
+                    self._refresh_after_install((content_type, selected_mc, selected_loader, selected_version))
                     feedback.finish(file_info["filename"], note=fix_note["text"] or (
                         "Installed" + deps_note if deps_note else None))
-                    self._refresh_after_install((content_type, selected_mc, selected_loader, selected_version))
                     # Automatic repair: catch a duplicate/missing dependency
                     # introduced by this install before it can crash a launch.
                     if (content_type == "mod" and not rust_engine.is_instance(selected_version)
