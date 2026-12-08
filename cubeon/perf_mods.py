@@ -24,6 +24,7 @@ import threading
 from . import net
 from .atomicio import write_json
 from .mod_loaders import MOD_CAPABLE_LOADERS
+from .render_compat import VULKANMOD_ID, VULKANMOD_SKIP_BOOST
 from .mods import (LAUNCH_LOOKUP_ATTEMPTS, LAUNCH_LOOKUP_TIMEOUT, delete_mod,
                    download_mod, get_mod_download, list_mods, name_stem,
                    read_mod_metadata, resolve_profile_dir, toggle_mod, is_modpack_profile)
@@ -55,7 +56,7 @@ _KNOWN_PERF_MODS = PERF_MODS + OPTIONAL_PERF_MODS + (_EMBEDDIUM, _CANARY, _RADIU
                               ("rubidium", "", "Rubidium"), ("optifine", "", "OptiFine"))
 
 
-def _suite_candidates(loader, optional_mods=()):
+def _suite_candidates(loader, optional_mods=(), *, vulkan=False):
     """Use native ports and only explicitly selected optional projects."""
     if loader == "forge":
         first = ((_EMBEDDIUM,), (_CANARY, _RADIUM))
@@ -64,8 +65,11 @@ def _suite_candidates(loader, optional_mods=()):
     else:
         first = ((PERF_MODS[0],), (PERF_MODS[1],))
     selected = optional_mods if isinstance(optional_mods, (list, tuple, set, frozenset)) else ()
-    return (first + tuple((entry,) for entry in PERF_MODS[2:])
-            + tuple((entry,) for entry in OPTIONAL_PERF_MODS if entry[0] in selected))
+    candidates = (first + tuple((entry,) for entry in PERF_MODS[2:])
+                  + tuple((entry,) for entry in OPTIONAL_PERF_MODS if entry[0] in selected))
+    if vulkan:
+        return tuple(group for group in candidates if group[0][0] not in VULKANMOD_SKIP_BOOST)
+    return candidates
 
 
 def _equivalents(slug):
@@ -459,21 +463,26 @@ def apply_max_fps_sodium(path: str | None = None, *, preserve_existing: bool = F
     return result
 
 
-def _present(mc_version: str | None, loader: str | None,
-             version_id: str | None = None) -> set:
-    """The performance mods already in this profile, by slug.
+def _inventory(mc_version: str | None, loader: str | None,
+               version_id: str | None = None) -> tuple[set[str], bool]:
+    """Return installed performance mods and whether VulkanMod is enabled.
 
     Matches the recorded Modrinth slug, the display name, the project id and
     the filename, so a jar the user dropped in by hand still counts - a second
     copy of Sodium is a duplicate-mod crash, not a boost."""
-    found: set = set()
+    found: set[str] = set()
     if not mc_version or loader not in MOD_CAPABLE_LOADERS:
-        return found
+        return found, False
     try:
         mods = list_mods(mc_version, loader, version_id=version_id)
     except Exception:
-        return found
+        return found, False
+    vulkan = False
     for mod in mods:
+        if (str(mod.get("mod_id") or "").lower() == VULKANMOD_ID
+                and mod.get("enabled") and loader in ("fabric", "quilt")):
+            vulkan = True
+            continue
         matches = _matching_slugs(mod)
         if not matches and mod.get("filename"):
             descriptor = read_mod_metadata(os.path.join(
@@ -481,7 +490,12 @@ def _present(mc_version: str | None, loader: str | None,
             if descriptor:
                 matches = _matching_slugs(descriptor)
         found.update(matches)
-    return found
+    return found, vulkan
+
+
+def _present(mc_version: str | None, loader: str | None,
+             version_id: str | None = None) -> set[str]:
+    return _inventory(mc_version, loader, version_id)[0]
 
 
 def is_installed(mc_version: str | None, loader: str | None,
@@ -489,8 +503,9 @@ def is_installed(mc_version: str | None, loader: str | None,
     """True when every performance mod is already in the profile."""
     if not mc_version or loader not in MOD_CAPABLE_LOADERS:
         return False
-    present = _present(mc_version, loader, version_id)
-    return all(present & _equivalents(choices[0][0]) for choices in _suite_candidates(loader))
+    present, vulkan = _inventory(mc_version, loader, version_id)
+    return all(present & _equivalents(choices[0][0])
+               for choices in _suite_candidates(loader, vulkan=vulkan))
 
 
 def seed_renderer_options(mc_version, loader, version_id, game_dir):
@@ -566,8 +581,8 @@ def ensure_installed(mc_version: str | None, loader: str | None,
     from . import storage
     storage.reconcile_mod_removals(resolve_profile_dir(mc_version, loader, version_id), loader)
     retired = retire_legacy_more_culling(mc_version, loader, version_id)
-    present = _present(mc_version, loader, version_id)
-    suite = _suite_candidates(loader, optional_mods)
+    present, vulkan = _inventory(mc_version, loader, version_id)
+    suite = _suite_candidates(loader, optional_mods, vulkan=vulkan)
     relevant = set().union(*(_equivalents(choices[0][0]) for choices in suite))
     result["kept"] = sorted(present - relevant)
     try:
@@ -627,7 +642,7 @@ def ensure_installed(mc_version: str | None, loader: str | None,
         if not installed:
             result["failed" if available else "unavailable"].append(primary)
 
-    parts = []
+    parts = ["Skipped competing renderer and batching additions for VulkanMod"] if vulkan else []
     if retired:
         parts.append("disabled legacy More Culling (kept in Mods as Disabled)")
     if repair_dependencies:

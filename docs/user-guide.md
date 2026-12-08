@@ -71,6 +71,10 @@ those choices adds your own PNG, JPG, WebP or animated GIF. Your selection is sa
 instance, including during New Instance setup. Clicking the card itself still selects the instance. Play shows the
 loader as a compact tag beside the version.
 
+On a Fabric instance card, use the sliders icon to choose a compatible Fabric
+Loader build for that Minecraft version. Quit the game before switching. The
+instance keeps its worlds, mods, settings, and name.
+
 The first launch downloads missing game components and can take longer.
 In **Instances → New instance**, you can choose a Java version and loader you
 already have. **Create & Play** reuses the game files and starts a separate
@@ -470,6 +474,13 @@ Compatibility checks cannot detect arbitrary bugs or undeclared gameplay conflic
 inside a mod. Launch-time configuration checks stay non-interactive; declared mod
 issues in ordinary mod profiles stop launch without holding a launch worker open
 while you review them. Curated modpacks use the installed loader's resolution.
+
+With VulkanMod enabled, FPS Boost skips adding Sodium, ImmediatelyFast, and
+Exordium to the selected instance. The compatibility screen flags active
+Sodium and Exordium copies and any mod that declares a matching VulkanMod
+conflict. Use the screen's **Disable** action to keep the JAR and try the
+compatible combination. VulkanMod availability follows its published
+Minecraft and Fabric versions.
 
 Forge and NeoForge ranges use Maven version ordering. For example,
 LionfishAPI `2.4-Fix` satisfies `[2.4,)`, Create `0.5.1.j` satisfies

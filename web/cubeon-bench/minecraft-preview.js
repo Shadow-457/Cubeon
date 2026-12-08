@@ -244,7 +244,7 @@
   }
 
   function addSignedReliefPixels(preview,doc,model,depths){
-    var faces=['top','bottom','front','back','left','right'].filter(function(face){return model.faces[face].id===doc.id});
+    var faces=MT.blockReliefFaces(model,doc.id,false);
     if(doc.w!==16||doc.h!==16||doc.layout||!faces.length)throw new Error('Depth relief needs a supported static 16×16 block face texture.');
     var layer={data:doc.data,opacity:1},flat=new Float32Array(256),positive=MT.reliefRectangles(doc.data,1,flat,depths),negative=MT.reliefRectangles(doc.data,1,flat,depths,'negative');
     var count=(positive.length+negative.length)*faces.length;
@@ -311,12 +311,13 @@
       });
     });
   }
-  function addReliefPixels(preview,doc,model,depthField){
+  function addReliefPixels(preview,doc,model,depthField,mirrored){
     if(depthField.some(function(depth){return depth<0}))return addSignedReliefPixels(preview,doc,model,depthField);
     var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
     if(!layers.length)return;
-    var faces=['top','bottom','front','back','left','right'].filter(function(face){return model.faces[face].id===doc.id});
-    if(doc.w!==16||doc.h!==16||doc.layout||!faces.length)throw new Error('Raised pixels need a supported static 16×16 block face texture.');
+    var faces=MT.blockReliefFaces(model,doc.id,mirrored);
+    if(!faces.length)return;
+    if(doc.w!==16||doc.h!==16||doc.layout)throw new Error('Raised pixels need a supported static 16×16 block face texture.');
     var surfaces=layerSurfaceImages(doc.layers);
     var heights=new Float32Array(256),byPixel=Array.from({length:256},function(){return []}),rectangles=[],count=0;
     layers.forEach(function(layer){
@@ -418,7 +419,7 @@
         -depth*scaleX/2,rect.w*scaleX,rect.h*scaleY,baseDepth-depth*scaleX,materials,{only:only,reflect:SHEET_BACK});
     });
   }
-  function addSheetReliefPixels(box,doc,w,h,baseDepth,depthField){
+  function addSheetReliefPixels(box,doc,w,h,baseDepth,depthField,mirrored){
     if((doc.e.cat!=='block'&&!MT.reliefItem(doc.e))||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Depth relief needs a static 16×16 texture.');
     if(depthField.some(function(depth){return depth<0}))return addSignedSheetReliefPixels(box,doc,w,h,baseDepth,depthField);
     var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
@@ -457,15 +458,24 @@
     }
     var scaleX=w/16,scaleY=h/16,sideNames={'x-':'left','x+':'right','y-':'top','y+':'bottom'};
     rectangles.forEach(function(item){
-      var r=item.rect,layer=item.layer,materials=sameMaterial(item.material),only=['front','back'];
+      var r=item.rect,layer=item.layer,materials=sameMaterial(item.material),only=mirrored?['back']:['front','back'];
       ['x-','x+','y-','y+'].forEach(function(edge){
         if(edgeCovered(r,edge,r.base,r.base+item.depth))return;
         var side=sideNames[edge];only.push(side);materials[side]=reliefMaterial(doc,layer,r,edge,'front');
       });
       var depth=item.depth*scaleX;
+      var z=baseDepth/2+(r.base+item.depth/2)*scaleX;
       box(-w/2+(r.x+r.w/2)*scaleX,-h/2+(r.y+r.h/2)*scaleY,
-        baseDepth/2+(r.base+item.depth/2)*scaleX,r.w*scaleX,r.h*scaleY,depth,materials,{only:only,reflect:SHEET_BACK});
+        mirrored?-z:z,r.w*scaleX,r.h*scaleY,depth,materials,{only:only,reflect:SHEET_BACK});
     });
+  }
+  function drawSheetRelief(box,material,w,h,depth){
+    var doc=material.doc;
+    if(material.depths)addSheetReliefPixels(box,doc,w,h,depth,material.depths,false);
+    var mirrored=MT.mirroredReliefLayers(doc.layers||[]);
+    if(mirrored.length&&doc.w===16&&doc.h===16&&!doc.layout){
+      addSheetReliefPixels(box,Object.assign({},doc,{layers:mirrored}),w,h,depth,MT.reliefHeights(mirrored),true);
+    }
   }
   function skinUV(x, y, w, h, depth) {
     return {top: [x + depth, y, w, depth], bottom: [x + depth + w, y, w, depth],
@@ -532,7 +542,7 @@
     if (thickness) angles.forEach(function (angle) {
       self.sheetEdges(material, width, size, thickness, {angle: angle, y: y, z: z});
     });
-    if (material.depths) addSheetReliefPixels(placeOnSheets, material.doc, width, size, thickness, material.depths);
+    drawSheetRelief(placeOnSheets,material,width,size,thickness);
   };
 
   Preview.prototype.build = async function (doc, skinProject, calm, faceModel) {
@@ -576,9 +586,14 @@
           } else this.box(0, 0, 0, width, height, width, materials);
           var rendered = new Set();
           this.materials.forEach(function (material) {
-            if (!material.depths || rendered.has(material.doc.id)) return;
-            rendered.add(material.doc.id);
-            addReliefPixels(self, material.doc, model, material.depths);
+            var source=material.doc;
+            if (rendered.has(source.id)) return;
+            rendered.add(source.id);
+            if(material.depths)addReliefPixels(self,source,model,material.depths,false);
+            var mirrored=MT.mirroredReliefLayers(source.layers||[]);
+            if(mirrored.length&&source.w===16&&source.h===16&&!source.layout){
+              addReliefPixels(self,Object.assign({},source,{layers:mirrored}),model,MT.reliefHeights(mirrored),true);
+            }
           });
         }
         this.width = 270; this.height = 270;
@@ -587,12 +602,15 @@
         if (token !== this.token) return;
         this.materials = [m];
         var ratio = Math.min(170 / m.w, 170 / m.h), w = m.w * ratio, h = m.h * ratio;
-        var depth = item ? 6 : 1;
-        if (m.depths) depth = Math.max(depth, -Math.min(0, ...m.depths) * w / 16 + 2);
-        this.box(0, 0, 0, w, h, depth, sameMaterial(m), {only: ['front', 'back'], reflect: SHEET_BACK});
+        var bounds = MT.reliefItem(doc.e) ? MT.itemReliefBounds(m.depths) : null;
+        var depth = bounds ? (bounds[1] - bounds[0]) * w / 16 : item ? 6 : 1;
+        var center = bounds ? (bounds[0] + bounds[1] - 16) * w / 32 : 0;
+        this.box(0, 0, center, w, h, depth, sameMaterial(m), {only: ['front', 'back'], reflect: SHEET_BACK});
         if (item) {
-          this.sheetEdges(m, w, h, depth);
-          if (m.depths) addSheetReliefPixels(this.box.bind(this), doc, w, h, depth, m.depths);
+          this.sheetEdges(m, w, h, depth, {z:center});
+          drawSheetRelief(function (x,y,z,w,h,d,faces,options) {
+            self.box(x,y,z+center,w,h,d,faces,options);
+          },m,w,h,depth);
         }
         this.width = 230; this.height = 230;
       }

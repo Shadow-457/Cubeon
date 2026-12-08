@@ -12,6 +12,7 @@ import time
 import zipfile
 
 from . import mods, net
+from .render_compat import VULKANMOD_CONFLICTS, VULKANMOD_ID
 
 MAX_STATES = 96
 MAX_CANDIDATES = 8
@@ -100,7 +101,14 @@ def issues(selected, runtime, mc_version, loader, *, include_disable_options=Fal
                     problems.append(dict(kind="required", owner=key, dependency=identity, mod=name,
                                          predicate=predicate, missing=actual is None,
                                          detail=f"{name} requires {identity} {predicate} ({installed})"))
-            for identity, predicate in (descriptor.get("breaks") or {}).items():
+            breaks = descriptor.get("breaks") or {}
+            if VULKANMOD_ID in owners and VULKANMOD_ID not in breaks:
+                # Fabric treats conflicts as warnings. Vulkan rendering conflicts
+                # can corrupt UI drawing, so surface those through the same Play check.
+                warning = (descriptor.get("conflicts") or {}).get(VULKANMOD_ID)
+                if warning is not None or descriptor.get("id") in VULKANMOD_CONFLICTS:
+                    breaks = {**breaks, VULKANMOD_ID: warning if warning is not None else "*"}
+            for identity, predicate in breaks.items():
                 identity = str(identity).lower()
                 actual = providers.get(identity)
                 if actual is not None and mods.version_satisfies(actual, predicate, loader=loader):

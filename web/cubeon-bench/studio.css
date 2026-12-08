@@ -737,6 +737,8 @@ svg.i{width:19px;height:19px}
 .ed .layer-opacity {display:grid;grid-template-columns:48px minmax(0,1fr) 38px;font-size:11px}
 .ed .layer-opacity input {width:100%;min-width:0;margin:0}
 .ed .layer-opacity output {text-align:right;min-width:0}
+.ed .layer-mirror {display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:var(--muted)}
+.ed .layer-mirror input {margin:0;accent-color:var(--acc)}
 .ed .layer-name {font-size:11px}
 .ed .options-card {padding-block:var(--space-1)}
 .ed .options-card summary,.ed .lb2,.ed .colr label {font-size:11px}

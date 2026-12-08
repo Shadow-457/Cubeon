@@ -413,11 +413,30 @@
   function reliefItem(e) {
     return !!e&&e.cat==='item'&&e.w===16&&e.h===16;
   }
+  function itemReliefBounds(depths) {
+    var lowest = depths ? Math.min(0, ...depths) : 0;
+    return [Math.min(7.5, 8.25 + lowest), 8.5];
+  }
   function layerDepths(layer) {
     if(layer.reliefDepths)return layer.reliefDepths;
     var depths=new Float32Array(256),cuts=layer.depthMap,recesses=layer.recessMap;
     for(var i=0;i<256;i++)depths[i]=Math.max(0,(layer.depth||0)-((cuts&&cuts[i]||0)/4))-((recesses&&recesses[i]||0)/4);
     return depths;
+  }
+  function mirroredReliefLayers(layers) {
+    return layers.filter(function (layer) {
+      return layer.visible && layer.opacity > 0 && layer.mirrorDepth && layer.depth > 0;
+    }).map(function (layer) {
+      var raised = layerDepths(layer).map(function (depth) { return Math.max(0, depth); });
+      return Object.assign({}, layer, {reliefDepths: raised});
+    });
+  }
+  function blockReliefFaces(model, id, mirrored) {
+    var opposite = {top: 'bottom', bottom: 'top', front: 'back', back: 'front', left: 'right', right: 'left'};
+    return Object.keys(opposite).filter(function (face) {
+      var own = model.faces[face].id === id;
+      return mirrored ? !own && model.faces[opposite[face]].id === id : own;
+    });
   }
   function reliefRectangles(image, opacity, heights, depths, sign) {
     var active=new Uint8Array(256),visited=new Uint8Array(256),rectangles=[];
@@ -474,5 +493,5 @@
   }
   var vanilla = catalog(entries);
   window.MinecraftTextures = Object.assign(vanilla, {catalog: catalog, load: load, bytes: bytes, release: release,
-    frame: frame, draw: draw, matches: matches, search: search, within: within, blockModel: blockModel, blockPreviewKind: blockPreviewKind, clipFaceRect: clipFaceRect, blockFaceBounds: blockFaceBounds,reliefModel:reliefModel,reliefItem:reliefItem,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,tintColor:tintColor,tintImage:tintImage});
+    frame: frame, draw: draw, matches: matches, search: search, within: within, blockModel: blockModel, blockPreviewKind: blockPreviewKind, clipFaceRect: clipFaceRect, blockFaceBounds: blockFaceBounds,reliefModel:reliefModel,reliefItem:reliefItem,itemReliefBounds:itemReliefBounds,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,mirroredReliefLayers:mirroredReliefLayers,blockReliefFaces:blockReliefFaces,tintColor:tintColor,tintImage:tintImage});
 })();

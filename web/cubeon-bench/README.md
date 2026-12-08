@@ -60,6 +60,10 @@ such as seagrass use four inset planes. Layer depth follows those surfaces in th
 editor. Geometry export supports mapped cuboids and static 16×16 items. Imported
 JSON models are preserved in exports and previews use the built-in geometry.
 
+**Mirror raised depth** adds a layer's raised pixels to the opposite side in
+the preview and on supported exported models. Recesses stay on the edited
+face. The setting is saved with the layer and follows undo and redo.
+
 The default tools are **Draw**, **Erase**, **Fill**, and **Pick**. Choose a color,
 then paint on the canvas. **More tools** contains shapes, selection, and shading;
 their keyboard shortcuts also open the relevant controls. **More colors and

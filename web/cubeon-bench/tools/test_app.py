@@ -488,7 +488,7 @@ def run(browser, url, artifacts):
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
       const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/grass_block.json']));
       const floors=model.elements.flatMap(element=>Object.entries(element.faces||{})
-        .filter(([,face])=>face.texture&&face.texture.includes('cubeon_relief_0')).map(([direction])=>direction));
+        .filter(([,face])=>face.texture&&face.texture.includes('cubeon_relief_grass_block_side_0')).map(([direction])=>direction));
       return {elements:model.elements.length,floors};
     }''', pack_id)
     assert side_recess_export['elements'] > 1
@@ -525,8 +525,8 @@ def run(browser, url, artifacts):
       const bitmap=await createImageBitmap(new Blob([files['assets/minecraft/textures/block/cubeon_recess/stone.png']]));
       const canvas=document.createElement('canvas');canvas.width=canvas.height=16;
       const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
-      return {base:model.textures.cubeon_recess_base,cutAlpha:ctx.getImageData(0,0,1,1).data[3],
-        cavity:model.elements.some(element=>element.faces.down&&!element.faces.up)};
+      return {base:model.textures.cubeon_recess_base_stone,cutAlpha:ctx.getImageData(0,0,1,1).data[3],
+        cavity:model.elements.some(element=>element.faces.up&&element.from[1]===15.75&&element.to[1]===15.75)};
     }''', pack_id)
     assert recessed_stone['base'] == 'minecraft:block/cubeon_recess/stone'
     assert recessed_stone['cutAlpha'] == 0 and recessed_stone['cavity']
@@ -545,18 +545,18 @@ def run(browser, url, artifacts):
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
       const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/item/ender_pearl.json']));
       const raised=model.elements.filter(element=>Object.values(element.faces).some(face=>face.texture&&face.texture.includes('cubeon_relief')));
-      return {parent:model.parent,raised:raised.length,first:raised[0]};
+      return {guiLight:model.gui_light,raised:raised.length,first:raised[0]};
     }''', pack_id)
-    assert pearl_export['parent'] == 'minecraft:item/generated' and pearl_export['raised'] > 0
+    assert pearl_export['guiLight'] == 'front' and pearl_export['raised'] > 0
     assert pearl_export['first']['from'][2] == 8.5 and pearl_export['first']['to'][2] == 9.5
-    assert {'north', 'south', 'west', 'east', 'up', 'down'} <= set(pearl_export['first']['faces'])
+    assert {'south', 'west', 'east', 'up', 'down'} <= set(pearl_export['first']['faces'])
     page.locator('#edTabs button.tab[data-id="item/ender_pearl"]').click()
     page.locator('[data-layer-select="base"]').click()
     seed_saved_map(page, pack_id, 'item/ender_pearl', 'depthMap', 17, layer_index=1)
     assert page.evaluate('(id)=>CB.find(id).textureLayers["item/ender_pearl"].layers[1].depthMap[17]', pack_id) == 1
     page.locator('#edTabs [data-id="preview"]').click()
     preview_z = page.locator('#pvW .pv-face-front[data-relief-pixel]').first.evaluate('e=>new DOMMatrix(getComputedStyle(e).transform).m43')
-    assert abs(preview_z - 10.96875) < 0.001
+    assert abs(preview_z - 13.28125) < 0.001
     assert page.locator('#pvW .pv-face-back[data-relief-pixel]').count() > 0
     pearl_carved = page.evaluate('''async id=>{
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
@@ -586,7 +586,7 @@ def run(browser, url, artifacts):
       const canvas=document.createElement('canvas');canvas.width=canvas.height=16;
       const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
       return {layer0:model.textures.layer0,cutAlpha:ctx.getImageData(index%16,Math.floor(index/16),1,1).data[3],
-        cavity:model.elements.some(element=>element.from[2]===0&&element.to[2]<8&&element.faces.south&&element.faces.north)};
+        cavity:model.elements.some(element=>element.from[2]===4.25&&element.to[2]===4.5&&element.faces.south&&element.faces.north)};
     }''', [pack_id, flat_index])
     assert 'item/cubeon_recess/ender_pearl' in recessed_pearl['layer0']
     assert recessed_pearl['cutAlpha'] == 0 and recessed_pearl['cavity']
@@ -736,7 +736,7 @@ def run(browser, url, artifacts):
     with zipfile.ZipFile(artifacts / 'offline-pack.zip') as backup:
         assert 'assets/minecraft/textures/item/wooden_hoe.png' in backup.namelist()
         item_model = json.loads(backup.read('assets/minecraft/models/item/wooden_hoe.json'))
-        assert item_model['parent'] == 'minecraft:item/generated'
+        assert item_model['display']['thirdperson_righthand']['rotation'] == [0, -90, 55]
         assert any('north' in element.get('faces', {}) and 'south' in element.get('faces', {}) for element in item_model['elements'])
         assert backup.testzip() is None
     page.screenshot(path=str(artifacts / 'offline-editor.png'))

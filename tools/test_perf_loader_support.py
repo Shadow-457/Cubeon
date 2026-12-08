@@ -95,6 +95,30 @@ class LoaderBoost(unittest.TestCase):
         self.assertEqual(perf.prune_retired_perf_mods('1.20.1', 'fabric', 'fabric'), [])
         self.assertIn('badoptimizations', perf._present('1.20.1', 'fabric', 'fabric'))
 
+    def test_vulkanmod_provisioning_across_client_versions(self):
+        brackets = json.loads(Path(__file__).resolve().parents[1].joinpath('mod/brackets.json').read_text())['brackets']
+        excluded = {'sodium', 'immediatelyfast', 'exordium'}
+        for bracket in brackets:
+            version = bracket['key']
+            with self.subTest(version=version):
+                self.calls.clear()
+                instance = f'vulkan-{version}'
+                profile = Path(mods.get_profile_dir(version, 'fabric', instance))
+                renderer = self.jar(profile, 'renamed.jar', 'vulkanmod', 'fabric')
+                report = perf.ensure_installed(version, 'fabric', version_id=instance,
+                    optional_mods=['exordium'], repair_dependencies=False)
+                self.assertEqual(set(report['installed']), set(perf.PERF_MOD_SLUGS) - excluded)
+                self.assertTrue(excluded.isdisjoint(slug for slug, _ in self.calls))
+                self.assertTrue(perf.is_installed(version, 'fabric', instance))
+                self.assertTrue(renderer.is_file())
+
+        profile = Path(mods.get_profile_dir('1.21.11', 'fabric', 'vulkan-disabled'))
+        self.jar(profile, 'vulkanmod.jar.disabled', 'vulkanmod', 'fabric')
+        self.jar(profile, 'VulkanMod-like-filename.jar', 'differentmod', 'fabric')
+        report = perf.ensure_installed('1.21.11', 'fabric', version_id='vulkan-disabled',
+            optional_mods=['exordium'], repair_dependencies=False)
+        self.assertTrue(excluded.issubset(report['installed']))
+
     def test_optional_removals_and_disabled_jars_are_never_undone(self):
         profile = Path(mods.get_profile_dir('1.20.1', 'fabric', 'fabric'))
         self.jar(profile, 'custom-name.jar', 'ebe', 'fabric')

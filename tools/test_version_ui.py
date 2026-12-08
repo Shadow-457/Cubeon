@@ -171,6 +171,39 @@ if picker_model and FABRIC_ID in cards and "1.21.11" in cards:
     loader_scope["loader_check_cache"][FABRIC_ID] = {
         loader: (True, loader == "fabric") for loader in loader_ids if loader != "vanilla"
     }
+    switch = next((control for control in walk(cards[FABRIC_ID])
+                   if control.data == f"instance-fabric-loader-{FABRIC_ID}"), None)
+    check("only the Fabric card offers loader version switching",
+          switch is not None and not any(str(control.data).startswith("instance-fabric-loader-")
+                                         for control in walk(cards["1.21.11"])))
+    if switch is not None:
+        with patch.object(stubs.core, "get_installed_fabric_loader_version", return_value="0.19.5"), \
+             patch.object(stubs.core, "get_fabric_loader_versions", return_value=[
+                 {"version": "0.20.1", "stable": True}, {"version": "0.19.5", "stable": True}]), \
+             patch.object(stubs.core, "change_fabric_loader_version") as change_loader, \
+             patch("cubeon.watchdog.live_sessions", return_value=[]):
+            switch.on_click(None)
+            dialog = page._dialogs.controls[-1]
+            current = target = None
+            deadline = time.monotonic() + 2
+            while target is None and time.monotonic() < deadline:
+                buttons = {control.data: control for control in walk(dialog) if isinstance(control, ft.TextButton)}
+                current, target = buttons.get("fabric-loader-0.19.5"), buttons.get("fabric-loader-0.20.1")
+                if target is None:
+                    time.sleep(.01)
+            check("the loader catalogue identifies the installed build", current is not None and current.disabled)
+            if target is not None:
+                selection_state["running_sessions"][FABRIC_ID] = {}
+                target.on_click(None)
+                check("a running instance blocks loader changes", not change_loader.called)
+                selection_state["running_sessions"].pop(FABRIC_ID)
+                target.on_click(None)
+                deadline = time.monotonic() + 2
+                while dialog.open and time.monotonic() < deadline:
+                    time.sleep(.01)
+                check("the picker applies the selected loader to the same instance",
+                      change_loader.called and change_loader.call_args.args == (FABRIC_ID, "26.1.2", "0.20.1")
+                      and not dialog.open and not selection_state.get("switching_fabric_loader"))
     with patch.object(stubs.core, "find_installed_loader_version", find_installed_loader_version):
         selection_state["mod_loader"] = "vanilla"
         loader_control.selected_index = loader_ids.index("vanilla")

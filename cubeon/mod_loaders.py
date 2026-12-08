@@ -4,11 +4,12 @@ module (8.0+), so all four loaders install through the same code path.
 """
 import inspect
 import os
-from .storage import runtime_dir
 import re
 import shutil
 import threading
 from contextlib import nullcontext
+from pathlib import Path
+from urllib.parse import quote
 
 # minecraft_launcher_lib costs ~116ms to import (it pulls in requests);
 # nothing here needs it until the user actually installs/launches, so it
@@ -16,11 +17,13 @@ from contextlib import nullcontext
 from .lazy import LazyModule
 mll = LazyModule("minecraft_launcher_lib")
 
-from .paths import MINECRAFT_DIR
-from .versions import (get_installed_versions, install_version,
-                       _InstallCancelBridge, _PatchedMllDownloads,
-                       _DownloadCancelled, _active_install)
 from . import local_cache, net
+from .atomicio import write_json
+from .paths import MINECRAFT_DIR
+from .storage import runtime_dir
+from .versions import (get_installed_versions, install_version, version_folder, _load_version_json,
+                       _InstallCancelBridge, _PatchedMllDownloads,
+                       _DownloadCancelled, _active_install, _make_resilient_download_file)
 
 SUPPORTED_LOADERS = {
     "vanilla": "Vanilla",
@@ -35,6 +38,7 @@ SUPPORTED_LOADERS = {
 # check against instead of re-deriving their own loader whitelist.
 MOD_CAPABLE_LOADERS = ("fabric", "quilt", "forge", "neoforge")
 _LOADER_CATALOGUE_LOCKS = {loader: threading.Lock() for loader in MOD_CAPABLE_LOADERS}
+_FABRIC_LOADER_URL = "https://meta.fabricmc.net/v2/versions/loader"
 _LOADER_CATALOGUE_URLS = {
     "fabric": "https://meta.fabricmc.net/v2/versions/game",
     "quilt": "https://meta.quiltmc.org/v3/versions/game",
@@ -254,6 +258,15 @@ def install_mod_loader(loader_id: str, mc_version: str, progress_cb, status_cb, 
     try:
         with (_active_install(expected_id) if expected_id else nullcontext()):
             owns_attempt = True
+            if loader_id == "fabric" and expected_folder and os.path.isdir(expected_folder):
+                current = _fabric_library_version(
+                    _load_version_json(expected_folder, f"{expected_id}.json") or {})
+                if current and current != kwargs["loader_version"]:
+                    # The version id belongs to an existing instance whose Fabric
+                    # build changed in place. Install the requested build separately.
+                    return _install_fabric_sibling(
+                        expected_id, mc_version, kwargs["loader_version"], callback,
+                        bridge, cancel_event, check_cancel)
             with _PatchedMllDownloads(bridge, explicit_java=True):
                 reported = loader.install(mc_version, runtime_dir(MINECRAFT_DIR), **kwargs)
             callback["setStatus"]("Checking mod loader files")
@@ -304,3 +317,151 @@ def install_mod_loader(loader_id: str, mc_version: str, progress_cb, status_cb, 
 def install_fabric(mc_version: str, progress_cb, status_cb, max_cb) -> str:
     """Kept for backward compat - installs Fabric specifically."""
     return install_mod_loader("fabric", mc_version, progress_cb, status_cb, max_cb)
+
+
+def get_fabric_loader_versions(mc_version: str) -> list[dict]:
+    """Return compatible Fabric loader versions for *mc_version*, newest first."""
+    def _fetch() -> list[dict]:
+        url = f"{_FABRIC_LOADER_URL}/{quote(mc_version, safe='')}"
+        data = net.get_json(url, timeout=8, attempts=2)
+        if not isinstance(data, list):
+            raise ValueError("Invalid Fabric loader version catalogue")
+        out = []
+        for entry in data:
+            if not isinstance(entry, dict):
+                continue
+            loader_info = entry.get("loader")
+            if isinstance(loader_info, dict) and isinstance(loader_info.get("version"), str):
+                out.append({
+                    "version": loader_info["version"],
+                    "stable": bool(loader_info.get("stable", True)),
+                })
+        if not out:
+            raise ValueError(f"No Fabric loader versions found for {mc_version}")
+        return out
+
+    return list(local_cache.cached_call(
+        "fabric_loader_versions", {"mc_version": mc_version},
+        _fetch, max_age=3600, stale_ok=True, background_refresh=True,
+    ))
+
+
+def _fabric_library_version(profile: dict) -> str | None:
+    for library in profile.get("libraries") or []:
+        name = library.get("name") if isinstance(library, dict) else None
+        if isinstance(name, str) and name.startswith("net.fabricmc:fabric-loader:"):
+            return name.split(":")[2]
+    return None
+
+
+def get_installed_fabric_loader_version(version_id: str) -> str | None:
+    """Read the active Fabric build from the profile's library coordinates."""
+    profile = _load_version_json(version_folder(version_id), f"{version_id}.json")
+    return _fabric_library_version(profile or {})
+
+
+def _fabric_profile(mc_version: str, loader_version: str) -> dict:
+    url = f"{_FABRIC_LOADER_URL}/{quote(mc_version, safe='')}/{quote(loader_version, safe='')}/profile/json"
+    profile = net.get_json(url, timeout=8, attempts=2)
+    if (not isinstance(profile, dict) or profile.get("inheritsFrom") != mc_version
+            or profile.get("id") != f"fabric-loader-{loader_version}-{mc_version}"
+            or _fabric_library_version(profile) != loader_version):
+        raise ValueError("Fabric returned a profile for a different version.")
+    return profile
+
+
+def _download_fabric_libraries(runtime: Path, libraries: list[dict], callback, bridge=None):
+    from minecraft_launcher_lib._helper import get_library_path
+
+    library_root = runtime / "libraries"
+    with _PatchedMllDownloads(bridge):
+        download = _make_resilient_download_file()
+        for library in libraries:
+            path = Path(get_library_path(library["name"], runtime))
+            relative = path.relative_to(library_root).as_posix()
+            url = library["url"].rstrip("/") + "/" + quote(relative, safe="/")
+            download(url, str(path), callback=callback, sha1=library.get("sha1"),
+                     minecraft_directory=runtime)
+
+
+def _install_fabric_sibling(canonical_id, mc_version, loader_version, callback,
+                            bridge, cancel_event, check_cancel):
+    runtime = Path(runtime_dir(MINECRAFT_DIR))
+    number = 1
+    while True:
+        instance = f"{canonical_id}-cubeon-{number}"
+        folder = runtime / "versions" / instance
+        existing = _load_version_json(str(folder), f"{instance}.json")
+        if not folder.exists() or (existing and existing.get("inheritsFrom") == mc_version
+                                   and _fabric_library_version(existing) == loader_version):
+            break
+        number += 1
+    with _active_install(instance):
+        profile = _fabric_profile(mc_version, loader_version)
+        install_version(mc_version, callback["setProgress"], callback["setStatus"],
+                        callback["setMax"], cancel_event=cancel_event, explicit_java=True)
+        _download_fabric_libraries(runtime, profile["libraries"], callback, bridge)
+        check_cancel()
+        if existing is None:
+            write_json(str(folder / f"{instance}.json"), dict(profile, id=instance))
+    return instance
+
+
+def change_fabric_loader_version(
+    version_id: str,
+    mc_version: str,
+    new_loader_version: str,
+    *,
+    status_cb=None,
+) -> str:
+    """Download Fabric's libraries, then atomically update one existing profile."""
+    from . import storage
+    from .watchdog import live_sessions
+    from .versions import dependents_of
+
+    with _active_install(version_id):
+        folder = version_folder(version_id)
+        filename = f"{version_id}.json"
+        profile = _load_version_json(folder, filename)
+        current = _fabric_library_version(profile or {})
+        if not current or profile.get("inheritsFrom") != mc_version:
+            raise ValueError("This instance needs a complete Fabric profile for the selected Minecraft version.")
+        if current == new_loader_version:
+            return current
+        affected = {version_id, *dependents_of(version_id)}
+        if any(session.get("version") in affected for session in live_sessions()):
+            raise RuntimeError("Quit Minecraft before changing this Fabric loader.")
+
+        previous = _fabric_profile(mc_version, current)
+        replacement = _fabric_profile(mc_version, new_loader_version)
+        libraries = replacement["libraries"]
+        replaced = {tuple(lib["name"].split(":")[:2])
+                    for source in (previous, replacement) for lib in source["libraries"]}
+        updated = dict(profile)
+        updated["libraries"] = [
+            lib for lib in profile["libraries"] if tuple(lib["name"].split(":")[:2]) not in replaced
+        ] + libraries
+        if not profile.get("mainClass") or profile["mainClass"] == previous.get("mainClass"):
+            updated["mainClass"] = replacement["mainClass"]
+
+        arguments = dict(profile.get("arguments") or {})
+        old_arguments = previous.get("arguments") or {}
+        new_arguments = replacement.get("arguments") or {}
+        for kind in old_arguments.keys() | new_arguments.keys():
+            custom = list(arguments.get(kind) or [])
+            for value in old_arguments.get(kind, []):
+                if value in custom:
+                    custom.remove(value)
+            arguments[kind] = list(new_arguments.get(kind, [])) + custom
+        if arguments or "arguments" in profile:
+            updated["arguments"] = arguments
+
+        callback = {"setStatus": status_cb} if status_cb else {}
+        _download_fabric_libraries(Path(folder).parent.parent, libraries, callback)
+
+        storage.assert_writable()
+        if (_load_version_json(folder, filename) != profile
+                or any(session.get("version") in affected for session in live_sessions())):
+            raise RuntimeError("This instance changed while Fabric was downloading. Try again.")
+        write_json(os.path.join(folder, filename), updated)
+    return new_loader_version

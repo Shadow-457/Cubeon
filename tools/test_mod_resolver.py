@@ -73,6 +73,25 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(self.profile.joinpath("iris-1.10.7.jar.disabled").read_bytes(), old)
         self.assertTrue(self.profile.joinpath(candidate["filename"]).exists())
 
+    def test_vulkan_gui_conflicts_offer_existing_disable_actions(self):
+        renderer = self.local('vulkanmod', '0.5.6', filename='renamed-renderer.jar')
+        mods_to_disable = {
+            'immediatelyfast': self.local('immediatelyfast', '1.8.7', conflicts={'vulkanmod': '<0.6'}),
+            'exordium': self.local('exordium', '2.1.1'),
+            'sodium': self.local('sodium', '0.8.15', breaks={'vulkanmod': '*'}),
+        }
+        self.local('unrelated', '1.0', conflicts={'sodium': '*', 'vulkanmod': '>=0.6'})
+        result = self.run_doctor(auto_fix=False, check_online=False)
+        self.assertEqual({item['owner'] for item in result['unfixed']}, set(mods_to_disable))
+        for issue in result['unfixed']:
+            self.assertEqual(issue['kind'], 'conflict')
+            self.assertEqual(issue['dependency'], 'vulkanmod')
+            self.assertEqual({option['filename'] for option in issue['disable_options']},
+                             {renderer.name, mods_to_disable[issue['owner']].name})
+        self.assertTrue(all(path.is_file() for path in [renderer, *mods_to_disable.values()]))
+        renderer.rename(renderer.with_suffix('.jar.disabled'))
+        self.assertEqual(self.run_doctor(auto_fix=False, check_online=False)['unfixed'], [])
+
     def test_declarer_can_be_downgraded_without_disabling_the_other_mod(self):
         self.local("sodium", "0.8.14", breaks={"iris": "<=1.10.7"})
         iris = self.local("iris", "1.10.7")

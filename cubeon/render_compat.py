@@ -20,6 +20,11 @@ SETTINGS = {
 }
 BACKUP = 'cubeon-rendering-compat-backup.json'
 
+# Sodium replaces the same renderer. Exordium documents VulkanMod as incompatible.
+VULKANMOD_ID = "vulkanmod"
+VULKANMOD_CONFLICTS = frozenset({"sodium", "exordium"})
+VULKANMOD_SKIP_BOOST = VULKANMOD_CONFLICTS | {"immediatelyfast"}
+
 
 def _read(path):
     value = json.loads(path.read_text(encoding='utf-8-sig'))

@@ -2381,12 +2381,14 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                     raise ValueError("Invalid mod dependency descriptor")
                 contact = d.get("contact")
                 contact = contact if isinstance(contact, dict) else {}
+                conflicts = d.get("conflicts")
                 return {
                     "id": d.get("id"),
                     "version": str(d.get("version") or ""),
                     "name": d.get("name") or d.get("id") or "",
                     "depends": d.get("depends") or {},
                     "breaks": d.get("breaks") or {},
+                    **({"conflicts": conflicts} if isinstance(conflicts, dict) else {}),
                     "loaders": ["fabric", "quilt"],
                     "environment": d.get("environment"),
                     "provided": {identity.lower(): str(d.get("version") or "")

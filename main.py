@@ -3523,12 +3523,135 @@ async def main(page: ft.Page):
         except Exception as error:
             failed(error)
 
+    def _change_fabric_loader(vid, mc_version):
+        try:
+            current_ver = core.get_installed_fabric_loader_version(vid)
+        except ValueError as err:
+            _show_snack(str(err))
+            return
+        if not current_ver:
+            _show_snack("Couldn't read the installed Fabric loader version.")
+            return
+        status_text = ft.Text(
+            f"Loading compatible Fabric versions for {mc_version}…",
+            size=12, color=theme.TEXT_DIM,
+        )
+        list_col = ft.ListView(spacing=6, height=300)
+
+        def _apply(ver):
+            with thread_safe_ui.TREE_LOCK, _launch_state_lock:
+                if list_col.disabled or state.get("switching_fabric_loader"):
+                    return
+                if (instance_storage.blocked() or _deleting_versions
+                        or state.get("installing_version") or state.get("launching_version")
+                        or state.get("fixing_mods") or _delete_blocker(vid)):
+                    status_text.value = "Wait for this instance to finish running or updating."
+                    thread_safe_ui.refresh(status_text)
+                    return
+                state["switching_fabric_loader"] = vid
+                status_text.value = f"Installing Fabric {ver}…"
+                list_col.disabled = True
+                close_button.disabled = True
+            thread_safe_ui.refresh(status_text)
+            thread_safe_ui.refresh(list_col)
+            thread_safe_ui.refresh(close_button)
+
+            def _status(message):
+                with thread_safe_ui.TREE_LOCK:
+                    status_text.value = message
+                thread_safe_ui.refresh(status_text)
+
+            def _install():
+                error = None
+                try:
+                    core.change_fabric_loader_version(vid, mc_version, ver, status_cb=_status)
+                except Exception as err:
+                    error = err
+                finally:
+                    with thread_safe_ui.TREE_LOCK, _launch_state_lock:
+                        state["switching_fabric_loader"] = None
+                        if error is not None:
+                            list_col.disabled = False
+                            close_button.disabled = False
+                if error is None:
+                    cubeon_dialogs.close_dialog(page, dlg)
+                    _show_snack(f"Fabric loader updated to {ver}.")
+                else:
+                    _status(f"Failed to change Fabric loader: {error}")
+                    thread_safe_ui.refresh(list_col)
+                    thread_safe_ui.refresh(close_button)
+
+            try:
+                threading.Thread(target=_install, daemon=True, name="cubeon-fabric-loader").start()
+            except RuntimeError as err:
+                with thread_safe_ui.TREE_LOCK, _launch_state_lock:
+                    state["switching_fabric_loader"] = None
+                    list_col.disabled = False
+                    close_button.disabled = False
+                _status(f"Couldn't start the Fabric download: {err}")
+                thread_safe_ui.refresh(list_col)
+                thread_safe_ui.refresh(close_button)
+
+        close_button = ft.TextButton("Close", on_click=lambda e: cubeon_dialogs.close_dialog(page, dlg))
+        dlg = ft.AlertDialog(
+            modal=True,
+            bgcolor=theme.SURFACE,
+            title=ft.Text("Fabric Mod Loader", size=16, weight=ft.FontWeight.W_700, color=theme.TEXT),
+            content=ft.Container(
+                width=360,
+                content=ft.Column([
+                    ft.Text(
+                        f"Minecraft {mc_version}  ·  Current: {current_ver}",
+                        size=12, color=theme.TEXT_DIM, font_family=theme.FONT_MONO,
+                    ),
+                    status_text,
+                    list_col,
+                ], spacing=10, tight=True),
+            ),
+            actions=[close_button],
+        )
+        cubeon_dialogs.open_dialog(page, dlg)
+
+        def _load():
+            try:
+                versions = core.get_fabric_loader_versions(mc_version)
+                rows = []
+                for entry in versions:
+                    ver = entry["version"]
+                    is_cur = ver == current_ver
+                    badge = "current" if is_cur else ("stable" if entry.get("stable") else "beta")
+                    badge_color = theme.ACCENT if is_cur else (theme.TEXT_DIM if entry.get("stable") else theme.TEXT_FAINT)
+                    rows.append(
+                        ft.TextButton(
+                            content=ft.Row([
+                                ft.Text(ver, size=13, color=theme.TEXT, font_family=theme.FONT_MONO,
+                                        weight=ft.FontWeight.W_700 if is_cur else ft.FontWeight.W_400, expand=True),
+                                ft.Text(badge, size=11, color=badge_color, font_family=theme.FONT_MONO),
+                            ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                            data=f"fabric-loader-{ver}",
+                            disabled=is_cur,
+                            on_click=lambda e, v=ver: _apply(v),
+                        )
+                    )
+                    with thread_safe_ui.TREE_LOCK:
+                        list_col.controls = rows
+                        status_text.value = f"{len(versions)} compatible versions"
+                    thread_safe_ui.refresh(list_col)
+                    thread_safe_ui.refresh(status_text)
+            except Exception as err:
+                with thread_safe_ui.TREE_LOCK:
+                    status_text.value = f"Couldn't load versions: {err}"
+                thread_safe_ui.refresh(status_text)
+
+        threading.Thread(target=_load, daemon=True, name="cubeon-fabric-versions").start()
+
     picker = VersionPicker(
         page,
         get_selected=lambda: version_dropdown.value,
         get_icon=_instance_icon,
         on_set_icon=_save_instance_icon,
         on_upload_icon=_upload_instance_icon,
+        on_change_fabric_loader=_change_fabric_loader,
         label_for=_dropdown_label,
         on_pick=_pick_version,
         on_create=_create_new_instance,
@@ -4695,6 +4818,9 @@ async def main(page: ft.Page):
             if state.get("fixing_mods"):
                 _show_snack("Mod changes are still in progress. Wait for them to finish before playing.")
                 return False
+            if state.get("switching_fabric_loader"):
+                _show_snack("Wait for the Fabric loader change before playing.")
+                return False
             # A pack install (Modpacks tab / Import) is writing this version
             # right now. This is the second way in - on_play_click checks it
             # too, but instance creation can enter here directly, so the
@@ -5770,7 +5896,7 @@ async def main(page: ft.Page):
             affected = {vid, *core.dependents_of(vid)}
             from cubeon import watchdog
             live = {*state["running_sessions"], state.get("installing_version"),
-                    state.get("launching_version")}
+                    state.get("launching_version"), state.get("switching_fabric_loader")}
             live.update(rec.get("version") for rec in watchdog.live_sessions())
             if affected & live:
                 return "Can't delete this instance while it or a dependent instance is in use."
@@ -8507,7 +8633,8 @@ async def main(page: ft.Page):
                     or _deleting_versions or any_busy() or versions.active_installs()
                     or modpacks.active_pack_installs()
                     or any(state.get(key) for key in ("running_version", "installing_version",
-                                                      "launching_version", "ending_session", "fixing_mods"))
+                                                      "launching_version", "ending_session", "fixing_mods",
+                                                      "switching_fabric_loader"))
                     or (_storage_prompt is not None and _storage_prompt.phase in ("migrating", "restart"))):
                 return False
             if not instance_storage.claim_launcher_update():

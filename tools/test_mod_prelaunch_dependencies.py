@@ -21,12 +21,13 @@ _sandbox_home.isolate()
 from cubeon import account_switcher, mod_dependencies as deps, mods, net, perf_mods
 
 
-def jar(identity, version, depends=None, nested=None, breaks=None):
+def jar(identity, version, depends=None, nested=None, breaks=None, conflicts=None):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("fabric.mod.json", json.dumps({
             "schemaVersion": 1, "id": identity, "version": version,
-            "name": identity, "depends": depends or {}, "breaks": breaks or {}}))
+            "name": identity, "depends": depends or {}, "breaks": breaks or {},
+            **({"conflicts": conflicts} if conflicts is not None else {})}))
         for key, child in (nested or {}).items():
             archive.writestr(f"META-INF/jars/{key}.jar", child)
     return buffer.getvalue()
@@ -434,8 +435,9 @@ class DependencyTests(unittest.TestCase):
 
     def test_perf_installer_repairs_dependencies_of_kept_mods(self):
         self.remote_jar("cloth-config")
-        with patch.object(perf_mods, "_present", return_value=set(perf_mods.PERF_MOD_SLUGS)), \
-                patch.object(perf_mods, "get_mod_download") as perf_lookup, \
+        for slug in perf_mods.PERF_MOD_SLUGS:
+            self.profile.joinpath(f"{slug}.jar").write_bytes(jar(slug, "1"))
+        with patch.object(perf_mods, "get_mod_download") as perf_lookup, \
                 patch.object(mods, "get_mod_download", side_effect=self.lookup), \
                 patch.object(net, "download_to", side_effect=self.download):
             report = perf_mods.ensure_installed(self.mc, "fabric", version_id=self.instance)

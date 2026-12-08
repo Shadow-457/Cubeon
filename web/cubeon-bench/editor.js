@@ -46,7 +46,7 @@
   }
   function clone(id){return new ImageData(new Uint8ClampedArray(id.data),id.width,id.height)}
   function layerId(){return 'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
-  function makeLayer(name,data,id){var canvas=document.createElement('canvas');canvas.width=data.width;canvas.height=data.height;return {id:id||layerId(),name:name,visible:true,opacity:1,depth:0,depthMap:new Uint8Array(256),recessMap:new Uint8Array(256),data:data,canvas:canvas,dirty:true}}
+  function makeLayer(name,data,id){var canvas=document.createElement('canvas');canvas.width=data.width;canvas.height=data.height;return {id:id||layerId(),name:name,visible:true,opacity:1,depth:0,mirrorDepth:false,depthMap:new Uint8Array(256),recessMap:new Uint8Array(256),data:data,canvas:canvas,dirty:true}}
   function supportsLayerDepth(d){
     if(!d||E.p.type==='skin'||d.w!==16||d.h!==16||d.layout||d.e.animation)return false;
     return d.e.cat==='block'||MT.reliefItem(d.e);
@@ -57,12 +57,12 @@
     if(!saved||!Array.isArray(saved.layers)||!saved.layers.length||saved.layers.length>24)throw new Error('This texture has an invalid layer stack.');
     var ids=new Set();
     layers=saved.layers.map(function(item){
-      if(!item||typeof item.id!=='string'||!/^l[a-z0-9]{1,32}$|^base$/.test(item.id)||ids.has(item.id)||typeof item.name!=='string'||typeof item.visible!=='boolean'||!Number.isFinite(item.opacity)||item.opacity<0||item.opacity>1||item.depth!==undefined&&(!Number.isFinite(item.depth)||item.depth<0||item.depth>4))throw new Error('This texture has invalid layer settings.');
+      if(!item||typeof item.id!=='string'||!/^l[a-z0-9]{1,32}$|^base$/.test(item.id)||ids.has(item.id)||typeof item.name!=='string'||typeof item.visible!=='boolean'||!Number.isFinite(item.opacity)||item.opacity<0||item.opacity>1||item.depth!==undefined&&(!Number.isFinite(item.depth)||item.depth<0||item.depth>4)||item.mirrorDepth!==undefined&&typeof item.mirrorDepth!=='boolean')throw new Error('This texture has invalid layer settings.');
       ids.add(item.id);
       var pixels=codec.decode(item.pixels,project);
       if(pixels.width!==data.width||pixels.height!==data.height)throw new Error('This texture has layers with mismatched dimensions.');
       if(item.depthMap!==undefined&&(!Array.isArray(item.depthMap)||item.depthMap.length!==256||item.depthMap.some(function(value){return !Number.isInteger(value)||value<0||value>16}))||item.recessMap!==undefined&&(!Array.isArray(item.recessMap)||item.recessMap.length!==256||item.recessMap.some(function(value){return !Number.isInteger(value)||value<0||value>16})))throw new Error('This texture has invalid pixel depth settings.');
-      var layer=makeLayer(item.name.slice(0,40),pixels,item.id);layer.visible=item.visible;layer.opacity=item.opacity;layer.depth=item.depth===undefined?0:item.depth;if(item.depthMap)layer.depthMap.set(item.depthMap);if(item.recessMap)layer.recessMap.set(item.recessMap);return layer;
+      var layer=makeLayer(item.name.slice(0,40),pixels,item.id);layer.visible=item.visible;layer.opacity=item.opacity;layer.depth=item.depth===undefined?0:item.depth;layer.mirrorDepth=!!item.mirrorDepth;if(item.depthMap)layer.depthMap.set(item.depthMap);if(item.recessMap)layer.recessMap.set(item.recessMap);return layer;
     });
     return {layers:layers,activeLayerId:ids.has(saved.activeLayerId)?saved.activeLayerId:layers[0].id};
   }
@@ -82,7 +82,7 @@
   }
   function saveLayers(d){
     E.p.textureLayers=E.p.textureLayers||{};
-    E.p.textureLayers[d.id]={activeLayerId:d.activeLayerId,layers:d.layers.map(function(layer){return {id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,depthMap:Array.from(layer.depthMap),recessMap:Array.from(layer.recessMap),pixels:codec.encode(layer.data)}})};
+    E.p.textureLayers[d.id]={activeLayerId:d.activeLayerId,layers:d.layers.map(function(layer){return {id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,mirrorDepth:!!layer.mirrorDepth,depthMap:Array.from(layer.depthMap),recessMap:Array.from(layer.recessMap),pixels:codec.encode(layer.data)}})};
   }
   function refreshEntry(d){
     d.e=TA.effectiveEntry(d.source,d.animationOverride,d.w,d.h);
@@ -227,9 +227,9 @@
     setColor('#'+hex2(a[i])+hex2(a[i+1])+hex2(a[i+2]),true);
     setAlpha(Math.round(a[i+3]/255*100));
   }
-  function checkpoint(d){return {layers:d.layers.map(function(layer){return {id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,depthMap:new Uint8Array(layer.depthMap),recessMap:new Uint8Array(layer.recessMap),data:clone(layer.data)}}),activeLayerId:d.activeLayerId,animation:TA.copy(d.animationOverride),frame:d.frame,frameView:d.frameView,selection:d.selection&&Object.assign({},d.selection)}}
+  function checkpoint(d){return {layers:d.layers.map(function(layer){return {id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,mirrorDepth:layer.mirrorDepth,depthMap:new Uint8Array(layer.depthMap),recessMap:new Uint8Array(layer.recessMap),data:clone(layer.data)}}),activeLayerId:d.activeLayerId,animation:TA.copy(d.animationOverride),frame:d.frame,frameView:d.frameView,selection:d.selection&&Object.assign({},d.selection)}}
   function pushUndo(d,quiet){d.undo.push(checkpoint(d));var bytes=d.undo.reduce(function(sum,item){return sum+item.layers.reduce(function(total,layer){return total+layer.data.data.byteLength},0)},0);while(d.undo.length>1&&(d.undo.length>60||bytes>25165824)){var removed=d.undo.shift();bytes-=removed.layers.reduce(function(total,layer){return total+layer.data.data.byteLength},0)}d.redo.length=0;if(!quiet)sync()}
-  function restoreCheckpoint(d,item){d.layers=item.layers.map(function(layer){var result=makeLayer(layer.name,layer.data,layer.id);result.visible=layer.visible;result.opacity=layer.opacity;result.depth=layer.depth||0;result.depthMap.set(layer.depthMap||[]);result.recessMap.set(layer.recessMap||[]);return result});d.activeLayerId=item.activeLayerId;d.animationOverride=TA.copy(item.animation);d.frame=item.frame;d.frameView=item.frameView;d.selection=item.selection;redraw();setZoom(fitZoom(d),true);commit(d)}
+  function restoreCheckpoint(d,item){d.layers=item.layers.map(function(layer){var result=makeLayer(layer.name,layer.data,layer.id);result.visible=layer.visible;result.opacity=layer.opacity;result.depth=layer.depth||0;result.mirrorDepth=!!layer.mirrorDepth;result.depthMap.set(layer.depthMap||[]);result.recessMap.set(layer.recessMap||[]);return result});d.activeLayerId=item.activeLayerId;d.animationOverride=TA.copy(item.animation);d.frame=item.frame;d.frameView=item.frameView;d.selection=item.selection;redraw();setZoom(fitZoom(d),true);commit(d)}
   function redraw(){
     var d=E.doc;d.data=composite(d);d.w=d.data.width;d.h=d.data.height;
     if(d.cv.width!==d.w||d.cv.height!==d.h){d.cv.width=d.w;d.cv.height=d.h}
@@ -699,7 +699,7 @@
         '<button class="layer-icon" type="button" data-layer-delete="'+id+'" aria-label="Delete '+esc(layer.name)+'"'+(d.layers.length===1?' disabled':'')+'>×</button></div>'+
         '<input class="layer-name" data-layer-name="'+id+'" maxlength="40" aria-label="Layer name" value="'+esc(layer.name)+'">'+
         '<label class="layer-opacity">Opacity <input type="range" min="0" max="100" value="'+Math.round(layer.opacity*100)+'" data-layer-opacity="'+id+'" aria-label="'+esc(layer.name)+' opacity"><output>'+Math.round(layer.opacity*100)+'%</output></label>'+
-        (supportsLayerDepth(d)?'<label class="layer-opacity">3D depth <input type="range" min="0" max="4" step="0.25" value="'+(layer.depth||0)+'" data-layer-depth="'+id+'" aria-label="'+esc(layer.name)+' 3D depth"><output>'+(layer.depth||0)+' px</output></label>':'')+'</div>';
+        (supportsLayerDepth(d)?'<label class="layer-opacity">3D depth <input type="range" min="0" max="4" step="0.25" value="'+(layer.depth||0)+'" data-layer-depth="'+id+'" aria-label="'+esc(layer.name)+' 3D depth"><output>'+(layer.depth||0)+' px</output></label><label class="layer-mirror"><input type="checkbox" data-layer-mirror="'+id+'"'+(layer.mirrorDepth?' checked':'')+' aria-label="'+esc(layer.name)+' mirror raised depth"> Mirror raised depth</label>':'')+'</div>';
     }).join('');
     $('#layerAdd').disabled=d.layers.length>=24;
     $('#layerDuplicate').disabled=d.layers.length>=24;
@@ -714,7 +714,7 @@
       if(d.layers.length>=24){CB.toast('A texture can have up to 24 layers.');return}
       pushUndo(d);var source=action==='duplicate'?layer:null;
       var created=makeLayer(action==='duplicate'?source.name+' copy':'Layer '+(d.layers.length+1),source?clone(source.data):new ImageData(d.w,d.h));
-      if(source){created.visible=source.visible;created.opacity=source.opacity;created.depth=source.depth||0;created.depthMap.set(source.depthMap);created.recessMap.set(source.recessMap)}else if(supportsLayerDepth(d))created.depth=1;
+      if(source){created.visible=source.visible;created.opacity=source.opacity;created.depth=source.depth||0;created.mirrorDepth=!!source.mirrorDepth;created.depthMap.set(source.depthMap);created.recessMap.set(source.recessMap)}else if(supportsLayerDepth(d))created.depth=1;
       d.layers.splice(Math.max(0,index)+1,0,created);d.activeLayerId=created.id;finishLayerChange(d);return;
     }
     if(action==='merge'){
@@ -815,6 +815,9 @@
       else if(layer)target.value=layer.name;
     }else if(target.matches('[data-layer-opacity],[data-layer-depth]')){
       delete target.dataset.undoCaptured;commit(d);
+    }else if(target.matches('[data-layer-mirror]')){
+      var mirrorLayer=d.layers.find(function(item){return item.id===target.dataset.layerMirror});if(!mirrorLayer)return;
+      pushUndo(d,true);mirrorLayer.mirrorDepth=!!target.checked;redraw();commit(d);
     }
   });
   $('#edCat').innerHTML=MT.options();

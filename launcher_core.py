@@ -47,6 +47,7 @@ from cubeon.mod_loaders import (
     SUPPORTED_LOADERS, MOD_CAPABLE_LOADERS,
     is_loader_supported, is_fabric_supported, get_loader_minecraft_versions,
     find_installed_loader_version, install_mod_loader, install_fabric,
+    get_fabric_loader_versions, get_installed_fabric_loader_version, change_fabric_loader_version,
 )
 
 # --- launch ---
