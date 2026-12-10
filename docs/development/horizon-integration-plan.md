@@ -125,10 +125,15 @@ The existing install/launch/run claims, cancellation, Play/Quit, detached proces
 watchdog, logs, playtime and exit callbacks are reused. Cancelling preparation
 also terminates its exporter process tree. Runtime/resource replacements stage
 and validate new files before swapping, retaining the previous files on failure.
+Release metadata requests retry transient connection failures. Archive retries
+resume verified transfers across launcher sessions. The archive SHA-256 and size
+must match the pinned release metadata before extraction. The launcher logs
+installation and preparer failures with their diagnostics.
 
 Files live below `CUBEON_HOME/rust/`:
 
 - `builds/<build>/<platform>/`: verified engine/exporter bundle.
+- `downloads/<build>/`: checksum-addressed transfers kept until installation succeeds.
 - `resources/<build>/`: locally prepared resources.
 - `inputs/server-26.3.jar`: verified official server input.
 - `inputs/manifest-26.3-<sha1>.json`: verified version metadata pinned by the runtime.

@@ -4828,6 +4828,7 @@ async def main(page: ft.Page):
         play_started = time.perf_counter()
         _startup_mark("Play: worker started", since=play_started)
         cancel = _cancel_event(version_id)
+        native = rust_engine.is_instance(version_id)
         icon_choice = dict(icon_choice or {})
         resolved_java = None
         compatibility_issue = None
@@ -4847,7 +4848,6 @@ async def main(page: ft.Page):
         try:
             target_version = version_id
             loader_id = install_loader or state["mod_loader"]
-            native = rust_engine.is_instance(version_id)
             if native:
                 loader_id = "vanilla"
             if not native:
@@ -5449,7 +5449,10 @@ async def main(page: ft.Page):
             # If anything goes wrong, show error and reset button. The message
             # has to stay on screen - this is the only report the user ever
             # gets, and it used to be lost whenever the repaint didn't land.
-            if isinstance(ex, FileNotFoundError):
+            if native:
+                logging.getLogger(__name__).error("Cubeon Rust install or launch failed", exc_info=True)
+                progress_label.value = cubeon_status.human(str(ex))[:300]
+            elif isinstance(ex, FileNotFoundError):
                 # The mod-loader installers are the one place we execute
                 # another program. A Java that was moved/removed between the
                 # resolution in mod_loaders.loader_java() and the exec used to

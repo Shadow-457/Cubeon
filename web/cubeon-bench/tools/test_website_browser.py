@@ -3,13 +3,13 @@
 
 import argparse
 import base64
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 import threading
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
+from serve import Handler as BenchHandler
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,7 +83,7 @@ def search_texture(page, texture):
 
 
 def preview(page):
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function("document.querySelector('#pvW .pv-face') && !document.querySelector('#pvT').textContent.includes('Loading')")
     if page.locator('#pvAuto').inner_text().endswith('on'):
         page.locator('#pvAuto').click()
@@ -157,6 +157,26 @@ def run(browser, url, artifacts):
     page.locator('#edRedo').click()
     assert page.locator('#ec').evaluate("cv=>Array.from(cv.getContext('2d').getImageData(0,0,1,1).data)") == [255, 0, 0, 255]
     print('PASS: nested editor folders, global path search, painting, and undo/redo', flush=True)
+    edited = canvas_state(page)
+    page.locator('#canvasCompare').click()
+    split = page.locator('#compareSplit')
+    split.wait_for()
+    assert page.locator('#compareOriginal').evaluate(HASH_JS) == image_state('block/stone')
+    box = split.bounding_box()
+    y = box['y'] + box['height'] / 2
+    page.mouse.move(box['x'] + box['width'] / 2, y)
+    page.mouse.down()
+    page.mouse.move(box['x'] + box['width'] * .8, y, steps=8)
+    page.mouse.up()
+    assert 78 <= int(split.input_value()) <= 82
+    split.press('Home')
+    assert split.get_attribute('aria-valuetext') == '0% original, 100% edited'
+    split.press('End')
+    assert split.get_attribute('aria-valuetext') == '100% original, 0% edited'
+    split.press('Escape')
+    assert split.is_hidden() and page.evaluate('document.activeElement.id') == 'canvasCompare'
+    assert canvas_state(page) == edited
+    print('PASS: original and edited pixels, comparison drag and keyboard endpoints, and canvas edits retained', flush=True)
 
     open_fixture(page, 'block/grass_block_top')
     preview(page)
@@ -223,7 +243,7 @@ def run(browser, url, artifacts):
     scrolling = page.locator('#edArea').evaluate("e=>{e.scrollLeft=400;e.scrollTop=200;return {x:e.scrollLeft,y:e.scrollTop,w:e.scrollWidth,cw:e.clientWidth}}")
     assert scrolling['x'] > 0 and scrolling['y'] > 0 and scrolling['w'] > scrolling['cw']
     light = page.locator('#edArea').evaluate("e=>({width:getComputedStyle(e,'::-webkit-scrollbar').width,color:getComputedStyle(e,'::-webkit-scrollbar-thumb').backgroundColor,radius:getComputedStyle(e,'::-webkit-scrollbar-thumb').borderRadius})")
-    assert light['width'] == '12px' and light['radius'] == '12px'
+    assert light['width'] == '12px' and light['radius'] == '0px'
     page.evaluate("document.documentElement.setAttribute('data-theme','dark')")
     dark = page.locator('#edArea').evaluate("e=>getComputedStyle(e,'::-webkit-scrollbar-thumb').backgroundColor")
     assert light['color'] != dark
@@ -241,6 +261,10 @@ def run(browser, url, artifacts):
     start_app(phone, url, errors)
     open_fixture(phone, 'block/grass_block_top')
     assert phone.locator('#ed').evaluate('e=>e.scrollWidth') <= 390
+    phone.locator('#edR').click()
+    phone.locator('#layersTab').click()
+    assert phone.locator('#edLayers #layerPanel').is_visible()
+    assert phone.locator('#edPv').is_hidden()
     phone.locator('#edL').click()
     phone.locator('#edCat').select_option('gui')
     assert phone.locator('#edCount').inner_text() == '563 textures'
@@ -264,7 +288,7 @@ def run(browser, url, artifacts):
     print('PASS: direct file:// opening and editable local Minecraft PNGs', flush=True)
 
 
-class Handler(SimpleHTTPRequestHandler):
+class Handler(BenchHandler):
     def log_message(self, *_):
         pass
 
@@ -277,7 +301,7 @@ def main():
     artifacts = Path(args.artifacts); artifacts.mkdir(parents=True, exist_ok=True)
     candidates = [*Path.home().glob('.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell'), *Path.home().glob('.cache/ms-playwright/chromium-*/chrome-linux64/chrome'), Path('/opt/google/chrome/chrome')]
     executable = args.browser_path or next((str(p) for p in candidates if p.exists()), None)
-    server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=str(ROOT.parent)))
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
     try:
         with sync_playwright() as p:

@@ -356,7 +356,7 @@ body.inapp .theme{display:none}
 .edmn{display:grid;grid-template-columns:268px minmax(0,1fr) 288px;min-height:0;position:relative}
 .edl,.edr{background:var(--side);display:flex;flex-direction:column;min-height:0}
 .edl{border-right:1px solid var(--line)}
-.edr{border-left:1px solid var(--line);overflow-y:scroll;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) var(--scroll-track);scrollbar-gutter:stable}
+.edr{min-width:0;border-left:1px solid var(--line);overflow:hidden}
 .edlh{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:14px 14px 10px}
 .edlh .folder-select{width:100%}
 .edlh .mu{font-size:12px}
@@ -389,7 +389,6 @@ body.inapp .theme{display:none}
 .edhud{position:absolute;left:16px;bottom:12px;font-size:12px;pointer-events:none}
 .rc{padding:16px 16px 14px;border-bottom:1px solid var(--line)}
 .rc h5{font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:12px}
-.edr.off .rc{opacity:.45;pointer-events:none}
 .tbs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .tb{all:unset;box-sizing:border-box;cursor:pointer;display:grid;justify-items:center;gap:4px;padding:10px 4px 8px;border:1.5px solid var(--line);background:var(--btn);font-size:11px;font-weight:700;position:relative;transition:transform .3s var(--ease-out),border-color .2s,background .2s}
 .tb:hover{transform:translateY(-2px)}
@@ -422,7 +421,6 @@ body.inapp .theme{display:none}
 .pv-face-top{filter:brightness(1.08)}.pv-face-bottom{filter:brightness(.55)}.pv-face-left,.pv-face-right{filter:brightness(.82)}.pv-face-back{filter:brightness(.7)}
 .pv-shadow{position:absolute;left:50%;top:calc(50% + 104px);width:190px;height:32px;border-radius:50%;background:rgba(22,32,16,.18);filter:blur(12px);transform:translateX(-50%);pointer-events:none}
 .pvt2,#pvT{position:absolute;left:18px;right:18px;top:16px;font-weight:800;font-size:18px;letter-spacing:-.02em;pointer-events:none;overflow-wrap:anywhere}
-.pvc{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;background:var(--btn);border:1.5px solid var(--line);padding:8px 10px}
 .pvh{position:absolute;right:18px;left:18px;bottom:80px;font-size:12px;color:var(--muted);font-weight:500;pointer-events:none;text-align:center}
 .face-bar{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);background:var(--btn);border:1px solid var(--line);padding:4px}
 .folder-label{font-size:12px;font-weight:800;color:var(--muted)}
@@ -472,7 +470,7 @@ body.inapp .theme{display:none}
   .edt .edsr{order:2;flex-basis:100%;max-width:none;margin:0}
   .edt .tr{gap:6px}
 }
-@media (max-width:480px){.edt{gap:6px}.edt .ibtn{width:40px;height:40px;}.edn #edPath{max-width:105px}.pvc{gap:6px;padding:6px}.pvc .gb{font-size:12px;padding:8px}}
+@media (max-width:480px){.edt{gap:6px}.edt .ibtn{width:40px;height:40px;}.edn #edPath{max-width:105px}}
 .calm *,.calm *::before,.calm *::after{animation-duration:.001s!important;animation-delay:0s!important;transition-duration:.001s!important}
 @media (max-width:860px){
   #app{grid-template-columns:1fr}
@@ -721,7 +719,7 @@ body.inapp .theme{display:none}
       <p class="mu" id="shortcutEmpty" role="status" hidden>No matching shortcuts.</p>
       <details class="shortcut-tips" id="shortcutTips">
         <summary>Editor tips</summary>
-        <p>Choose Draw and a color to paint. Use <b>Create animation</b> to add frames, then Play to preview them.</p>
+        <p>Choose Draw and a color to paint. In Animation, choose <b>Create animation</b> to add frames, then Play to preview them.</p>
         <p>Click a frame for frame shortcuts, or the canvas for pixel shortcuts. Frame copies include timing. Text fields keep their normal keys.</p>
         <p>Projects save automatically on this device. Export packs as ZIPs and skins as PNGs. Workspace backups include edits, animations, and imported files. Deleted projects stay in Settings → Trash.</p>
       </details>
@@ -764,7 +762,7 @@ body.inapp .theme{display:none}
         <button class="ibtn" id="edContext" type="button" aria-label="Texture actions" aria-haspopup="true" aria-expanded="false" aria-controls="textureMenu"><i data-i="dots"></i></button>
         <button class="ibtn" id="edDetails" type="button" aria-label="Pack details" title="Pack details"><i data-i="set"></i></button>
         <button class="gb editor-export" id="edExport" type="button" aria-label="Export Minecraft resource pack ZIP" title="Export resource pack ZIP"><i data-i="download"></i><span>Export</span></button>
-        <button class="ibtn edm" id="edR" type="button" aria-label="Layers and color" title="Layers and color"><i data-i="pack"></i></button>
+        <button class="ibtn edm" id="edR" type="button" aria-label="Editor tools" aria-controls="edRight" aria-expanded="false" title="Editor tools"><i data-i="set"></i></button>
       </div>
     </header>
         <div class="editor-action-menu" id="textureMenu" hidden><h5>Texture actions</h5><div class="texture-files"><button class="gb" type="button" id="textureImport">Import image</button><button class="gb" type="button" id="textureExport">Save PNG</button></div><input type="file" id="texturePicker" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden><div class="acts">
@@ -800,10 +798,9 @@ body.inapp .theme{display:none}
             <b id="canvasTextureName"></b>
             <div class="canvas-meta"><span id="edPath"></span><small id="canvasDocumentMeta"></small></div>
           </div>
+          <button class="gb" id="canvasCompare" type="button" aria-pressed="false" aria-controls="canvasComparison" title="Compare original and edited texture"><i data-i="compare"></i><span>Compare</span></button>
           <button class="gb canvas-import" id="canvasImport" type="button" title="Import an image as this texture · Ctrl / ⌘ Shift I" aria-label="Import image as texture"><i data-i="upload"></i><span>Import image</span></button>
           <button class="gb" id="canvasSky" type="button" aria-haspopup="dialog" aria-controls="skyDrawer" hidden><i data-i="sun"></i>Sky</button>
-          <button class="gb canvas-animate" id="canvasAnimate" type="button" hidden><i data-i="pack"></i>Create animation</button>
-          <button class="gb animation-rail-toggle" id="edFramesToggle" type="button" aria-label="Animation frames" aria-controls="edFrames" aria-expanded="false" title="Animation frames" hidden><i data-i="pack"></i>Frames</button>
         </div>
         <div class="canvas-stage">
           <div class="tool-dock" id="edTools" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical" hidden>
@@ -819,13 +816,28 @@ body.inapp .theme{display:none}
             <div class="tool-group">
               <button class="tb" type="button" data-t="line" aria-pressed="false" aria-label="Line (L)" title="Line (L)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5"></path><circle cx="5" cy="19" r="1.500" fill="currentColor"></circle><circle cx="19" cy="5" r="1.500" fill="currentColor"></circle></svg></button>
               <button class="tb" type="button" data-t="rect" aria-pressed="false" aria-label="Rectangle (R)" title="Rectangle (R)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"></rect></svg></button>
-              <button class="tb" type="button" data-t="ellipse" aria-pressed="false" aria-label="Ellipse (O)" title="Ellipse (O)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="12" rx="9" ry="7"/></svg></button>
+              <button class="tb" type="button" data-t="ellipse" aria-pressed="false" aria-label="Ellipse (O)" title="Ellipse (O)"><i data-i="ellipse"></i></button>
             </div>
             <div class="tool-group">
               <button class="tb" type="button" data-t="glow" aria-pressed="false" aria-label="Glow brush (J)" aria-keyshortcuts="J" title="Glow brush · J"><i data-i="sun"></i></button>
             </div>
           </div>
-          <div class="edarea" id="edArea" tabindex="0" role="region" aria-label="Drawing canvas"><div class="edwrap" id="edWrap"><canvas id="ec" tabindex="0" aria-label="Editable texture"></canvas><canvas id="eo"></canvas></div></div>
+          <div class="edarea" id="edArea" tabindex="0" role="region" aria-label="Drawing canvas">
+            <div class="edwrap" id="edWrap">
+              <canvas id="ec" tabindex="0" aria-label="Editable texture"></canvas>
+              <canvas id="vectorView" width="1" height="1" aria-hidden="true" hidden></canvas>
+              <svg class="vector-filters" width="0" height="0" aria-hidden="true"><defs>
+                <filter id="vectorTint" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feColorMatrix id="vectorTintMatrix" type="matrix"/></filter>
+              </defs></svg>
+              <canvas id="eo"></canvas>
+              <div class="canvas-comparison" id="canvasComparison" hidden>
+                <canvas id="compareOriginal" width="0" height="0" aria-hidden="true"></canvas>
+                <div class="comparison-labels" aria-hidden="true"><span>Original</span><span>Edited</span></div>
+                <div class="comparison-divider" aria-hidden="true"><div class="comparison-grip"><i data-i="chevl"></i><i data-i="chevr"></i></div></div>
+                <input type="range" class="comparison-range" id="compareSplit" min="0" max="100" value="50" aria-label="Original and edited comparison">
+              </div>
+            </div>
+          </div>
         </div>
         <div class="edempty" id="edEmpty"><b>No texture open</b><span>Pick one from the list on the left, or search for it above.</span><button class="gb" id="edRetry" type="button" hidden>Retry texture</button></div>
         <div class="canvas-footer" id="canvasFooter" hidden>
@@ -838,7 +850,7 @@ body.inapp .theme{display:none}
             <button class="canvas-control" type="button" id="edResetTexture" aria-label="Reset texture to default" title="Reset texture to vanilla default">Reset</button>
           </div></div>
         </div>
-        <div class="pv" id="edPv">
+        <div class="pv" id="edPv" role="region" aria-label="3D preview" tabindex="-1">
           <canvas id="pvSky" aria-hidden="true" hidden></canvas>
           <div class="pv-shadow" id="pvShadow"></div>
           <div class="pvs" id="pvS"><div class="pvw" id="pvW"></div></div>
@@ -851,11 +863,36 @@ body.inapp .theme{display:none}
           </div>
         </div>
       </section>
-      <aside class="animation-rail" id="edFrames" aria-label="Animation frames" hidden>
-        <div class="animation-rail-content animation-studio" id="edAnimation">
-          <div class="animation-rail-header"><b>Animation</b><button class="animation-move animation-rail-close" id="edFramesClose" type="button" aria-label="Close animation frames"><i data-i="close"></i></button></div>
-          <p class="animation-intro">Select a frame to edit. Play previews the animation.</p>
-          <small class="mu animation-hint" id="animHint" hidden></small>
+      <aside class="edr" id="edRight" aria-label="Editor tools">
+        <div class="editor-panel-tabs" id="editorPanelTabs" role="tablist" aria-label="Editor panels" data-active="edit">
+          <button id="editTab" type="button" role="tab" data-panel="edit" aria-selected="true" aria-controls="edEdit">Edit</button>
+          <button id="animationTab" type="button" role="tab" data-panel="animation" aria-selected="false" aria-controls="edAnimation" tabindex="-1">Animation</button>
+          <button id="layersTab" type="button" role="tab" data-panel="layers" aria-selected="false" aria-controls="edLayers" title="Layers and depth" tabindex="-1">3D</button>
+          <button id="vectorTab" type="button" role="tab" data-panel="vector" aria-selected="false" aria-controls="edVector" tabindex="-1" hidden>Vector</button>
+        </div>
+        <div class="editor-tool-panel" id="edEdit" role="tabpanel" aria-labelledby="editTab" tabindex="0">
+          <div class="rc"><h5>Color</h5>
+            <div class="chosen-color"><button type="button" id="edCol" class="color-trigger" aria-label="Open custom color chooser" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorChooser"><span></span><b>Choose color</b></button></div>
+            <div class="lb2">Colors in this texture <span id="textureColorCount"></span></div><div class="texture-palette" id="texturePalette"></div><button type="button" class="link" id="texturePaletteMore" hidden>More colors</button>
+            <div id="colorOptions">
+              <div class="colr"><label for="edHex">Hex color</label><input id="edHex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex color" value=""></div>
+              <div class="fr2 opacity-row"><label for="edAlpha">Opacity</label><input type="range" id="edAlpha" min="0" max="100" value="100" aria-label="Opacity"><output id="edAlphaValue" for="edAlpha">100%</output></div><div class="lb2">Studio palette</div><div class="pal" id="edPal"></div><div class="lb2">Recent</div><div class="pal" id="edRec"></div>
+            </div>
+            <div class="fr2" id="tintRow" hidden><span>In-game colors</span><button class="tg" id="tintToggle" type="button" role="switch" aria-checked="true" aria-label="Show natural Minecraft colors"></button></div>
+          </div>
+          <div class="rc options-card"><details class="editor-disclosure" id="brushOptions"><summary>Brush settings</summary>
+            <div class="fr2"><label for="brushCustom">Custom size</label><input id="brushCustom" type="number" min="1" max="32" value="1" aria-label="Brush size in pixels"></div>
+            <div class="fr2"><span>Size</span><div class="sgs" id="edSize"><button class="sg" type="button" data-v="1" aria-pressed="true">1</button><button class="sg" type="button" data-v="2" aria-pressed="false">2</button><button class="sg" type="button" data-v="3" aria-pressed="false">3</button></div></div>
+            <div class="fr2"><span>Mirror left–right</span><button class="tg" id="mirrorHorizontal" type="button" role="switch" aria-checked="false" data-e="mx" aria-label="Mirror left to right"></button></div>
+            <div class="fr2"><span>Mirror top–bottom</span><button class="tg" id="mirrorVertical" type="button" role="switch" aria-checked="false" data-e="my" aria-label="Mirror top to bottom"></button></div>
+          </details></div>
+          <div class="rc options-card" id="rowUV" hidden>
+            <div class="fr2"><span>Skin guide</span><button class="tg" type="button" role="switch" aria-checked="false" data-e="uv" aria-label="Skin guide"></button></div>
+          </div>
+        </div>
+        <div class="editor-tool-panel animation-studio" id="edAnimation" role="tabpanel" aria-labelledby="animationTab" tabindex="0" hidden>
+          <p class="tool-panel-message" id="animHint" role="status" hidden></p>
+          <button class="gb panel-action" id="animCreate" type="button" hidden><i data-i="plus"></i>Create animation</button>
           <div id="animBody" class="animation-body" hidden>
             <div class="animation-preview"><canvas id="animPreview" width="96" height="96" aria-label="Animation preview"></canvas><div><b id="animCount"></b><small id="animSize" class="mu"></small><button class="gb" id="animPlay" type="button" aria-pressed="false">Play</button></div></div>
             <div class="animation-frame-heading"><span id="animFrameLabel"></span></div>
@@ -882,31 +919,73 @@ body.inapp .theme{display:none}
           </div>
           <span class="sr-only" id="animReorderStatus" role="status" aria-live="polite"></span>
         </div>
-      </aside>
-      <aside class="edr" id="edRight" aria-label="Layers and color">
-        <div class="rc layer-panel" id="layerPanel">
-          <div class="layer-heading"><h5>Layers</h5><button class="gb" type="button" id="layerAdd" aria-label="Add layer" title="Add a transparent layer">+</button></div>
-          <div class="texture-layers" id="textureLayers" role="list" aria-label="Texture layers"></div>
-          <div class="layer-actions"><button class="gb" type="button" id="layerDuplicate">Duplicate</button><button class="gb" type="button" id="layerMerge">Merge visible</button></div>
-        </div>
-        <div class="rc"><h5>Color</h5>
-          <div class="chosen-color"><button type="button" id="edCol" class="color-trigger" aria-label="Open custom color chooser" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorChooser"><span></span><b>Choose color</b></button></div>
-          <div class="lb2">Colors in this texture <span id="textureColorCount"></span></div><div class="texture-palette" id="texturePalette"></div><button type="button" class="link" id="texturePaletteMore" hidden>More colors</button>
-          <div id="colorOptions">
-            <div class="colr"><label for="edHex">Hex color</label><input id="edHex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex color" value=""></div>
-            <div class="fr2 opacity-row"><label for="edAlpha">Opacity</label><input type="range" id="edAlpha" min="0" max="100" value="100" aria-label="Opacity"><output id="edAlphaValue" for="edAlpha">100%</output></div><div class="lb2">Studio palette</div><div class="pal" id="edPal"></div><div class="lb2">Recent</div><div class="pal" id="edRec"></div>
+        <div class="editor-tool-panel" id="edLayers" role="tabpanel" aria-labelledby="layersTab" tabindex="0" hidden>
+          <div class="rc layer-panel" id="layerPanel">
+            <div class="layer-heading"><h5>Layers</h5><button class="gb" type="button" id="layerAdd" aria-label="Add layer" title="Add a transparent layer">+</button></div>
+            <div class="texture-layers" id="textureLayers" role="list" aria-label="Texture layers"></div>
+            <div class="layer-actions"><button class="gb" type="button" id="layerDuplicate">Duplicate</button><button class="gb" type="button" id="layerMerge">Merge visible</button><button class="gb" type="button" id="layerJoin" disabled>Merge selected</button><button class="gb" type="button" id="layerRasterize" title="Convert the selected shape to a pixel layer" hidden>Rasterize layer</button></div>
           </div>
-          <div class="fr2" id="tintRow" hidden><span>In-game colors</span><button class="tg" id="tintToggle" type="button" role="switch" aria-checked="true" aria-label="Show natural Minecraft colors"></button></div>
         </div>
-        <div class="rc options-card"><details class="editor-disclosure" id="brushOptions"><summary>Brush settings</summary>
-          <div class="fr2"><label for="brushCustom">Custom size</label><input id="brushCustom" type="number" min="1" max="32" value="1" aria-label="Brush size in pixels"></div>
-          <div class="fr2"><span>Size</span><div class="sgs" id="edSize"><button class="sg" type="button" data-v="1" aria-pressed="true">1</button><button class="sg" type="button" data-v="2" aria-pressed="false">2</button><button class="sg" type="button" data-v="3" aria-pressed="false">3</button></div></div>
-          <div class="fr2"><span>Mirror left–right</span><button class="tg" id="mirrorHorizontal" type="button" role="switch" aria-checked="false" data-e="mx" aria-label="Mirror left to right"></button></div>
-          <div class="fr2"><span>Mirror top–bottom</span><button class="tg" id="mirrorVertical" type="button" role="switch" aria-checked="false" data-e="my" aria-label="Mirror top to bottom"></button></div>
-
-        </details></div>
-        <div class="rc options-card" id="rowUV" hidden>
-          <div class="fr2"><span>Skin guide</span><button class="tg" type="button" role="switch" aria-checked="false" data-e="uv" aria-label="Skin guide"></button></div>
+        <div class="editor-tool-panel" id="edVector" role="tabpanel" aria-labelledby="vectorTab" tabindex="0" hidden>
+          <div class="rc">
+            <h5 id="vectorToolHeading">Shape tools</h5>
+            <div class="vector-toolbar vector-primary-tools" role="group" aria-label="Path editing tools">
+              <button class="sg" type="button" data-vector-tool="select" aria-pressed="true" aria-label="Select shape" title="Move or resize a shape"><i data-i="pointer"></i><span>Select</span></button>
+              <button class="sg" type="button" data-vector-tool="nodes" aria-pressed="false" aria-label="Direct select" title="Move anchors and edit curves"><i data-i="nodes"></i><span>Nodes</span></button>
+              <button class="sg" type="button" data-vector-tool="pen" aria-pressed="false" aria-label="Pen" title="Draw a custom path"><i data-i="nib"></i><span>Pen</span></button>
+            </div>
+            <div class="vector-toolbar" role="group" aria-labelledby="vectorToolHeading">
+              <button class="sg" type="button" data-vector-tool="rect" aria-pressed="false" aria-label="Rectangle" title="Rectangle"><i data-i="rect"></i></button>
+              <button class="sg" type="button" data-vector-tool="ellipse" aria-pressed="false" aria-label="Ellipse" title="Ellipse"><i data-i="ellipse"></i></button>
+              <button class="sg" type="button" data-vector-tool="line" aria-pressed="false" aria-label="Line" title="Line"><i data-i="line"></i></button>
+              <button class="sg" type="button" data-vector-tool="polygon" aria-pressed="false" aria-label="Polygon" title="Polygon"><i data-i="polygon"></i></button>
+            </div>
+            <div class="vector-actions" id="vectorPathActions" hidden>
+              <button type="button" class="gb" id="vectorFinish" data-vector-action="finish">Finish open</button>
+              <button type="button" class="gb" id="vectorClose" data-vector-action="close-path">Close path</button>
+              <button type="button" class="gb" data-vector-action="cancel" aria-label="Cancel path" title="Cancel path"><i data-i="close"></i></button>
+            </div>
+          </div>
+          <div class="rc">
+            <h5>Appearance</h5>
+            <div class="vector-appearance">
+              <div class="vector-property">
+                <label><input type="checkbox" data-vector-paint="fill" checked>Fill</label>
+                <button class="vector-color" type="button" data-vector-color="fill" aria-label="Choose fill color" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorChooser"><span class="vector-swatch" aria-hidden="true"></span><span>#7AC24A</span></button>
+              </div>
+              <div class="vector-property">
+                <label><input type="checkbox" data-vector-paint="stroke">Stroke</label>
+                <button class="vector-color" type="button" data-vector-color="stroke" aria-label="Choose stroke color" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorChooser"><span class="vector-swatch" aria-hidden="true"></span><span>None</span></button>
+              </div>
+              <div class="vector-property">
+                <label for="vectorStrokeWidth">Stroke width</label>
+                <span class="vector-width"><input class="pack-input" type="number" id="vectorStrokeWidth" inputmode="decimal" min="0.25" max="32" step="0.25" value="1">px</span>
+              </div>
+            </div>
+          </div>
+          <div class="rc">
+            <h5 id="vectorObjectHeading">Shapes</h5>
+            <p class="tool-panel-message" id="vectorEmpty">Choose a shape tool and draw on the canvas.</p>
+            <div class="vector-objects" id="vectorObjects" role="group" aria-labelledby="vectorObjectHeading"></div>
+            <div class="vector-actions" id="vectorObjectActions" hidden>
+              <button type="button" class="gb" data-vector-action="rasterize" data-vector-selection title="Convert the shape to a pixel layer">Rasterize</button>
+              <button type="button" class="gb" data-vector-action="duplicate" data-vector-selection aria-label="Duplicate shape" title="Duplicate shape"><i data-i="copy"></i></button>
+              <button type="button" class="gb" data-vector-action="delete" data-vector-selection aria-label="Delete shape" title="Delete shape"><i data-i="trash"></i></button>
+              <button type="button" class="gb" id="vectorJoin" data-vector-action="join" disabled>Join selected</button>
+            </div>
+            <div class="vector-actions" id="vectorEditActions" hidden>
+              <button type="button" class="gb" data-vector-action="edit-path">Edit anchors</button>
+              <button type="button" class="gb" data-vector-action="toggle-path">Open path</button>
+            </div>
+            <div class="vector-anchor-editor" id="vectorAnchorActions" hidden>
+              <span id="vectorAnchorLabel">Anchor</span>
+              <div class="vector-actions" role="group" aria-labelledby="vectorAnchorLabel">
+                <button type="button" class="gb" data-vector-action="corner" title="Remove curve handles at this anchor">Corner</button>
+                <button type="button" class="gb" data-vector-action="smooth" title="Link the curve handles at this anchor">Smooth</button>
+                <button type="button" class="gb" data-vector-action="remove-anchor" aria-label="Delete anchor" title="Delete anchor"><i data-i="trash"></i></button>
+              </div>
+            </div>
+          </div>
         </div>
       </aside>
     </div>
@@ -1110,7 +1189,13 @@ body.inapp .theme{display:none}
   var P={home:'<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1Z"/>',proj:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',cube:'<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9Z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',set:'<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',plus:'<path d="M12 5v14M5 12h14"/>',search:'<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',dots:'<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',out:'<path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M15 8l4 4-4 4M19 12H9"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3"/>',pen:'<path d="m4 20 1-4L16 5l3 3L8 19Z"/>',open:'<path d="M7 17 17 7M9 7h8v8"/>',grid:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/>',pal:'<path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2s0-2 1.5-2h2a4 4 0 0 0 4-4 9 9 0 0 0-9-10Z"/><circle cx="8" cy="11" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16" cy="11" r="1"/>',moon:'<path d="M20 14.5A8.5 8.5 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500Z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',item:'<path d="M4 20 14 10"/><path d="M7 6.5c4-3 10-2.5 13 3.5"/>',back:'<path d="M19 12H5M11 6l-6 6 6 6"/>',undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',redo:'<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',eraser:'<path d="M20 20H9L3.500 14.500a2 2 0 0 1 0-3L12 3a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3L13 20"/><path d="m7 11 6 6"/>',fill:'<path d="M5 12 12 5l7 7-7 7Z"/><path d="M19 15c1 1.500 2 2.500 2 3.500a2 2 0 0 1-4 0c0-1 1-2 2-3.500Z"/>',pick:'<path d="m4 20 1-4 9-9 3 3-9 9Z"/><path d="M15 5a2.100 2.100 0 0 1 3-3l4 4a2.100 2.100 0 0 1-3 3"/>',line:'<path d="M5 19 19 5"/><circle cx="5" cy="19" r="1.500" fill="currentColor"/><circle cx="19" cy="5" r="1.500" fill="currentColor"/>',rect:'<rect x="4" y="6" width="16" height="12" rx="1"/>',close:'<path d="M6 6l12 12M18 6 6 18"/>',mirror:'<path d="M12 4v16M4 8l5 4-5 4ZM20 8l-5 4 5 4Z"/>',flipv:'<path d="M4 12h16M8 4l4 5 4-5ZM8 20l4-5 4 5Z"/>',rot:'<path d="M20 12a8 8 0 1 1-3-6.200"/><path d="M20 4v5h-5"/>',chevl:'<path d="m15 5-7 7 7 7"/>',chevr:'<path d="m9 5 7 7-7 7"/>',flame:'<path d="M12 3c.5 3.5 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.2 1.800 1 2.500 2 2.500C11 8 10.500 5.500 12 3Z"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>',pack:'<path d="M12 3 21 8l-9 5-9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>'};
   P.download='<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>';
   P.upload='<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>';
+  P.compare='<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 3v18"/>';
   P.hand='<path d="M8 13V6a2 2 0 0 1 4 0v6-8a2 2 0 0 1 4 0v8-6a2 2 0 0 1 4 0v9c0 4-3 7-7 7h-1c-2 0-4-1-5-3l-4-5a2 2 0 0 1 3-3l2 2Z"/>';
+  P.ellipse='<ellipse cx="12" cy="12" rx="9" ry="7"/>';
+  P.pointer='<path d="m5 3 14 10-7 1-3 7Z"/>';
+  P.polygon='<path d="m12 4 8 5-3 10H7L4 9Z"/>';
+  P.nodes='<path d="M6 17 12 6l6 11M4 15h4v4H4zm6-11h4v4h-4zm6 11h4v4h-4z" fill="none"/>';
+  P.nib='<path d="m5 19 4-11 9-3-3 9-10 5Zm0 0 6-6m7-8 2-2"/><circle cx="11" cy="13" r="1"/>';
   function ic(k,c){return '<svg class="i '+(c||'')+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+P[k]+'</svg>'}
   $$('[data-i]').forEach(function(el){el.outerHTML=ic(el.dataset.i,el.dataset.c)});
   var PL={meadow:{n:'Meadow',c:['#B9E57C','#A4D168','#628B38','#3D5A24']},stone:{n:'Stone',c:['#CDD1D4','#ADB2B7','#737A80','#4B5157']},ember:{n:'Ember',c:['#FFC27A','#F7903F','#C75A2C','#80331A']},ocean:{n:'Ocean',c:['#9BE8EC','#5CC6D8','#2F93AB','#1D5C78']}};
@@ -1492,6 +1577,10 @@ body.inapp .theme{display:none}
 <script src="animation-controls.js"></script>
 <script src="image-import.js"></script>
 <script src="glow-brush.js"></script>
+<script src="vector-paths.js"></script>
+<script src="vector-tools.js"></script>
+<script src="vector-view.js"></script>
+<script src="relief-contours.js"></script>
 <script src="sky.js"></script>
 <script src="editor.js"></script>
 <script src="editor-layout.js"></script>

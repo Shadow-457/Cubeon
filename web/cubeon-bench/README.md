@@ -57,8 +57,9 @@ imports retain their resolution. Block previews use companion faces, items show
 pixel edges, and skins use Minecraft's 64×64 layout. Rose bushes and other crossed
 textures preview on two diagonal planes. Crops such as wheat and aquatic plants
 such as seagrass use four inset planes. Layer depth follows those surfaces in the
-editor. Geometry export supports mapped cuboids and static 16×16 items. Imported
-JSON models are preserved in exports and previews use the built-in geometry.
+editor. Static block textures and square item textures at 16×16 and above support
+layer depth. Geometry export covers mapped cuboid models and static square items.
+Imported JSON models are preserved in exports and previews use the built-in geometry.
 
 **Mirror raised depth** adds a layer's raised pixels to the opposite side in
 the preview and on supported exported models. Recesses stay on the edited
@@ -74,7 +75,9 @@ color to paint a bright center and fading halo. Brush size controls the spread,
 and opacity controls the strength. Each stroke edits the active layer and
 exports with the texture pixels.
 On supported 3D textures, use the layer's **3D depth** slider or type an exact
-value beside it. Both controls adjust the depth in steps of 0.001 pixel.
+value beside it. Both controls adjust the depth in steps of 0.001 Minecraft model
+unit. Pixel relief and pack model geometry use the 16×16 model grid. Exported
+textures keep their resolution.
 Previously saved per-pixel cuts and recesses appear in the preview and in exports
 for supported models. Click a block face in Preview to edit its mapped
 texture; relief and recess walls appear on every matching block face.
@@ -85,31 +88,78 @@ relief follows biome colors on textures such as grass.
 Re-export existing packs to apply the updated relief geometry.
 The canvas opens fitted to its available space. Its footer contains **Fit**,
 zoom, **Grid**, **Hand** panning, and **Help**. For skin projects, use **Skin guide**
-in the right sidebar to outline the head, body, and limbs.
+in **Edit** to outline the head, body, and limbs.
 Manual zoom stays put;
 Fit follows window/sidebar changes. Tool guidance explains what to do next.
+Choose **Compare** above the canvas and drag the divider between the original
+and edited texture. The arrow keys move the divider and **Escape** closes it.
+New skin imports retain their source image for comparisons. Older imported
+skins use the default Steve texture when their original file is unavailable.
 **Colors in this texture** offers reusable source colors with exact alpha.
 Affected grass/leaves have an **In-game colors** switch between grayscale source
 and natural Minecraft colors. This changes the display; saved/exported pixels
 retain their original values.
 
-Drag the sidebar dividers to resize them. Widths persist, with at least 320
-pixels reserved for the desktop canvas. Divider arrow keys adjust widths;
-double-click restores defaults. 3D Preview stays pinned while texture tabs
-scroll. **⋯ → Texture actions** offers image import/PNG download, flip, rotate,
-clear, and reset. Dark mode uses a dark transparency checkerboard.
+**Edit** holds color and brush settings, **Animation** holds the frame controls,
+and **3D** holds layers and depth. **Vector** opens shape and path tools once a
+library texture or animation frame reaches its 4× dimensions. It also appears
+on 64×64 skins and on imported pack textures or frames at least 64 pixels wide
+and tall. On narrow screens, open **Editor tools** in the header to reach the tabs.
 
-Choose **Create animation** above the canvas to start with two copies of your
-texture. Animated textures open on one editable frame, with a panel between
-the canvas and tools. Select a frame, paint it differently, then press **Play**.
+Choose **Vector → Pen** to draw a custom path. Click to place a corner, or drag
+to pull out Bézier handles. Click the first anchor to close the shape, or press
+**Enter** to finish it open. Use **Nodes** to move anchors and adjust their
+handles. Hold **Alt / Option** to move a handle independently. Double-click a
+segment to add an anchor while preserving the curve. The anchor controls can
+make it smooth, turn it into a corner, or remove it.
+
+Use **Select** to move and resize a shape. Rectangles, ellipses, lines, and
+polygons are available as drawing tools. Choose **Edit anchors** to convert one
+to a path. **Fill** and **Stroke** use the color chooser and preview changes as
+you make them. The width field uses texture pixels. Each shape occupies one
+texture layer, with visibility, order, and opacity in **3D**.
+
+Shift-click layer names, shape names, or shapes on the canvas to add or remove
+individual items from the selection. In **3D**, **Merge selected** combines
+visible flat pixel layers at the topmost selected layer's position. **Join
+selected** groups shapes or layers with independent properties such as depth
+and visibility. Expand a joined group to edit its members and use **Ungroup**
+to separate them. Joining preserves paint order, curves, and depth. Both actions
+support Undo, and workspace backups retain joined groups.
+
+The canvas renders paths at screen resolution in every tools tab and on the
+edited side of **Compare**.
+Animation frames and 3D faces also render vector artwork at preview resolution.
+In the 3D preview for static blocks and square items, uniform vector depth
+raises the shape along its outline. Flat vector artwork also covers the raised
+faces below it in the layer stack. Minecraft pack exports use cuboid geometry.
+The pixel grid starts off when a vector shape is visible and can be turned on
+from the footer. PNG and resource-pack exports use the texture's configured
+dimensions. Workspace backups preserve the editable shapes. **Rasterize**
+converts a shape to a pixel layer for painting or merging. Saved shapes on
+lower-resolution textures still render and can be converted with
+**3D → Rasterize layer**. Shapes drawn in the one-frame view are clipped
+to that frame. Rasterize and merge layers before resizing the animation sheet.
+
+Use **3D preview** beside the open texture tabs to view the model. The **3D**
+tools remain available while you preview it, so you can adjust layers live.
+
+Drag the sidebar dividers to resize them. Widths persist, with at least 320
+pixels reserved for the desktop canvas. Divider arrow keys adjust widths and
+double-click restores defaults. **⋯ → Texture actions** offers image import and
+PNG download, flip, rotate, clear, and reset. Dark mode uses a dark transparency checkerboard.
+
+Choose **Animation → Create animation** to start with two copies of your texture.
+Animated textures open on one editable frame. Select a frame, switch to **Edit**
+to choose a color, then return to **Animation** and press **Play**.
 **Add frame** copies the selected frame. The default duration field uses seconds,
 rounded to the nearest Minecraft tick. Shorter means faster. Preview,
 thumbnails, adding frames, and timing stay together in the panel.
 
 Drag frame handles to reorder, or use **Alt+↑/↓**. Reordering preserves pixels,
 timing, and repeated references, supports undo/redo, and exports the sequence.
-Close the panel with **×** and reopen with **Frames** above the canvas; desktop
-visibility is saved. Mobile frame selection closes the drawer so you can paint.
+Switch between **Edit** and **Animation** with **Shift+F**. Mobile frame
+selection closes the drawer so you can paint.
 **More options** provides native tick timing (20 ticks = 1 second), shared timing,
 blending, moving/removing frames, the full sheet view, and disabling animation.
 Saved frame/sheet view preferences are respected.
@@ -118,10 +168,9 @@ Activity counts distinct project textures whose pixels or animation metadata
 changed on each local calendar day. Repeated edits count once per texture that
 day; opening projects and changing display settings do not count.
 
-Panels slide and fade, the canvas adjusts smoothly as the frame panel opens or
-closes, and reordered frame rows glide into position. Menus, dialogs, settings,
-and navigation use coordinated short transitions. The app's **Reduce motion**
-setting and system preference stop these effects immediately.
+The underline moves between panel tabs while the canvas keeps its width.
+Reordered frame rows glide into position. The app's **Reduce motion** setting
+and system preference stop these effects immediately.
 
 ## Import, export, and backups
 
@@ -213,6 +262,11 @@ to use pixel commands. Text fields keep their normal typing and clipboard keys.
 | Select all / deselect pixels | Ctrl A / Ctrl Shift A or Escape |
 | Copy / cut / paste pixels | Ctrl C / X / V on canvas |
 | Clear selected pixels | Delete / Backspace on canvas |
+| Finish a Pen path open / closed | Enter / Shift Enter |
+| Insert an anchor | Double-click a segment in Nodes |
+| Move a curve handle independently | Alt / Option + drag the handle |
+| Nudge a shape or anchor | Arrows in Vector; Shift moves five pixels |
+| Delete a shape or anchor / duplicate a shape | Delete or Backspace / Ctrl D in Vector |
 | Copy / cut / paste animation frame | Ctrl C / X / V in frame panel |
 | Frame copy / cut / paste from canvas | Ctrl Shift C / X / V |
 | Duplicate selected frame | Ctrl D |
@@ -221,13 +275,15 @@ to use pixel commands. Text fields keep their normal typing and clipboard keys.
 | First / last frame | Home / End in frame list |
 | Reorder frame | Alt ↑ / ↓ in frame panel |
 | Animation play / pause | Space in frame panel; Shift Space on canvas |
-| Create animation / add frame; toggle frames | Shift A; Shift F |
+| Create animation / add frame | Shift A |
+| Switch Edit / Animation | Shift F |
 | Brush size / zoom / 100% zoom | [ ] / + − / 0 |
 | Fit canvas / toggle grid / Hand tool | F / Shift G / H |
 | Temporary canvas pan | Hold Space and drag |
 | Rotate 3D model / larger steps | Arrows / Shift + arrows |
 | Reset 3D / auto-rotate | F or 0 / Space |
 | Resize focused sidebar divider | ← / → |
+| Move between panel tabs | ← / → or Home / End, then Enter |
 | Focus / activate controls | Tab or Shift Tab / Enter or Space |
 | Close panel / leave editor | Escape |
 
@@ -252,6 +308,7 @@ Browser checks require Playwright/Chromium, or Firefox and Pillow:
 
 ```sh
 python3 tools/test_app.py
+python3 tools/test_app.py --vectors-only
 python3 tools/test_website_browser.py
 python3 tools/test_website_firefox.py
 python3 tools/test_website_firefox.py --mobile

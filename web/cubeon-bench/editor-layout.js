@@ -5,7 +5,7 @@
   var min={left:180,right:248},frame=0;
   function refresh(){if(frame)return;frame=requestAnimationFrame(function(){frame=0;if(window.Ed.refreshLayout)window.Ed.refreshLayout(true);});}
   function apply(side,value){
-    var other=widths[side==='left'?'right':'left'],rail=ed.classList.contains('frames-visible')&&innerWidth>1100?224:0,available=body.clientWidth?body.clientWidth-other-rail-320:460;
+    var other=widths[side==='left'?'right':'left'],available=body.clientWidth?body.clientWidth-other-320:460;
     var maximum=Math.max(min[side],Math.min(460,available));
     widths[side]=Math.round(Math.max(min[side],Math.min(maximum,value)));
     ed.style.setProperty('--editor-'+side,widths[side]+'px');

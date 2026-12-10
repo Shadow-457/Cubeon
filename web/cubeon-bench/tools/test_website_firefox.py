@@ -43,7 +43,13 @@ SUITE = r"""
   function fixture(id,type='pack',size=16){const now=Date.now(),p={id:'check'+now+Math.random(),name:id,type,size,pal:'meadow',texture:id,created:now,edited:now};window.CB.D.projects.unshift(p);return p}
   async function open(id,type='pack',size=16){const p=fixture(id,type,size);await window.Ed.open(p);await ready(id);return p}
   async function search(id){$('#edQ').value=id;$('#edQ').dispatchEvent(new Event('input',{bubbles:true}));click('#edRes [data-id="'+id+'"]');await ready(id)}
-  async function preview(){click('#edTabs [data-id="preview"]');await until(()=>$('#pvW .pv-face')&&!$('#pvT').textContent.includes('Loading'),'Preview did not render');if($('#pvAuto').textContent.endsWith('on'))click('#pvAuto');click('#pvReset');await sleep(30)}
+  async function preview(){
+    click('#previewTab');
+    await until(()=>$('#pvW .pv-face')&&!$('#pvT').textContent.includes('Loading'),'Preview did not render');
+    if($('#pvAuto').textContent.endsWith('on'))click('#pvAuto');
+    click('#pvReset');
+    await sleep(30);
+  }
   function snapshot(name){
     const copy=document.documentElement.cloneNode(true),original=document.querySelectorAll('canvas'),clones=copy.querySelectorAll('canvas');
     const base=document.createElement('base');base.href=new URL('.',location.href).href;copy.querySelector('head').prepend(base);

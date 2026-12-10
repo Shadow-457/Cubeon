@@ -2,13 +2,13 @@
   'use strict';
   var TA = window.TextureAnimation, MT = window.MinecraftTextures;
   function Controls(options) {
+    this.texturePainter = new window.BenchVectorView.Painter();
     var self = this; this.options = options; this.doc = null; this.playing = false; this.raf = 0; this.signature = ''; this.version = -1; this.selected = -1;
     this.panel = document.getElementById('edAnimation');
-    this.rail = document.getElementById('edFrames'); this.editor = document.getElementById('ed');
     this.$ = function (id) { return document.getElementById(id); };
     function click(event) {
       var target = event.target, frame = target.closest('[data-frame]'), action = target.closest('[data-anim-action]'), view = target.closest('[data-anim-view]'), clipboard = target.closest('[data-frame-action]');
-      if (frame) { options.select(Number(frame.dataset.frame), true); if (innerWidth <= 900) self.setRailOpen(false); }
+      if (frame) { options.select(Number(frame.dataset.frame), true); options.onFrameClick(); }
       else if (clipboard) {options.clipboard(clipboard.dataset.frameAction);self.focusSelected(false);}
       else if (view) options.select(null, view.dataset.animView === 'frame');
       else if (action && !action.disabled) options.change(action.dataset.animAction, action.dataset.direction ? Number(action.dataset.direction) : undefined);
@@ -17,18 +17,11 @@
       else if (target.closest('#animPlay')) self.playing ? self.stop() : self.play();
       else if (target.closest('#animAllTime')) options.change('all-time', Number(self.$('animTime').value));
     }
-    this.rail.addEventListener('click', click);
-    this.$('canvasAnimate').addEventListener('click', function () {
+    this.panel.addEventListener('click', click);
+    this.$('animCreate').addEventListener('click', function () {
       options.change('toggle');
-      if (self.info) { self.setRailOpen(true); self.$('animPlay').focus({preventScroll: true}); }
+      if (self.info) self.$('animPlay').focus({preventScroll: true});
     });
-    this.$('edFramesToggle').addEventListener('click', function () {
-      self.editor.classList.remove('l-open', 'r-open');
-      var open = this.getAttribute('aria-expanded') !== 'true'; self.setRailOpen(open);
-      if (open) { var active = self.$('animFrames').querySelector('[aria-pressed="true"]'); if (active) { active.scrollIntoView({block: 'nearest'}); active.focus({preventScroll: true}); } }
-    });
-    this.$('edFramesClose').addEventListener('click', function () { self.setRailOpen(false); self.$('edFramesToggle').focus(); });
-    window.addEventListener('resize', function () { self.layoutRail(); });
     this.$('animTime').addEventListener('change', function () { options.change('time', Number(this.value)); });
     this.$('animSeconds').addEventListener('change', function () {
       var seconds = Number(this.value);
@@ -66,7 +59,7 @@
     this.$('animFrames').addEventListener('pointercancel', function () { self.cancelDrag(); });
     this.$('animFrames').addEventListener('lostpointercapture', function () { self.cancelDrag(); });
     window.addEventListener('blur', function () { self.cancelDrag(); });
-    this.rail.addEventListener('keydown', function (event) {
+    this.panel.addEventListener('keydown', function (event) {
       if (event.defaultPrevented || event.isComposing || event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])') || document.querySelector('dialog[open]') || !self.info) return;
       if (self.drag && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); self.cancelDrag(); return; }
       var handle = event.target.closest('.anim-drag'), button = event.target.closest('[data-frame]');
@@ -85,7 +78,11 @@
         return;
       }
       if (mod || event.altKey) return;
-      if (key === ' ') {event.preventDefault();event.stopPropagation();if(!event.repeat)self.playing?self.stop():self.play();return;}
+      if (key === ' ' && (button || handle || event.target === self.panel || event.target.id === 'animPlay')) {
+        event.preventDefault(); event.stopPropagation();
+        if (!event.repeat) self.playing ? self.stop() : self.play();
+        return;
+      }
       if (!button && !handle) return;
       var next = from;
       if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next--;
@@ -101,25 +98,9 @@
     var button = this.$('animFrames').querySelector((handle ? '.anim-drag[data-step="' : '[data-frame="') + this.doc.frame + '"]');
     if (button) {button.scrollIntoView({block:'nearest'});button.focus({preventScroll:true});}
   };
-  Controls.prototype.setRailOpen = function (open) {
-    this.cancelDrag();
-    if (innerWidth > 1100) { window.CB.D.set.animationFrames = open; window.CB.save(); }
-    else this.editor.classList.toggle('frames-open', open);
-    this.layoutRail();
-  };
-  Controls.prototype.layoutRail = function () {
-    var hasFrames = !!this.info && !!this.doc && this.doc.id !== 'skin', wide = innerWidth > 1100;
-    var open = hasFrames && (wide ? window.CB.D.set.animationFrames !== false : this.editor.classList.contains('frames-open'));
-    var layoutChanged = this.editor.classList.contains('frames-visible') !== (wide && open);
-    if (layoutChanged) getComputedStyle(this.editor.querySelector('.edmn')).getPropertyValue('--frames-width');
-    this.editor.classList.toggle('has-animation', hasFrames); this.editor.classList.toggle('frames-visible', wide && open);
-    if (!hasFrames || wide) this.editor.classList.remove('frames-open');
-    window.Motion.panel(this.rail, open);
-    this.$('edFramesToggle').hidden = !hasFrames;
-    this.$('edFramesToggle').setAttribute('aria-expanded', String(open));
-    this.$('edFramesToggle').title = (open ? 'Hide animation frames' : 'Show animation frames') + ' · Shift F';
-    if (!open && this.playing) this.stop();
-    if (layoutChanged && window.EditorLayout) window.EditorLayout.fit();
+  Controls.prototype.suspend = function () {
+    if (this.playing) this.stop();
+    else if (this.drag) this.cancelDrag();
   };
   Controls.prototype.cancelDrag = function () {
     var drag = this.drag; this.drag = null; cancelAnimationFrame(this.dragRaf);
@@ -137,19 +118,33 @@
     strip.classList.add('is-reordering');
     rows.forEach(function (row, i) { row.classList.toggle('is-drag-source', i === drag.from); row.classList.toggle('drop-before', i === drag.to && drag.to < drag.from); row.classList.toggle('drop-after', i === drag.to && drag.to > drag.from); });
   };
+  Controls.prototype.paintFrame = function (canvas, doc, frame) {
+    var ctx = canvas.getContext('2d'), scale = Math.min(canvas.width / frame.w, canvas.height / frame.h);
+    var w = frame.w * scale, h = frame.h * scale;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    var vector = this.texturePainter.frame(ctx, doc, frame, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    canvas.classList.toggle('vector-texture', vector);
+  };
   Controls.prototype.refresh = function () {
-    var doc = this.options.read(), previous = this.doc, info = null, error = '';
-    if (doc) { try { info = TA.layout(doc.e); } catch (e) { error = e.message; } }
-    this.panel.hidden = !doc || doc.id === 'skin';
-    if (previous !== doc) { this.cancelDrag(); this.stop(); this.signature = ''; this.version = -1; this.selected = -1; this.rail.querySelector('details').open = false; }
-    this.doc = doc; this.info = info;
-    this.layoutRail();
-    this.$('canvasAnimate').hidden = !doc || doc.id === 'skin' || !!info || !TA.supported(doc.e) || !!error;
-    if (!doc) return;
-    var allowed = TA.supported(doc.e); this.$('animToggle').disabled = !allowed || !!error;
-    this.$('animToggle').setAttribute('aria-checked', String(!!doc.e.animation)); this.$('animBody').hidden = !info;
-    this.$('animHint').textContent = error || ''; this.$('animHint').hidden = !error;
-    if (!info) { this.stop(); return; }
+    var doc = this.options.read(), previous = this.doc;
+    if (previous !== doc) {
+      this.suspend(); this.signature = ''; this.version = -1; this.selected = -1;
+      this.panel.querySelector('details').open = false;
+      this.panel.scrollTop = 0;
+    }
+    this.doc = doc;
+    if (this.panel.hidden || this.panel.closest('[inert]')) { this.info = null; return; }
+    var info = null, error = '';
+    if (doc && doc.id !== 'skin') { try { info = TA.layout(doc.e); } catch (e) { error = e.message; } }
+    this.info = info;
+    var allowed = doc && doc.id !== 'skin' && TA.supported(doc.e), canCreate = allowed && !info && !error;
+    this.$('animCreate').hidden = !canCreate;
+    this.$('animBody').hidden = !info;
+    var hint = error || (!doc ? 'Open a texture to animate it.' : !info && !allowed ? 'Choose a texture that supports animation.' : '');
+    this.$('animHint').textContent = hint; this.$('animHint').hidden = !hint;
+    if (!info) { this.suspend(); return; }
+    this.$('animToggle').disabled = !allowed || !!error;
+    this.$('animToggle').setAttribute('aria-checked', String(!!doc.e.animation));
     doc.frame = Math.max(0, Math.min(info.steps.length - 1, doc.frame));
     var signature = JSON.stringify([doc.w, doc.h, doc.e.animation]);
     var rowBoxes, focused = document.activeElement, restoreFocus = previous === doc && this.$('animFrames').contains(focused), restoreHandle = restoreFocus && focused.classList.contains('anim-drag');
@@ -172,14 +167,14 @@
     this.$('animInterpolate').setAttribute('aria-checked', String(!!doc.e.animation.interpolate));
     this.$('animRemove').disabled = info.steps.length <= 1; this.$('animEarlier').disabled = doc.frame === 0; this.$('animLater').disabled = doc.frame === info.steps.length - 1;
     this.$('animView').querySelectorAll('[data-anim-view]').forEach(function (b) { b.setAttribute('aria-pressed', String((b.dataset.animView === 'frame') === doc.frameView)); });
+    var preview = this.$('animPreview');
+    var previewSize = window.BenchVectorView.hasShapes(doc) ? Math.max(96, Math.ceil(80 * Math.min(3, window.devicePixelRatio || 1))) : 96;
+    if (preview.width !== previewSize) { preview.width = preview.height = previewSize; this.previewKey = ''; }
     var dirty = this.version !== doc.version, self = this;
     this.$('animFrames').querySelectorAll('[data-frame]').forEach(function (button, i) {
       button.setAttribute('aria-pressed', String(i === doc.frame)); button.setAttribute('aria-label', 'Edit frame ' + (i + 1) + ', ' + Number((info.steps[i].time / 20).toFixed(2)) + ' seconds');
       button.parentElement.classList.toggle('is-selected', i === doc.frame);
-      if (dirty) {
-        var cv = button.querySelector('canvas'), ctx = cv.getContext('2d'), r = TA.frameRect(info, i), scale = Math.min(cv.width / r.w, cv.height / r.h);
-        ctx.clearRect(0, 0, cv.width, cv.height); ctx.imageSmoothingEnabled = false; ctx.drawImage(doc.cv, r.x, r.y, r.w, r.h, (cv.width - r.w * scale) / 2, (cv.height - r.h * scale) / 2, r.w * scale, r.h * scale);
-      }
+      if (dirty) self.paintFrame(button.querySelector('canvas'), doc, TA.frameRect(info, i));
     });
     if (this.selected !== doc.frame) {
       var active = this.$('animFrames').querySelector('[data-frame="' + doc.frame + '"]'), strip = this.$('animFrames');
@@ -189,7 +184,7 @@
     }
     this.version = doc.version; this.selected = doc.frame;
     window.Motion.reorder(rowBoxes, this.$('animFrames').querySelectorAll('.anim-row'));
-    if (rowBoxes && restoreFocus && !this.rail.hidden && !this.rail.inert) this.focusSelected(restoreHandle);
+    if (rowBoxes && restoreFocus) this.focusSelected(restoreHandle);
     if (!this.playing) this.draw(null);
   };
   Controls.prototype.draw = function (time) {
@@ -198,15 +193,13 @@
     var key = [frame.index, frame.step, Math.round((frame.mix || 0) * 20), doc.version].join(':');
     if (time != null && key === this.previewKey) return;
     this.previewKey = key;
-    var cv = this.$('animPreview'), ctx = cv.getContext('2d'), scale = Math.min(cv.width / frame.w, cv.height / frame.h);
-    ctx.clearRect(0, 0, cv.width, cv.height); TA.paintFrame(ctx, doc.cv, frame, (cv.width - frame.w * scale) / 2, (cv.height - frame.h * scale) / 2, frame.w * scale, frame.h * scale);
+    this.paintFrame(this.$('animPreview'), doc, frame);
     this.$('animFrames').querySelectorAll('[data-frame]').forEach(function (button, i) { button.classList.toggle('is-playing', time != null && i === frame.step); });
     this.panel.dataset.playingFrame = String(time == null ? doc.frame : frame.step);
   };
   Controls.prototype.play = function () {
-    if (!this.info) return;
+    if (!this.info || this.panel.hidden || this.panel.closest('[inert]')) return;
     this.playing = true; this.started = performance.now(); this.previewKey = ''; this.$('animPlay').textContent = 'Pause'; this.$('animPlay').setAttribute('aria-pressed', 'true');
-    this.rail.classList.add('is-playing');
     var self = this;
     function tick(now) {
       if (!self.playing || self.options.read() !== self.doc || self.panel.hidden) { self.stop(); return; }
@@ -218,7 +211,6 @@
   Controls.prototype.stop = function () {
     this.cancelDrag();
     this.playing = false; cancelAnimationFrame(this.raf); this.raf = 0;
-    this.rail.classList.remove('is-playing');
     this.$('animPlay').textContent = 'Play'; this.$('animPlay').setAttribute('aria-pressed', 'false'); this.previewKey = '';
     this.draw(null);
   };

@@ -208,13 +208,15 @@ def get_with_retry(url: str, *, headers: dict | None = None,
 
 
 def get_json(url: str, *, headers: dict | None = None, params: dict | None = None,
-             timeout: int = 30, attempts: int = DEFAULT_ATTEMPTS, cancel_check=None):
+             timeout: int = 30, attempts: int = DEFAULT_ATTEMPTS, cancel_check=None,
+             url_validator=None):
     """GET url and decode a JSON body with the same retry/backoff as a file
     download. Every search / version-lookup call goes through here so one
     dropped packet on a flaky link retries instead of surfacing to the user
     as a dead "network error" the moment they click Install."""
     resp = get_with_retry(url, headers=headers, params=params,
                           timeout=timeout, attempts=attempts,
+                          **({"url_validator": url_validator} if url_validator is not None else {}),
                           **({"cancel_check": cancel_check} if cancel_check is not None else {}))
     try:
         if cancel_check is not None:

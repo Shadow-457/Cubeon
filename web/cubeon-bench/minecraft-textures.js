@@ -496,7 +496,43 @@
     return model.width>0&&model.width<=1&&model.height>0&&model.height<=1&&Object.keys(model.faces).some(function(face){return model.faces[face].id===e.id})?model:null;
   }
   function reliefItem(e) {
-    return !!e&&e.cat==='item'&&e.w===16&&e.h===16;
+    return !!e&&e.cat==='item'&&e.w===e.h&&e.w>=16;
+  }
+  function reliefSize(image) {
+    return image.width >= 16 && image.height >= 16;
+  }
+  function reliefPixelRect(image, rect) {
+    var sx = image.width / 16, sy = image.height / 16;
+    var x = Math.round(rect.x * sx), y = Math.round(rect.y * sy);
+    return {x: x, y: y, w: Math.round((rect.x + rect.w) * sx) - x,
+      h: Math.round((rect.y + rect.h) * sy) - y};
+  }
+  function reliefGrid(image, opacity = 1) {
+    if (image.width === 16 && image.height === 16 && opacity === 1) return image;
+    var result = new ImageData(16, 16), pixels = image.data;
+    // Geometry uses Minecraft's model coordinates. Retain the original image for the material.
+    for (var i = 0; i < 256; i++) {
+      var r = reliefPixelRect(image, {x: i % 16, y: Math.floor(i / 16), w: 1, h: 1});
+      var alpha = 0, strongest = -1, best = 0;
+      for (var y = r.y; y < r.y + r.h; y++) for (var x = r.x; x < r.x + r.w; x++) {
+        var p = (y * image.width + x) * 4, value = Math.round(pixels[p + 3] * opacity);
+        alpha += value;
+        if (value > strongest) { strongest = value; best = p; }
+      }
+      if (!alpha) continue;
+      var area = r.w * r.h, offset = i * 4;
+      result.data.set(pixels.subarray(best, best + 3), offset);
+      result.data[offset + 3] = alpha === 255 * area ? 255 : Math.max(1, Math.min(254, Math.round(alpha / area)));
+    }
+    return result;
+  }
+  function maskRelief(image, depths) {
+    depths.forEach(function (depth, index) {
+      if (depth >= 0) return;
+      var r = reliefPixelRect(image, {x: index % 16, y: Math.floor(index / 16), w: 1, h: 1});
+      for (var y = r.y; y < r.y + r.h; y++) for (var x = r.x; x < r.x + r.w; x++)
+        image.data[(y * image.width + x) * 4 + 3] = 0;
+    });
   }
   function itemReliefBounds(depths) {
     var lowest = depths ? Math.min(0, ...depths) : 0;
@@ -511,11 +547,14 @@
   function reliefUsesBiomeTint(image, depths, opacity = 1) {
     var pixels = image.data;
     for (var index = 0; index < depths.length; index++) {
-      var p = index * 4;
-      if (!depths[index] || !Math.round(pixels[p + 3] * opacity)) continue;
+      if (!depths[index]) continue;
       // Vanilla grayscale material follows its biome. A colored relief layer
       // already carries the artist's palette, including its neutral accents.
-      if (pixels[p] !== pixels[p + 1] || pixels[p] !== pixels[p + 2]) return false;
+      var r = reliefPixelRect(image, {x: index % 16, y: Math.floor(index / 16), w: 1, h: 1});
+      for (var y = r.y; y < r.y + r.h; y++) for (var x = r.x; x < r.x + r.w; x++) {
+        var p = (y * image.width + x) * 4;
+        if (Math.round(pixels[p + 3] * opacity) && (pixels[p] !== pixels[p + 1] || pixels[p] !== pixels[p + 2])) return false;
+      }
     }
     return true;
   }
@@ -536,7 +575,8 @@
   }
   function reliefRectangles(image, opacity, heights, depths, sign) {
     var active=new Uint8Array(256),visited=new Uint8Array(256),rectangles=[];
-    for(var i=0;i<256;i++)active[i]=image.data[i*4+3]&&opacity>0&&(!depths||(sign==='negative'?depths[i]<0:depths[i]>0))?1:0;
+    var pixels=reliefGrid(image,opacity).data;
+    for(var i=0;i<256;i++)active[i]=pixels[i*4+3]&&(!depths||(sign==='negative'?depths[i]<0:depths[i]>0))?1:0;
     for(var y=0;y<16;y++)for(var x=0;x<16;x++){
       var index=y*16+x,base=heights[index],depth=depths&&depths[index];
       if(!active[index]||visited[index])continue;
@@ -565,7 +605,9 @@
     var heights=new Float32Array(256);
     (layers||[]).forEach(function(layer){
       if(!layer.visible||layer.opacity<=0)return;
-      var depths=layerDepths(layer),pixels=layer.data.data;
+      var depths=layerDepths(layer);
+      if(!depths.some(Boolean))return;
+      var pixels=reliefGrid(layer.data,layer.opacity).data;
       for(var i=0;i<256;i++)if(pixels[i*4+3])heights[i]+=depths[i];
     });
     return heights;
@@ -590,7 +632,8 @@
   var vanilla = catalog(entries);
   window.MinecraftTextures = Object.assign(vanilla, {catalog: catalog, load: load, bytes: bytes, release: release,
     blockReliefEdges: blockReliefEdges, blockReliefWalls: blockReliefWalls, reliefWallPlane: reliefWallPlane,
-    reliefUsesBiomeTint: reliefUsesBiomeTint,
+    reliefUsesBiomeTint: reliefUsesBiomeTint, reliefPixelRect: reliefPixelRect, reliefGrid: reliefGrid,
+    reliefSize: reliefSize, maskRelief: maskRelief,
     blockReliefRim: blockReliefRim, blockReliefRimPieces: blockReliefRimPieces,
     frame: frame, draw: draw, matches: matches, search: search, within: within, blockModel: blockModel, blockPreviewKind: blockPreviewKind, clipFaceRect: clipFaceRect, blockFaceBounds: blockFaceBounds,reliefModel:reliefModel,reliefItem:reliefItem,itemReliefBounds:itemReliefBounds,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,mirroredReliefLayers:mirroredReliefLayers,blockReliefFaces:blockReliefFaces,tintColor:tintColor,tintImage:tintImage});
 })();

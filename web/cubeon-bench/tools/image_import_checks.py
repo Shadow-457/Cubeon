@@ -73,7 +73,7 @@ def run(browser, url, artifacts, pixel, texture):
     page.locator('#importColor').fill('#112233')
     page.wait_for_function('Array.from(document.querySelector("#importOutput").getContext("2d").getImageData(0,0,1,1).data).join()==="17,34,51,255"')
     page.locator('#importGrid').check()
-    assert page.locator('#importPreview').evaluate('e=>e.classList.contains("show-grid")')
+    page.wait_for_function('document.querySelector("#importPreview").classList.contains("show-grid")')
     page.screenshot(path=str(artifacts/'import-fit-transparency.png'))
     page.locator('#importCancel').click()
     assert pixel(page) == original and page.evaluate('JSON.stringify(CB.D.projects[0].edits)') == before
@@ -157,7 +157,8 @@ def run(browser, url, artifacts, pixel, texture):
     page.wait_for_function('document.querySelector("#importApply")&&!document.querySelector("#importApply").disabled')
     page.keyboard.press('Escape')
 
-    page.locator('#canvasAnimate').click()
+    page.locator('#animationTab').click()
+    page.locator('#animCreate').click()
     page.locator('#animFrames [data-frame="1"]').click()
     page.locator('#animSeconds').fill('0.35')
     page.locator('#animSeconds').press('Tab')

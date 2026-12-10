@@ -40,14 +40,14 @@
     this.$('colorAlpha').addEventListener('input', function () { self.alpha = Number(this.value); self.emit(); });
     this.$('colorHex').addEventListener('input', function () {
       var value = this.value.trim(); if (!value.startsWith('#')) value = '#' + value;
-      if (/^#[0-9a-f]{6}$/i.test(value)) { self.set(value, self.alpha); options.onChange(self.hex, self.alpha); }
+      if (/^#[0-9a-f]{6}$/i.test(value)) { self.set(value, self.alpha); self.session.onChange(self.hex, self.alpha); }
     });
     this.$('colorHex').addEventListener('blur', function () { this.value = self.hex.toUpperCase(); });
     ['R','G','B'].forEach(function (channel, index) {
       self.$('color' + channel).addEventListener('input', function () {
         if (this.value === '') return;
         var values = rgb(self.hex); values[index] = clamp(Math.round(Number(this.value)), 0, 255);
-        if (Number.isFinite(values[index])) { self.set(hex(values), self.alpha); options.onChange(self.hex, self.alpha); }
+        if (Number.isFinite(values[index])) { self.set(hex(values), self.alpha); self.session.onChange(self.hex, self.alpha); }
       });
       self.$('color' + channel).addEventListener('blur', function () { this.value = rgb(self.hex)[index]; });
     });
@@ -81,10 +81,10 @@
       if (!panel.hidden && event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); self.close(true); }
     }, true);
     document.addEventListener('pointerdown', function (event) {
-      if (!panel.hidden && !panel.contains(event.target) && !options.button.contains(event.target)) self.close(false);
-    });
+      if (!panel.hidden && !panel.contains(event.target) && !self.session.button.contains(event.target)) self.close(false);
+    }, true);
     document.addEventListener('focusin', function (event) {
-      if (!panel.hidden && !panel.contains(event.target) && !options.button.contains(event.target)) self.close(false);
+      if (!panel.hidden && !panel.contains(event.target) && !self.session.button.contains(event.target)) self.close(false);
     });
     window.addEventListener('resize', function () { if (!panel.hidden) self.position(); }, {passive: true});
     if (window.visualViewport) ['resize', 'scroll'].forEach(function (name) {
@@ -116,10 +116,10 @@
     ['R','G','B'].forEach(function (channel, i) { if (active !== this.$('color' + channel)) this.$('color' + channel).value = values[i]; }, this);
   };
   ColorChooser.prototype.emit = function () {
-    this.hex = hex(hsvToRGB(this.h, this.s, this.v)); this.render(); this.options.onChange(this.hex, this.alpha);
+    this.hex = hex(hsvToRGB(this.h, this.s, this.v)); this.render(); this.session.onChange(this.hex, this.alpha);
   };
   ColorChooser.prototype.position = function () {
-    var anchor = this.options.button.getBoundingClientRect(), panel = this.panel;
+    var anchor = this.session.button.getBoundingClientRect(), panel = this.panel;
     var viewport = window.visualViewport, width = viewport ? viewport.width : innerWidth, height = viewport ? viewport.height : innerHeight;
     var left = viewport ? viewport.offsetLeft : 0, top = viewport ? viewport.offsetTop : 0;
     panel.style.maxHeight = Math.max(80, height - 24) + 'px'; panel.style.maxWidth = Math.max(100, width - 24) + 'px';
@@ -128,14 +128,21 @@
     if (y + panel.offsetHeight > top + height - 12) y = anchor.top - panel.offsetHeight - 10;
     panel.style.left = x + 'px'; panel.style.top = clamp(y, top + 12, top + height - panel.offsetHeight - 12) + 'px';
   };
-  ColorChooser.prototype.open = function () {
-    var current = this.options.read(); this.set(current.hex, current.alpha);
-    this.panel.hidden = false; this.position(); this.options.button.setAttribute('aria-expanded', 'true');
+  ColorChooser.prototype.open = function (session = this.options) {
+    if (this.session?.button === session.button) { this.close(true); return; }
+    this.close(false);
+    this.session = session;
+    var current = session.read(); this.set(current.hex, current.alpha);
+    this.panel.hidden = false; this.position(); session.button.setAttribute('aria-expanded', 'true');
     this.$('colorSV').focus({preventScroll: true}); window.Motion.surface(this.panel);
   };
   ColorChooser.prototype.close = function (focus) {
-    this.panel.hidden = true; this.options.button.setAttribute('aria-expanded', 'false');
-    if (focus) this.options.button.focus({preventScroll: true});
+    if (!this.session) return;
+    var session = this.session;
+    this.session = null;
+    this.panel.hidden = true; session.button.setAttribute('aria-expanded', 'false');
+    session.onClose?.();
+    if (focus) session.button.focus({preventScroll: true});
   };
   window.ColorChooser = ColorChooser;
 })();

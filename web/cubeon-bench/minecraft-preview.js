@@ -128,46 +128,78 @@
     ctx.putImageData(data, 0, 0);
   }
 
-  function crop(doc, time, full, canvas) {
-    var f = full ? {x: 0, y: 0, w: doc.w, h: doc.h, index: 0} : MT.frame(doc.e, time, doc.w, doc.h);
+  function crop(doc, frame, canvas, scale = 1, painter, layersOnly = false) {
     var cv = canvas || document.createElement('canvas');
-    if (cv.width !== f.w || cv.height !== f.h) {cv.width = f.w; cv.height = f.h;}
+    var width = Math.max(1, Math.round(frame.w * scale)), height = Math.max(1, Math.round(frame.h * scale));
+    if (cv.width !== width || cv.height !== height) {cv.width = width; cv.height = height;}
     var ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height); ctx.imageSmoothingEnabled = false;
-    window.TextureAnimation.paintFrame(ctx, doc.cv, f, 0, 0, cv.width, cv.height);
+    if (layersOnly) painter.draw(ctx, doc, frame, 0, 0, width, height);
+    else if (painter) painter.frame(ctx, doc, frame, 0, 0, width, height);
+    else window.TextureAnimation.paintFrame(ctx, doc.cv, frame, 0, 0, width, height);
     return cv;
   }
 
+  function maskRecesses(canvas, depths) {
+    if (!depths || !depths.some(function (depth) { return depth < 0; })) return;
+    var context = canvas.getContext('2d');
+    var pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    MT.maskRelief(pixels, depths);
+    context.putImageData(pixels, 0, 0);
+  }
+
+  function paintMaterial(m, frame, overlayFrame, canvas, overlayCanvas, scale, painter) {
+    var layersOnly = !!(painter && m.flatDoc);
+    var face = crop(layersOnly ? m.flatDoc : m.doc, frame, canvas, scale, painter, layersOnly);
+    if (m.doc.viewTint !== false) tint(face, m.tint);
+    var overlay;
+    if (m.overlay) {
+      overlay = crop(m.overlay, overlayFrame, overlayCanvas, scale, painter);
+      if (m.overlay.viewTint !== false) tint(overlay, '#91bd59');
+      var ctx = face.getContext('2d'); ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(overlay, 0, 0, face.width, face.height);
+    }
+    maskRecesses(face, m.depths);
+    return {face, overlay};
+  }
+
   function updateMaterial(m, time) {
-    var frame = m.full ? {index: 0} : MT.frame(m.doc.e, time, m.doc.w, m.doc.h);
+    var frame = m.full ? {x: 0, y: 0, w: m.doc.w, h: m.doc.h, index: 0} : MT.frame(m.doc.e, time, m.doc.w, m.doc.h);
     var overlayFrame = m.overlay ? MT.frame(m.overlay.e, time, m.overlay.w, m.overlay.h) : {index: 0};
     var key = [m.doc.version, frame.index, frame.step, Math.round((frame.mix || 0) * 20), m.overlay && m.overlay.version, overlayFrame.index, overlayFrame.step, Math.round((overlayFrame.mix || 0) * 20)].join(':');
     if (key === m.key) return;
-    m.key = key; m.canvas = crop(m.doc, time, m.full, m.canvas); if(m.doc.viewTint!==false)tint(m.canvas, m.tint);
-    if (m.overlay) {
-      var overlay = m.overlayCanvas = crop(m.overlay, time, false, m.overlayCanvas); if(m.overlay.viewTint!==false)tint(overlay, '#91bd59');
-      m.canvas.getContext('2d').drawImage(overlay, 0, 0, m.canvas.width, m.canvas.height);
-    }
-    if (m.depths && m.depths.some(function (depth) { return depth < 0; })) {
-      var ctx = m.canvas.getContext('2d'), pixels = ctx.getImageData(0, 0, 16, 16);
-      for (var i = 0; i < 256; i++) if (m.depths[i] < 0) pixels.data[i * 4 + 3] = 0;
-      ctx.putImageData(pixels, 0, 0);
+    m.key = key;
+    var native = paintMaterial(m, frame, overlayFrame, m.canvas, m.overlayCanvas, 1);
+    m.canvas = native.face; m.overlayCanvas = native.overlay;
+    if (m.painter) {
+      var largest = Math.max(frame.w, frame.h, overlayFrame.w || 0, overlayFrame.h || 0);
+      var limit = m.animated ? 256 : 512;
+      var scale = Math.max(1, Math.floor(limit / largest));
+      if (scale > 1 || m.flatDoc) {
+        if (m.flatDoc && largest > limit) scale = limit / largest;
+        var detail = paintMaterial(m, frame, overlayFrame, m.detail, m.overlayDetail, scale, m.painter);
+        m.detail = detail.face; m.overlayDetail = detail.overlay;
+      }
     }
     m.w = m.canvas.width; m.h = m.canvas.height;
     if (m.animated) m.surfaces.forEach(function (surface) {paintSurface(m, surface);});
     else {
-      m.url = m.canvas.toDataURL();
+      m.url = (m.detail || m.canvas).toDataURL();
       m.elements.forEach(function (el) { el.style.backgroundImage = 'url("' + m.url + '")'; });
     }
   }
   function paintSurface(material, surface) {
-    var cv = surface.canvas, ctx = cv.getContext('2d'), u = surface.uv;
+    var cv = surface.canvas, ctx = cv.getContext('2d'), u = surface.uv, source = material.detail || material.canvas;
     ctx.clearRect(0, 0, cv.width, cv.height); ctx.imageSmoothingEnabled = false;
-    if (u) ctx.drawImage(material.canvas, u[0]*material.w, u[1]*material.h, u[2]*material.w, u[3]*material.h, 0, 0, cv.width, cv.height);
-    else ctx.drawImage(material.canvas, 0, 0, cv.width, cv.height);
+    if (u) ctx.drawImage(source, u[0]*source.width, u[1]*source.height, u[2]*source.width, u[3]*source.height, 0, 0, cv.width, cv.height);
+    else ctx.drawImage(source, 0, 0, cv.width, cv.height);
+  }
+
+  function staticRelief(doc) {
+    return MT.reliefSize(doc.data) && !doc.layout && !doc.e.animation;
   }
 
   function staticDepths(doc) {
-    if (doc.w !== 16 || doc.h !== 16 || doc.layout || !doc.layers) return null;
+    if (!staticRelief(doc) || !doc.layers) return null;
     var depths = MT.reliefHeights(doc.layers);
     return depths.some(function (depth) { return depth !== 0; }) ? depths : null;
   }
@@ -177,17 +209,31 @@
     var overlay = spec.overlay ? await this.getDoc(spec.overlay) : null;
     var m = {doc: doc, overlay: overlay, tint: spec.tint, full: full, uv: spec.uv, depths: relief ? staticDepths(doc) : null, elements: [], surfaces: [], key: null,
       animated: !full && !!(doc.e.animation || overlay && overlay.e.animation)};
+    var vectors = window.BenchVectorView;
+    if (vectors && (vectors.hasShapes(doc) || vectors.hasShapes(overlay))) m.painter = new vectors.Painter();
+    if (m.painter && window.BenchReliefContours && relief && staticRelief(doc) && !m.depths?.some(depth => depth < 0) &&
+        (doc.e.cat === 'block' || MT.reliefItem(doc.e))) {
+      var raised = doc.layers.filter(layer => layer.vector && layer.visible && layer.opacity > 0 && layer.depth > 0 &&
+        !layer.depthMap?.some(Boolean) && !layer.recessMap?.some(Boolean));
+      if (raised.length) {
+        var ids = new Set(raised.map(layer => layer.id));
+        var flatDoc = {...doc, layers: doc.layers.filter(layer => !ids.has(layer.id))};
+        var flatDepths = staticDepths(flatDoc);
+        // Keep the raster geometry and base mask together when a recess is exposed.
+        if (!flatDepths?.some(depth => depth < 0)) Object.assign(m, {raisedVectors: ids, flatDoc, flatDepths});
+      }
+    }
     updateMaterial(m, 0); return m;
   };
 
   Preview.prototype.box = function (cx, cy, cz, w, h, depth, materials, {uv, only, angle, innerFloor, reflect} = {}) {
     var specs = {
-      front: [w, h, 'translateZ(' + depth / 2 + 'px)'],
-      back: [w, h, 'rotateY(180deg) translateZ(' + depth / 2 + 'px)'],
-      right: [depth, h, 'rotateY(90deg) translateZ(' + w / 2 + 'px)'],
-      left: [depth, h, 'rotateY(-90deg) translateZ(' + w / 2 + 'px)'],
-      top: [w, depth, 'rotateX(90deg) translateZ(' + h / 2 + 'px)'],
-      bottom: [w, depth, 'rotateX(-90deg) translateZ(' + h / 2 + 'px)']
+      front: [w, h, '', depth],
+      back: [w, h, 'rotateY(180deg) ', depth],
+      right: [depth, h, 'rotateY(90deg) ', w],
+      left: [depth, h, 'rotateY(-90deg) ', w],
+      top: [w, depth, 'rotateX(90deg) ', h],
+      bottom: [w, depth, 'rotateX(-90deg) ', h]
     }, self = this;
     Object.keys(specs).forEach(function (name) {
       if (only && !only.includes(name)) return;
@@ -202,17 +248,23 @@
         el.title = 'Click to edit ' + m.doc.e.n;
       }
       if(m.relief)el.dataset.reliefPixel='true';
+      if (m.vectorRelief) {
+        el.dataset.vectorRelief = m.vectorRelief;
+        el.style.pointerEvents = 'none';
+      }
       // Keep the raster tolerance smaller than the thinnest raised wall.
-      var overlap = m.relief ? Math.min(1, s[0] / 10, s[1] / 10) : (w > 0 && h > 0 && depth > 0 ? 1 : 0);
+      var overlap = m.vectorRelief ? 0 : m.relief ? Math.min(1, s[0] / 10, s[1] / 10) : (w > 0 && h > 0 && depth > 0 ? 1 : 0);
       var faceWidth = s[0] + overlap, faceHeight = s[1] + overlap;
       el.style.width = faceWidth + 'px'; el.style.height = faceHeight + 'px';
       el.style.left = -faceWidth / 2 + 'px'; el.style.top = -faceHeight / 2 + 'px';
-      if (m.clipRects) {
+      var contour = m.vectorContour;
+      if (m.clipRects || contour?.pick && contour.rings.length) {
         // Transparent areas in the combined cap must let other faces receive clicks.
-        var path = m.clipRects.map(function (rect) {
+        var path = m.clipRects ? m.clipRects.map(function (rect) {
           var x = rect[0] * faceWidth, y = rect[1] * faceHeight;
           return 'M' + x + ' ' + y + 'H' + rect[2] * faceWidth + 'V' + rect[3] * faceHeight + 'H' + x + 'Z';
-        }).join(' ');
+        }).join(' ') : contour.rings.map(ring => 'M' + ring.map(([x, y]) =>
+          x * faceWidth / contour.image.width + ' ' + y * faceHeight / contour.image.height).join('L') + 'Z').join(' ');
         // Clipping the painted 3D plane itself can cut away visible texels
         // where the browser sorts it against a side wall.
         var target = document.createElement('div');
@@ -220,16 +272,17 @@
         target.style.position = 'absolute';
         target.style.inset = '0';
         target.style.pointerEvents = 'auto';
-        target.style.clipPath = 'path("' + path + '")';
+        target.style.clipPath = 'path(' + (m.clipRects ? '' : 'evenodd, ') + '"' + path + '")';
         el.appendChild(target);
       }
       if (m.animated) {
-        var canvas = document.createElement('canvas');
-        canvas.className = 'pv-texture'; canvas.setAttribute('aria-hidden', 'true');
-        canvas.width = u ? Math.max(1, Math.round(u[2] * m.w)) : m.w;
-        canvas.height = u ? Math.max(1, Math.round(u[3] * m.h)) : m.h;
+        var canvas = document.createElement('canvas'), source = m.detail || m.canvas;
+        canvas.className = m.detail ? 'pv-texture vector-texture' : 'pv-texture'; canvas.setAttribute('aria-hidden', 'true');
+        canvas.width = u ? Math.max(1, Math.round(u[2] * source.width)) : source.width;
+        canvas.height = u ? Math.max(1, Math.round(u[3] * source.height)) : source.height;
         var surface = {canvas:canvas, uv:u};m.surfaces.push(surface);paintSurface(m, surface);el.appendChild(canvas);
       } else {
+        if (m.detail || m.sharpCap) el.classList.add('vector-texture');
         el.style.backgroundImage = 'url("' + m.url + '")';
         if (u) {
           var atlasWidth = faceWidth / u[2], atlasHeight = faceHeight / u[3];
@@ -245,39 +298,54 @@
       }
       // Both sides of a sheet share one image and silhouette in model space.
       var reflection = reflect && reflect[name] || '';
-      el.style.transform = (angle ? 'rotateY(' + angle + 'deg) ' : '') + 'translate3d(' + cx + 'px,' + cy + 'px,' + cz + 'px) ' + s[2] + innerTurn + reflection;
+      el.style.transform = (angle ? 'rotateY(' + angle + 'deg) ' : '') + 'translate3d(' + cx + 'px,' + cy + 'px,' + cz + 'px) ' + s[2] +
+        'translateZ(' + s[3] / 2 + 'px)' + innerTurn + reflection;
       m.elements.push(el); self.world.appendChild(el);
+      if (contour?.face === name) drawVectorWalls(self.world, contour, s[0], s[1], s[3], m.vectorRelief, el.style.transform);
     });
   };
 
   function sameMaterial(m) { return {front: m, back: m, left: m, right: m, top: m, bottom: m}; }
-  function layerSurfaceImages(layers){
+  function layerSurfaceImages(layers, wanted){
     var canvas=document.createElement('canvas'),source=document.createElement('canvas');
-    canvas.width=canvas.height=source.width=source.height=16;
+    var {width,height}=layers[0].data,scale=Math.min(1,512/Math.max(width,height));
+    canvas.width=Math.max(16,Math.round(width*scale));canvas.height=Math.max(16,Math.round(height*scale));
     var ctx=canvas.getContext('2d'),sourceCtx=source.getContext('2d');
+    var vectors=window.BenchVectorView;
     return layers.map(function(layer){
       if(layer.visible&&layer.opacity>0){
-        sourceCtx.putImageData(layer.data,0,0);ctx.globalAlpha=layer.opacity;ctx.drawImage(source,0,0);ctx.globalAlpha=1;
+        var image;
+        if(vectors)image=vectors.layerSurface(layer);
+        else{
+          if(source.width!==width||source.height!==height){source.width=width;source.height=height}
+          sourceCtx.putImageData(layer.data,0,0);image=source;
+        }
+        ctx.globalAlpha=layer.opacity;ctx.imageSmoothingEnabled=false;
+        if(canvas.width===width&&canvas.height===height)ctx.drawImage(image,0,0);
+        else ctx.drawImage(image,0,0,canvas.width,canvas.height);
+        ctx.globalAlpha=1;
       }
-      return ctx.getImageData(0,0,16,16);
+      return wanted.has(layer)?ctx.getImageData(0,0,canvas.width,canvas.height):null;
     });
   }
   function reliefMaterial(doc,layer,rect,edge,surface,composite,alignWall,color){
-    var blended=!edge&&composite,source=blended?composite.data:layer.data.data,opacity=blended?1:layer.opacity;
+    var blended=!edge&&composite,art=blended?composite:layer.data,source=art.data,opacity=blended?1:layer.opacity;
+    var pixels=MT.reliefPixelRect(art,rect);
     if(edge){
       var xEdge=edge==='x-'||edge==='x+';
       var rotation=MT.blockReliefEdges[surface][edge][1], quarterTurn=rotation%180!==0;
       var horizontal=xEdge?quarterTurn:!quarterTurn;
       var reversed=alignWall&&(xEdge?rotation===90:rotation>=180);
-      var width=horizontal?(xEdge?rect.h:rect.w):1,height=horizontal?1:(xEdge?rect.h:rect.w);
+      var length=xEdge?pixels.h:pixels.w;
+      var width=horizontal?length:1,height=horizontal?1:length;
       var canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
       var image=new ImageData(width,height);
       for(var y=0;y<height;y++)for(var x=0;x<width;x++){
         var index=horizontal?x:y;
-        if(reversed)index=(xEdge?rect.h:rect.w)-1-index;
-        var px=xEdge?(edge==='x-'?rect.x:rect.x+rect.w-1):rect.x+index;
-        var py=xEdge?rect.y+index:(edge==='y-'?rect.y:rect.y+rect.h-1);
-        var from=(py*16+px)*4,to=(y*width+x)*4;
+        if(reversed)index=length-1-index;
+        var px=xEdge?(edge==='x-'?pixels.x:pixels.x+pixels.w-1):pixels.x+index;
+        var py=xEdge?pixels.y+index:(edge==='y-'?pixels.y:pixels.y+pixels.h-1);
+        var from=(py*art.width+px)*4,to=(y*width+x)*4;
         image.data[to]=source[from];image.data[to+1]=source[from+1];image.data[to+2]=source[from+2];
         image.data[to+3]=Math.round(source[from+3]*opacity);
       }
@@ -285,13 +353,13 @@
       tint(canvas, color);
       return {doc:{id:doc.id,e:{src:doc.e.src,n:doc.e.n}},url:canvas.toDataURL(),elements:[],surfaces:[],relief:true};
     }
-    var image=new ImageData(rect.w,rect.h);
-    for(var y=0;y<rect.h;y++)for(var x=0;x<rect.w;x++){
-      var from=((rect.y+y)*16+rect.x+x)*4,to=(y*rect.w+x)*4;
+    var image=new ImageData(pixels.w,pixels.h);
+    for(var y=0;y<pixels.h;y++)for(var x=0;x<pixels.w;x++){
+      var from=((pixels.y+y)*art.width+pixels.x+x)*4,to=(y*pixels.w+x)*4;
       image.data[to]=source[from];image.data[to+1]=source[from+1];image.data[to+2]=source[from+2];
       image.data[to+3]=Math.round(source[from+3]*opacity);
     }
-    var canvas=document.createElement('canvas');canvas.width=rect.w;canvas.height=rect.h;
+    var canvas=document.createElement('canvas');canvas.width=pixels.w;canvas.height=pixels.h;
     canvas.getContext('2d').putImageData(image,0,0);
     tint(canvas, color);
     return {doc:{id:doc.id,e:{src:doc.e.src,n:doc.e.n}},url:canvas.toDataURL(),elements:[],surfaces:[],relief:true};
@@ -309,20 +377,21 @@
   function drawRaisedBlockLayer(preview, doc, model, face, item, heights, rim) {
     var spec = model.faces[face], caps = new Map();
     var color = item.biomeTint && doc.viewTint !== false ? spec.tint : null;
-    var pixels = (item.composite || item.layer.data).data;
+    var art = item.composite || item.layer.data, pixels = art.data;
     item.rects.forEach(function (source) {
       var rect = MT.clipFaceRect(spec, source);
       if (!rect) return;
       var far = rect.base + rect.depth;
       var cap = caps.get(far);
       if (!cap) {
-        cap = {image: new ImageData(16, 16), rects: []};
+        cap = {image: new ImageData(art.width, art.height), rects: []};
         caps.set(far, cap);
       }
       cap.rects.push(rect);
-      for (var y = rect.y; y < rect.y + rect.h; y++) {
-        var offset = (y * 16 + rect.x) * 4;
-        cap.image.data.set(pixels.subarray(offset, offset + rect.w * 4), offset);
+      var area = MT.reliefPixelRect(art, rect);
+      for (var y = area.y; y < area.y + area.h; y++) {
+        var offset = (y * art.width + area.x) * 4;
+        cap.image.data.set(pixels.subarray(offset, offset + area.w * 4), offset);
       }
       Object.entries(MT.blockReliefEdges[face]).forEach(function ([edge, wallSpec]) {
         MT.blockReliefWalls(spec, rect, edge, heights, rim).forEach(function (wall) {
@@ -351,11 +420,11 @@
 
   function addSignedReliefPixels(preview,doc,model,depths){
     var faces=MT.blockReliefFaces(model,doc.id,false);
-    if(doc.w!==16||doc.h!==16||doc.layout||!faces.length)throw new Error('Depth relief needs a supported static 16×16 block face texture.');
-    var layer={data:doc.data,opacity:1},flat=new Float32Array(256),positive=MT.reliefRectangles(doc.data,1,flat,depths),negative=MT.reliefRectangles(doc.data,1,flat,depths,'negative');
+    if(!staticRelief(doc)||!faces.length)throw new Error('Depth relief needs a supported static block face texture.');
+    var layer={data:doc.data,opacity:1,visible:true,canvas:doc.cv},grid=MT.reliefGrid(doc.data),flat=new Float32Array(256),positive=MT.reliefRectangles(grid,1,flat,depths),negative=MT.reliefRectangles(grid,1,flat,depths,'negative');
     var count=(positive.length+negative.length)*faces.length;
     if(count>380)throw new Error('This relief has too many raised or recessed areas for a Minecraft block model. Reduce or merge the affected areas.');
-    var heights=depths.map(function(depth,index){return doc.data.data[index*4+3]?Math.max(0,depth):0});
+    var heights=depths.map(function(depth,index){return grid.data[index*4+3]?Math.max(0,depth):0});
     var floorNames={top:'bottom',bottom:'top',front:'back',back:'front',left:'right',right:'left'};
     function edgeVisible(rect,edge,depth){
       var length=edge==='x-'||edge==='x+'?rect.h:rect.w;
@@ -367,7 +436,8 @@
       return false;
     }
     var biomeTint = MT.reliefUsesBiomeTint(doc.data, depths);
-    var item = {rects: positive, layer: layer, biomeTint: biomeTint};
+    var composite = Math.max(doc.w, doc.h) > 512 ? layerSurfaceImages([layer], new Set([layer]))[0] : null;
+    var item = {rects: positive, layer: layer, composite: composite, biomeTint: biomeTint};
     faces.forEach(function(face){
       drawRaisedBlockLayer(preview,doc,model,face,item,heights,0);
     });
@@ -386,38 +456,72 @@
       });
     });
   }
-  function addReliefPixels(preview,doc,model,depthField,mirrored){
-    if(depthField.some(function(depth){return depth<0}))return addSignedReliefPixels(preview,doc,model,depthField);
+  function addReliefPixels(preview,doc,model,depthField,mirrored,material){
+    if(depthField?.some(function(depth){return depth<0}))return addSignedReliefPixels(preview,doc,model,depthField);
     var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
     if(!layers.length)return;
     var faces=MT.blockReliefFaces(model,doc.id,mirrored);
     if(!faces.length)return;
-    if(doc.w!==16||doc.h!==16||doc.layout)throw new Error('Raised pixels need a supported static 16×16 block face texture.');
-    var surfaces=layerSurfaceImages(doc.layers);
+    if(!staticRelief(doc))throw new Error('Raised pixels need a supported static block face texture.');
+    var vectors=material.raisedVectors;
+    var flatLayers=doc.layers.filter(layer=>!vectors?.has(layer.id));
+    var wanted=new Set(layers.filter(layer=>!vectors?.has(layer.id)));
+    var surfaces=wanted.size?layerSurfaceImages(flatLayers,wanted):[];
     var heights=new Float32Array(256),opaque=new Uint8Array(256),groups=[],count=0;
+    var support=vectors?new Float32Array(256):null;
     layers.forEach(function(layer){
+      var grid=MT.reliefGrid(layer.data,layer.opacity);
       var depths=MT.layerDepths(layer).map(function(depth,index){
-        return Math.round(layer.data.data[index*4+3]*layer.opacity)?depth:0;
+        return grid.data[index*4+3]?depth:0;
       });
-      var rects=MT.reliefRectangles(layer.data,layer.opacity,heights,depths);
+      var biomeTint=MT.reliefUsesBiomeTint(layer.data,depths,layer.opacity);
+      if(vectors?.has(layer.id)){
+        var elevation=vectorBase(grid,support)+layer.depth;
+        for(var i=0;i<256;i++)if(depths[i]>0)support[i]=elevation;
+        groups.push({layer, elevation, biomeTint});
+        return;
+      }
+      var rects=MT.reliefRectangles(grid,1,heights,depths);
       count+=rects.length*faces.length;
       if(count>380)throw new Error('This relief has too many raised areas for a Minecraft block model. Reduce or merge the raised areas.');
-      var composite=surfaces[doc.layers.indexOf(layer)];
-      groups.push({layer: layer, rects: rects, composite: composite, biomeTint: MT.reliefUsesBiomeTint(layer.data, depths)});
+      var composite=surfaces[flatLayers.indexOf(layer)];
+      groups.push({layer, rects, composite, biomeTint});
       for(var i=0;i<256;i++)if(depths[i]>0){
         heights[i]+=depths[i];
-        opaque[i]=Math.round(layer.data.data[i*4+3]*layer.opacity)===255;
+        opaque[i]=grid.data[i*4+3]===255;
+        if(support)support[i]=Math.max(support[i],heights[i]);
       }
     });
     var rim=MT.blockReliefRim(model,faces,heights,opaque);
     groups.forEach(function(item){
+      if(item.elevation!==undefined){
+        drawBlockVectorLayer(preview,doc,model,faces,item,material.painter);
+        return;
+      }
       faces.forEach(function(face){
         drawRaisedBlockLayer(preview,doc,model,face,item,heights,rim);
       });
     });
   }
+
+  function drawBlockVectorLayer(preview, doc, model, faces, item, painter) {
+    var surfaces = new Map();
+    faces.forEach(face => {
+      var spec = model.faces[face], uv = spec.uv || [0, 0, 16, 16];
+      var bounds = {x: uv[0], y: uv[1], w: uv[2], h: uv[3]};
+      var color = item.biomeTint && doc.viewTint !== false ? spec.tint : null;
+      var key = uv.join(',') + (color || '');
+      var surface = surfaces.get(key);
+      if (!surface) {
+        surface = vectorReliefSurface(painter, doc, item.layer, MT.reliefPixelRect(doc.data, bounds), color);
+        surfaces.set(key, surface);
+      }
+      var cap = {...surface, vectorContour: {...surface.vectorContour, face, pick: true}};
+      drawBlockRelief(preview, model, face, bounds, 0, item.elevation, sameMaterial(cap), [face]);
+    });
+  }
   function addSignedSheetReliefPixels(box,doc,w,h,baseDepth,depths){
-    var layer={data:doc.data,opacity:1},flat=new Float32Array(256),positive=MT.reliefRectangles(doc.data,1,flat,depths),negative=MT.reliefRectangles(doc.data,1,flat,depths,'negative');
+    var layer={data:doc.data,opacity:1},grid=MT.reliefGrid(doc.data),flat=new Float32Array(256),positive=MT.reliefRectangles(grid,1,flat,depths),negative=MT.reliefRectangles(grid,1,flat,depths,'negative');
     if(positive.length+negative.length>380)throw new Error('This preview has too many raised or recessed areas. Reduce or merge the affected areas.');
     var byPixel=Array.from({length:256},function(){return []});
     for(var i=0;i<256;i++)if(depths[i]>0)byPixel[i].push({base:0,top:depths[i]});
@@ -461,20 +565,39 @@
         -depth*scaleX/2,rect.w*scaleX,rect.h*scaleY,baseDepth-depth*scaleX,materials,{only:only,reflect:SHEET_BACK});
     });
   }
+  function sharpSheetCap(doc, layer, rect, painter) {
+    if (!painter) return null;
+    var index = doc.layers.indexOf(layer);
+    // Flat vector paint lies over the top of existing relief too.
+    var cap = {layers: doc.layers.filter((item, i) => i <= index || item.vector && !item.depth)};
+    var area = MT.reliefPixelRect(layer.data, rect);
+    if (!window.BenchVectorView.hasShapes(cap, area)) return null;
+    var canvas = document.createElement('canvas');
+    var density = Math.max(16, Math.min(32, Math.ceil(Math.max(doc.w, doc.h) / 16)));
+    canvas.width = rect.w * density; canvas.height = rect.h * density;
+    painter.draw(canvas.getContext('2d'), cap, area, 0, 0, canvas.width, canvas.height);
+    return {doc, url: canvas.toDataURL(), elements: [], surfaces: [], relief: true, sharpCap: true};
+  }
+
   function addSheetReliefPixels(box,doc,w,h,baseDepth,depthField,mirrored){
-    if((doc.e.cat!=='block'&&!MT.reliefItem(doc.e))||doc.w!==16||doc.h!==16||doc.layout)throw new Error('Depth relief needs a static 16×16 texture.');
+    if((doc.e.cat!=='block'&&!MT.reliefItem(doc.e))||!staticRelief(doc))throw new Error('Depth relief needs a static texture at least 16 pixels wide and tall.');
     if(depthField.some(function(depth){return depth<0}))return addSignedSheetReliefPixels(box,doc,w,h,baseDepth,depthField);
     var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
     if(!layers.length)return;
-    var surfaces=layerSurfaceImages(doc.layers);
+    var surfaces=layerSurfaceImages(doc.layers,new Set(layers));
+    var painter = MT.reliefItem(doc.e) && window.BenchVectorView?.hasShapes(doc) ? new window.BenchVectorView.Painter() : null;
     var heights=new Float32Array(256),byPixel=Array.from({length:256},function(){return []}),rectangles=[],count=0;
     layers.forEach(function(layer){
-      var depths=MT.layerDepths(layer),rects=MT.reliefRectangles(layer.data,layer.opacity,heights,depths);
+      var grid=MT.reliefGrid(layer.data,layer.opacity);
+      var depths=MT.layerDepths(layer),rects=MT.reliefRectangles(grid,1,heights,depths);
       count+=rects.length;
       if(count>380)throw new Error('This preview has too many raised areas. Reduce or merge the raised areas.');
       var composite=surfaces[doc.layers.indexOf(layer)];
-      rects.forEach(function(rect){rectangles.push({layer:layer,rect:rect,depth:rect.depth,material:reliefMaterial(doc,layer,rect,null,'front',composite)});});
-      for(var i=0;i<256;i++)if(layer.data.data[i*4+3]&&layer.opacity>0&&depths[i]>0){
+      rects.forEach(function(rect){
+        var material = sharpSheetCap(doc, layer, rect, painter) || reliefMaterial(doc,layer,rect,null,'front',composite);
+        rectangles.push({layer:layer,rect:rect,depth:rect.depth,material:material});
+      });
+      for(var i=0;i<256;i++)if(grid.data[i*4+3]&&depths[i]>0){
         byPixel[i].push({base:heights[i],top:heights[i]+depths[i]});
         heights[i]+=depths[i];
       }
@@ -515,9 +638,97 @@
     var doc=material.doc;
     if(material.depths)addSheetReliefPixels(box,doc,w,h,depth,material.depths,false);
     var mirrored=MT.mirroredReliefLayers(doc.layers||[]);
-    if(mirrored.length&&doc.w===16&&doc.h===16&&!doc.layout){
+    if(mirrored.length&&staticRelief(doc)){
       addSheetReliefPixels(box,Object.assign({},doc,{layers:mirrored}),w,h,depth,MT.reliefHeights(mirrored),true);
     }
+  }
+
+  function wallColor(image, x, y) {
+    var best = -1, alpha = 0;
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+      var px = Math.floor(x) + dx, py = Math.floor(y) + dy;
+      if (px < 0 || px >= image.width || py < 0 || py >= image.height) continue;
+      var i = (py * image.width + px) * 4;
+      if (image.data[i + 3] > alpha) { alpha = image.data[i + 3]; best = i; }
+    }
+    if (best < 0) return 'transparent';
+    return 'rgba(' + image.data[best] + ',' + image.data[best + 1] + ',' + image.data[best + 2] + ',' + alpha / 255 + ')';
+  }
+
+  function drawVectorWalls(world, {rings, image}, w, h, depth, layerId, capTransform) {
+    var sx = w / image.width, sy = h / image.height, walls = document.createDocumentFragment();
+    rings.forEach(points => {
+      for (var i = 1; i < points.length; i++) {
+        var a = points[i - 1], b = points[i], dx = (b[0] - a[0]) * sx, dy = (b[1] - a[1]) * sy;
+        var x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2, length = Math.hypot(dx, dy);
+        var el = document.createElement('div');
+        el.className = 'pv-face pv-vector-wall'; el.dataset.vectorRelief = layerId;
+        var width = length + .35, height = depth + Math.min(.25, depth / 5);
+        el.style.cssText = 'width:' + width + 'px;height:' + height + 'px;left:' + -width / 2 + 'px;top:' + -height / 2 +
+          'px;background:' + wallColor(image, x, y) + ';transform:' + capTransform + ' translate3d(' + (x * sx - w / 2) + 'px,' +
+          (y * sy - h / 2) + 'px,' + -depth / 2 + 'px) rotateZ(' + Math.atan2(dy, dx) + 'rad) rotateX(90deg)';
+        walls.appendChild(el);
+      }
+    });
+    world.appendChild(walls);
+  }
+
+  function vectorReliefSurface(painter, doc, layer, view, color) {
+    var cap = document.createElement('canvas'), scale = 384 / Math.max(view.w, view.h);
+    cap.width = Math.max(1, Math.round(view.w * scale));
+    cap.height = Math.max(1, Math.round(view.h * scale));
+    var ctx = cap.getContext('2d');
+    painter.draw(ctx, {layers: [layer]}, view, 0, 0, cap.width, cap.height);
+    tint(cap, color);
+
+    var sampled = document.createElement('canvas');
+    sampled.width = Math.max(1, Math.round(cap.width / 3));
+    sampled.height = Math.max(1, Math.round(cap.height / 3));
+    var sample = sampled.getContext('2d'); sample.drawImage(cap, 0, 0, sampled.width, sampled.height);
+    var image = sample.getImageData(0, 0, sampled.width, sampled.height);
+    var rings = window.BenchReliefContours(image);
+
+    var decals = doc.layers.slice(doc.layers.indexOf(layer) + 1).filter(item => item.vector && !item.depth);
+    if (decals.length) {
+      ctx.globalCompositeOperation = 'source-atop';
+      painter.draw(ctx, {layers: decals}, view, 0, 0, cap.width, cap.height);
+    }
+    return {doc, url: cap.toDataURL(), elements: [], surfaces: [], relief: true, sharpCap: true,
+      vectorRelief: layer.id, vectorContour: {rings, image, face: 'front'}};
+  }
+
+  function vectorBase(grid, support) {
+    var base = 0;
+    for (var i = 0; i < 256; i++) if (grid.data[i * 4 + 3]) base = Math.max(base, support[i]);
+    return base;
+  }
+
+  function drawSheetLayers(box, material, w, h, depth) {
+    if (!material.raisedVectors) { drawSheetRelief(box, material, w, h, depth); return; }
+    drawSheetRelief(box, {doc: material.flatDoc, depths: material.flatDepths}, w, h, depth);
+    var doc = material.doc, view = {x: 0, y: 0, w: doc.w, h: doc.h}, painter = material.painter;
+    var front = new Float32Array(256), back = new Float32Array(256);
+    doc.layers.forEach(layer => {
+      if (!layer.visible || !layer.opacity || !layer.depth) return;
+      var grid = MT.reliefGrid(layer.data, layer.opacity), heights = MT.layerDepths(layer);
+      var frontHeight, backHeight;
+      if (material.raisedVectors.has(layer.id)) {
+        var color = material.tint && doc.viewTint !== false && MT.reliefUsesBiomeTint(layer.data, heights, layer.opacity) ? material.tint : null;
+        var surface = vectorReliefSurface(painter, doc, layer, view, color);
+        function extrude(side, support) {
+          var height = vectorBase(grid, support) + layer.depth;
+          var thickness = height * w / 16, z = side * (depth + thickness) / 2;
+          box(0, 0, z, w, h, thickness, sameMaterial(surface), {only: ['front', 'back'], reflect: SHEET_BACK});
+          return height;
+        }
+        frontHeight = extrude(1, front);
+        if (layer.mirrorDepth) backHeight = extrude(-1, back);
+      }
+      for (var i = 0; i < 256; i++) if (grid.data[i * 4 + 3]) {
+        front[i] = frontHeight ?? front[i] + heights[i];
+        if (layer.mirrorDepth) back[i] = backHeight ?? back[i] + heights[i];
+      }
+    });
   }
   function skinUV(x, y, w, h, depth) {
     return {top: [x + depth, y, w, depth], bottom: [x + depth + w, y, w, depth],
@@ -545,26 +756,54 @@
 
   Preview.prototype.sheetEdges = function (m, w, h, depth, {angle = 0, y: offsetY = 0, z: offsetZ = 0} = {}) {
     var cv = m.canvas;
-    if (cv.width * cv.height > 4096) return;
+    var vectors = m.detail && window.BenchVectorView?.hasShapes(m.flatDoc || m.doc);
+    var sampleScale = 64 / Math.max(cv.width, cv.height);
+    var scale = sampleScale < 1 ? sampleScale : vectors ? Math.min(4, Math.floor(sampleScale)) : 1;
+    if (m.flatDoc || scale !== 1) {
+      if (!m.edgeCanvas) {
+        var edges = m.edgeCanvas = document.createElement('canvas');
+        edges.width = Math.max(1, Math.round(cv.width * scale));
+        edges.height = Math.max(1, Math.round(cv.height * scale));
+        var ctx = edges.getContext('2d'); ctx.imageSmoothingEnabled = scale < 1;
+        ctx.drawImage(m.detail || cv, 0, 0, edges.width, edges.height);
+      }
+      cv = m.edgeCanvas;
+    }
     var data = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
     var pw = w / cv.width, ph = h / cv.height, self = this;
     var rotation = angle ? 'rotateY(' + angle + 'deg) ' : '';
     function opaque(x, y) { return x >= 0 && y >= 0 && x < cv.width && y < cv.height && data[(y * cv.width + x) * 4 + 3] > 0; }
-    for (var y = 0; y < cv.height; y++) for (var x = 0; x < cv.width; x++) {
-      if (!opaque(x, y)) continue;
-      var i = (y * cv.width + x) * 4, color = 'rgba(' + data[i] + ',' + data[i + 1] + ',' + data[i + 2] + ',' + data[i + 3] / 255 + ')';
-      var cx = (x + .5) * pw - w / 2, cy = (y + .5) * ph - h / 2;
-      [[-1, 0, 'left', depth, ph, cx - pw / 2, cy, 'rotateY(-90deg)'],
-       [1, 0, 'right', depth, ph, cx + pw / 2, cy, 'rotateY(90deg)'],
-       [0, -1, 'top', pw, depth, cx, cy - ph / 2, 'rotateX(90deg)'],
-       [0, 1, 'bottom', pw, depth, cx, cy + ph / 2, 'rotateX(-90deg)']].forEach(function (s) {
-        if (opaque(x + s[0], y + s[1])) return;
-        var el = document.createElement('div'); el.className = 'pv-face pv-face-' + s[2] + ' pv-item-edge';
-        el.style.cssText = 'width:' + s[3] + 'px;height:' + s[4] + 'px;left:' + -s[3] / 2 + 'px;top:' + -s[4] / 2 + 'px;background:' + color +
-          ';transform:' + rotation + 'translate3d(' + s[5] + 'px,' + (s[6] + offsetY) + 'px,' + offsetZ + 'px) ' + s[7];
-        self.world.appendChild(el);
-      });
-    }
+    var sides = [[-1, 0, 'left', 'rotateY(-90deg)'], [1, 0, 'right', 'rotateY(90deg)'],
+      [0, -1, 'top', 'rotateX(90deg)'], [0, 1, 'bottom', 'rotateX(-90deg)']];
+    sides.forEach(([dx, dy, name, turn]) => {
+      var vertical = dx !== 0, lines = vertical ? cv.width : cv.height, length = vertical ? cv.height : cv.width;
+      // A single plane for each run avoids cracks between coplanar pixel walls.
+      for (var line = 0; line < lines; line++) {
+        var colors = [];
+        for (var at = 0; at <= length; at++) {
+          var x = vertical ? line : at, y = vertical ? at : line;
+          if (at < length && opaque(x, y) && !opaque(x + dx, y + dy)) {
+            var i = (y * cv.width + x) * 4;
+            colors.push('rgba(' + data[i] + ',' + data[i + 1] + ',' + data[i + 2] + ',' + data[i + 3] / 255 + ')');
+            continue;
+          }
+          if (!colors.length) continue;
+          var middle = at - colors.length / 2, edge = line + (dx > 0 || dy > 0 ? 1 : 0);
+          var cx = (vertical ? edge : middle) * pw - w / 2, cy = (vertical ? middle : edge) * ph - h / 2;
+          var width = vertical ? depth : pw * colors.length, height = vertical ? ph * colors.length : depth;
+          var paint = colors[0];
+          if (colors.some(color => color !== paint)) {
+            var stops = colors.map((color, index) => color + ' ' + (index / colors.length * 100) + '% ' + ((index + 1) / colors.length * 100) + '%');
+            paint = 'linear-gradient(to ' + (vertical ? 'bottom' : 'right') + ',' + stops.join(',') + ')';
+          }
+          var el = document.createElement('div'); el.className = 'pv-face pv-face-' + name + ' pv-item-edge';
+          el.style.cssText = 'width:' + width + 'px;height:' + height + 'px;left:' + -width / 2 + 'px;top:' + -height / 2 + 'px;background:' + paint +
+            ';transform:' + rotation + 'translate3d(' + cx + 'px,' + (cy + offsetY) + 'px,' + offsetZ + 'px) ' + turn;
+          self.world.appendChild(el);
+          colors = [];
+        }
+      }
+    });
   };
 
   Preview.prototype.blockSheets = function (material, shape) {
@@ -584,7 +823,7 @@
     if (thickness) angles.forEach(function (angle) {
       self.sheetEdges(material, width, size, thickness, {angle: angle, y: y, z: z});
     });
-    drawSheetRelief(placeOnSheets,material,width,size,thickness);
+    drawSheetLayers(placeOnSheets,material,width,size,thickness);
   };
 
   Preview.prototype.build = async function (doc, skinProject, calm, faceModel) {
@@ -631,10 +870,10 @@
             var source=material.doc;
             if (rendered.has(source.id)) return;
             rendered.add(source.id);
-            if(material.depths)addReliefPixels(self,source,model,material.depths,false);
+            if(material.depths||material.raisedVectors)addReliefPixels(self,source,model,material.depths,false,material);
             var mirrored=MT.mirroredReliefLayers(source.layers||[]);
-            if(mirrored.length&&source.w===16&&source.h===16&&!source.layout){
-              addReliefPixels(self,Object.assign({},source,{layers:mirrored}),model,MT.reliefHeights(mirrored),true);
+            if(mirrored.length&&staticRelief(source)){
+              addReliefPixels(self,Object.assign({},source,{layers:mirrored}),model,MT.reliefHeights(mirrored),true,material);
             }
           });
         }
@@ -650,7 +889,7 @@
         this.box(0, 0, center, w, h, depth, sameMaterial(m), {only: ['front', 'back'], reflect: SHEET_BACK});
         if (item) {
           this.sheetEdges(m, w, h, depth, {z:center});
-          drawSheetRelief(function (x,y,z,w,h,d,faces,options) {
+          drawSheetLayers(function (x,y,z,w,h,d,faces,options) {
             self.box(x,y,z+center,w,h,d,faces,options);
           },m,w,h,depth);
         }

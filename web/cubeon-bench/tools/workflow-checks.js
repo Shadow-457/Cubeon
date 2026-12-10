@@ -148,7 +148,7 @@
       assert(imported.description === 'Archive colors\nFrom ZIP' && imported.author === 'Archive maker' && imported.minecraftVersion === 'imported', 'Imported pack details');
       input('#edCat', 'assets', 'change'); assert($('#edCount').textContent === '1 texture', 'Custom namespace folder category');
       await texture('demo:block/neon', 'assets/demo/textures/block/neon.png'); assert(pixel() === '0,255,255,255', 'Custom namespace PNG');
-      click('#edTabs [data-id="preview"]'); await until(() => document.querySelectorAll('#pvW .pv-face').length === 6, 'Custom namespace block preview');
+      click('#previewTab'); await until(() => document.querySelectorAll('#pvW .pv-face').length === 6, 'Custom namespace block preview');
       assert($('#pvW .pv-face-front').dataset.texture === 'assets/demo/textures/block/neon.png', 'Custom namespace block material');
       snapshot('imported-pack-preview');
       await texture('block/stone', 'assets/minecraft/textures/block/stone.png'); input('#edHex', '#AA2233'); paint();

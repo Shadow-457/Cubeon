@@ -133,6 +133,62 @@ class RustEngineTests(unittest.TestCase):
                         rust._install_runtime(None, lambda _: None, lambda _: None)
         self.assertFalse(rust._runtime_valid(rust.runtime_dir()))
 
+    def test_runtime_download_resumes_across_install_attempts(self):
+        staging = self.home / "bundle"
+        bundle(staging)
+        archive = self.home / "fixture.zip"
+        with zipfile.ZipFile(archive, "w") as contents:
+            for path in staging.rglob("*"):
+                if path.is_file():
+                    contents.write(path, path.relative_to(staging).as_posix())
+        payload = archive.read_bytes()
+        digest = hashlib.sha256(payload).hexdigest()
+        tag = rust.platform_tag()
+        manifest = {"build": rust.BUILD, "minecraft": rust.VERSION,
+                    "platforms": {tag: {"url": rust.RELEASE_BASE + "/fixture.zip",
+                                        "size": len(payload), "sha256": digest}}}
+        runtime_zip = rust.root() / "downloads" / rust.BUILD / f"{tag}-{digest}.archive"
+        partial = runtime_zip.with_suffix(".archive.part")
+
+        def interrupted(destination, url, **kwargs):
+            self.assertEqual(Path(destination), runtime_zip)
+            partial.parent.mkdir(parents=True)
+            partial.write_bytes(payload[:100])
+            raise rust.net.DownloadError("Connection interrupted")
+
+        def resumed(destination, url, **kwargs):
+            self.assertEqual(partial.read_bytes(), payload[:100])
+            self.assertEqual(kwargs["expected_hash"], ("sha256", digest))
+            self.assertTrue(kwargs["url_validator"](url))
+            kwargs["cancel_check"]()
+            partial.write_bytes(payload)
+            partial.replace(destination)
+            kwargs["progress_cb"](len(payload), 1)
+
+        progress = []
+        with patch.object(rust, "__file__", str(self.home / "no-local-build/cubeon/rust_engine.py")), \
+                patch.object(rust.net, "get_json", return_value=manifest) as metadata, \
+                patch.object(rust.net, "download_to", side_effect=interrupted):
+            with self.assertRaisesRegex(rust.net.DownloadError, "interrupted"):
+                rust._install_runtime(None, lambda _: None, progress.append)
+            self.assertEqual(partial.read_bytes(), payload[:100])
+            self.assertFalse(rust.runtime_dir().exists())
+            with patch.object(rust.net, "download_to", side_effect=resumed):
+                rust._install_runtime(None, lambda _: None, progress.append)
+            self.assertTrue(metadata.call_args.kwargs["url_validator"](rust.RELEASE_BASE + "/manifest.json"))
+        self.assertEqual(progress, [1])
+        self.assertTrue(rust._runtime_valid(rust.runtime_dir()))
+        self.assertFalse(runtime_zip.exists())
+
+    def test_malformed_release_metadata_is_a_readable_error(self):
+        for platforms in ([], "invalid", {rust.platform_tag(): []}):
+            data = {"build": rust.BUILD, "minecraft": rust.VERSION, "platforms": platforms}
+            with self.subTest(platforms=platforms), patch.object(rust.net, "get_json", return_value=data), \
+                    patch.object(rust.net, "download_to") as download:
+                with self.assertRaisesRegex(rust.RustEngineError, "Invalid Cubeon Rust release metadata"):
+                    rust._release_archive(rust.platform_tag(), None, lambda _: None)
+                download.assert_not_called()
+
     def test_launch_refreshes_verified_local_rebuild_without_touching_settings(self):
         target = rust.runtime_dir()
         bundle(target)
@@ -269,7 +325,11 @@ class RustEngineTests(unittest.TestCase):
             self.assertNotIn("LIBGL_ALWAYS_SOFTWARE", env)
 
     def test_preparer_failure_timeout_and_cancellation(self):
-        self.assertEqual(rust._run([sys.executable, "-c", "raise SystemExit(7)"], allow_failure=True), 7)
+        self.assertEqual(rust._run([sys.executable, "-c", "raise SystemExit(1)"], allowed_exit_codes=(0, 1)), 1)
+        with self.assertRaisesRegex(rust.RustEngineError, "code 7"):
+            rust._run([sys.executable, "-c", "raise SystemExit(7)"], allowed_exit_codes=(0, 1))
+        with self.assertRaisesRegex(rust.RustEngineError, "Couldn't start the Cubeon Rust preparer"):
+            rust._run([str(self.home / "missing-preparer")])
         with self.assertRaisesRegex(rust.RustEngineError, "fixture error"):
             rust._run([sys.executable, "-c", "print('fixture error'); raise SystemExit(7)"])
         output = ("print(" + repr(json.dumps({"message": "Imported client 26.3"})) + ")\n"
@@ -474,8 +534,9 @@ class RustEngineTests(unittest.TestCase):
         def download(destination, *args, **kwargs):
             Path(destination).write_bytes(server_data)
 
-        def java_install(major, *, status_cb, progress_cb):
+        def java_install(major, *, status_cb, progress_cb, cancel_check):
             self.assertEqual(major, 25)
+            cancel_check()
             status_cb("Looking up Java 25")
             status_cb("Downloading Java 25 (58 MB)")
             progress_cb(5, 10)

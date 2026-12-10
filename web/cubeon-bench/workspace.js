@@ -47,6 +47,11 @@
       if (!/^[a-z0-9_./:-]+$/.test(key) || key.split('/').includes('..') || ['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('The backup contains an invalid texture path.');
       TextureCodec.decode(edits[key], p);
     });
+    if (p.originalSkin !== undefined) {
+      var skin = p.originalSkin;
+      if (p.type !== 'skin' || !skin || skin.w !== 64 || skin.h !== 64) throw new Error('The backup contains an invalid original skin.');
+      TextureCodec.decode(skin, p);
+    }
     var textureLayers=p.textureLayers||{};
     if(typeof textureLayers!=='object'||Array.isArray(textureLayers))throw new Error('The backup contains invalid texture layers.');
     Object.keys(textureLayers).forEach(function(key){
@@ -58,6 +63,8 @@
         ids.add(layer.id);
         var image=TextureCodec.decode(layer.pixels,p);
         if(image.width!==composite.width||image.height!==composite.height)throw new Error('The backup contains layers with mismatched dimensions.');
+        if(layer.vector!==undefined&&!window.BenchVectors.valid(layer.vector,image.width,image.height))throw new Error('The backup contains an invalid vector shape.');
+        if(layer.groupId!==undefined&&(typeof layer.groupId!=='string'||!/^l[a-z0-9]{1,32}$/.test(layer.groupId)))throw new Error('The backup contains an invalid layer group.');
       });
       if(typeof stack.activeLayerId!=='string'||!ids.has(stack.activeLayerId))throw new Error('The backup contains an invalid active layer.');
     });
@@ -160,7 +167,8 @@
     try {
       var image = await window.Ed.readPNG(file);
       if (image.width !== 64 || image.height !== 64) throw new Error('Choose a Minecraft skin PNG with a 64×64 layout.');
-      var now = Date.now(), p = {id: id(), name: file.name.replace(/\.png$/i, '').slice(0, 40) || 'Imported skin', type: 'skin', size: 16, pal: CB.D.set.pal, edits: {skin: TextureCodec.encode(image)}, created: now, edited: now};
+      var original=TextureCodec.encode(image), now=Date.now();
+      var p = {id: id(), name: file.name.replace(/\.png$/i, '').slice(0, 40) || 'Imported skin', type: 'skin', size: 16, pal: CB.D.set.pal, edits: {skin: original}, originalSkin: original, created: now, edited: now};
       var full=document.createElement('canvas');full.width=full.height=64;full.getContext('2d').putImageData(image,0,0);
       var face=document.createElement('canvas');face.width=face.height=16;face.getContext('2d').imageSmoothingEnabled=false;face.getContext('2d').drawImage(full,8,8,8,8,0,0,16,16);p.thumb=face.toDataURL();
       CB.D.projects.unshift(p); CB.bump(); await CB.save(); CB.renderAll(); await window.Ed.open(p); CB.toast('Skin imported.');

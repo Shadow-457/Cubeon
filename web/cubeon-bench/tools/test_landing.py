@@ -46,7 +46,8 @@ def capture_editor(browser, url):
         page.evaluate('document.documentElement.dataset.theme="light"')
 
     save('draw')
-    page.locator('#canvasAnimate').click()
+    page.locator('#animationTab').click()
+    page.locator('#animCreate').click()
     page.locator('[data-anim-action="add"]').click()
     page.locator('#animFrames [data-frame="1"]').click()
     page.locator('#animSeconds').fill('0.2')
@@ -55,7 +56,7 @@ def capture_editor(browser, url):
     page.locator('#edQ').fill('block/cactus_top')
     page.locator('#edRes button[data-id="block/cactus_top"]').click()
     page.wait_for_function('document.querySelector("#canvasTextureName").textContent==="Cactus Top"')
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#pvW .pv-face") && document.querySelector("#pvT").textContent==="Cactus Top"')
     for _ in range(4):
         page.keyboard.press('Equal')

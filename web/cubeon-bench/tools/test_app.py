@@ -92,6 +92,8 @@ def seed_saved_map(page, project_id, texture_id, map_name, index, value=1, layer
 
 
 def choose_color(page, value):
+    if page.locator('#editTab').get_attribute('aria-selected') != 'true':
+        page.locator('#editTab').click()
     page.locator('#edCol').click()
     page.locator('#colorHex').fill(value)
     page.locator('#colorClose').click()
@@ -215,15 +217,16 @@ def run(browser, url, artifacts):
     assert not page.locator('#et').is_hidden()
     raw = pixel(page)
     assert page.locator('#ec').bounding_box()['width'] >= 400
-    assert page.locator('#canvasAnimate').is_visible()
-    assert page.locator('#edTools .tb:visible').count() == 8
+    assert page.locator('#editTab').get_attribute('aria-selected') == 'true'
+    assert page.locator('#animationTab').is_visible() and page.locator('#animCreate').is_hidden()
+    assert page.locator('#edTools .tb:visible').count() == 9
     assert page.locator('#edTools [data-t="depthDown"]').count() == 0
     assert page.locator('#brushCustom').is_hidden()
     assert page.locator('#canvasPan').is_visible() and page.locator('#canvasGrid').is_visible()
     page.keyboard.press('l')
     assert page.locator('[data-t="line"]').is_visible() and page.locator('#canvasToolName').inner_text() == 'Line'
     page.keyboard.press('b')
-    assert page.locator('#edTools .tb:visible').count() == 8
+    assert page.locator('#edTools [data-t="pencil"]').get_attribute('aria-pressed') == 'true'
     fit_zoom = page.locator('#canvasZoomValue').inner_text()
     page.locator('#canvasZoomOut').click()
     assert page.locator('#canvasZoomValue').inner_text() != fit_zoom and pixel(page) == raw
@@ -246,7 +249,7 @@ def run(browser, url, artifacts):
     page.locator('#canvasGrid').click()
     assert page.locator('#edRight summary').filter(has_text='Canvas settings').count() == 0
     assert page.locator('#rowUV').is_hidden()
-    print('PASS: four default tools, advanced keyboard access, simple zoom/Fit, opt-in grid/pan and pixel-safe navigation', flush=True)
+    print('PASS: drawing toolbar, keyboard tool switching, zoom/Fit, grid/pan, and pixel-safe navigation', flush=True)
     page.locator('#canvasHelp').click()
     assert 'Create animation' in page.locator('#shortcutDrawer').inner_text()
     page.locator('#shortcutDrawer [data-close-drawer]').click()
@@ -362,6 +365,7 @@ def run(browser, url, artifacts):
     print('PASS: native texture PNG download and replacement', flush=True)
 
     base_pixel = pixel(page)
+    page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
     layer_name = page.locator('#textureLayers .layer-name').first
     layer_name.fill('Blue overlay')
@@ -378,15 +382,16 @@ def run(browser, url, artifacts):
     }''')
     page.wait_for_timeout(100)
     composite_pixel = pixel(page)
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-texture]")')
     assert preview_pixel(page) == composite_pixel
     relief_pixel = relief_preview_pixel(page)
     assert relief_pixel == composite_pixel, (relief_pixel, composite_pixel)
-    page.locator('[data-layer-visibility]').first.click()
+    layer_panel = page.locator('#edLayers #layerPanel')
+    layer_panel.locator('[data-layer-visibility]').first.click()
     page.wait_for_timeout(100)
     assert preview_pixel(page) == base_pixel
-    page.locator('[data-layer-visibility]').first.click()
+    layer_panel.locator('[data-layer-visibility]').first.click()
     page.wait_for_timeout(100)
     assert preview_pixel(page) == composite_pixel
     assert page.locator('.pv-face[data-relief-pixel]').count() >= 5
@@ -406,6 +411,7 @@ def run(browser, url, artifacts):
     print('PASS: editable texture layers composite into the canvas and live 3D preview', flush=True)
 
     texture(page, 'block/grass_block_top')
+    page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
     assert page.locator('[data-layer-depth]').first.input_value() == '1'
     choose_color(page, '#F04488')
@@ -414,7 +420,7 @@ def run(browser, url, artifacts):
     draw(page, [1, 1])
     grass_pixel = pixel(page, 1, 1)
     assert grass_pixel == [240, 68, 136, 255], grass_pixel
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-texture]")')
     assert page.locator('.pv-face[data-relief-pixel]').count() >= 5
     expected_grass_preview = page.evaluate('''rgba=>Array.from(MinecraftTextures.tintImage(new ImageData(new Uint8ClampedArray(rgba),1,1),'#91bd59').data)''', grass_pixel)
@@ -444,19 +450,21 @@ def run(browser, url, artifacts):
     assert side_face.count() == 1
     side_face.click(force=True)
     page.wait_for_function('document.querySelector("#edPath").textContent==="textures/block/grass_block_side.png"')
+    page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
     assert page.locator('[data-layer-depth]').first.input_value() == '1'
     choose_color(page, '#F04488')
     page.locator('#edSize [data-v="1"]').click()
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-texture]")')
     side_preview_faces = page.locator('.pv-face[data-relief-pixel]').evaluate_all(
         'faces=>Array.from(new Set(faces.map(face=>Array.from(face.classList).find(name=>name.startsWith("pv-face-")))))')
     assert {'pv-face-front', 'pv-face-back', 'pv-face-left', 'pv-face-right'} <= set(side_preview_faces)
-    side_relief_center_y = page.locator('.pv-face-front[data-relief-pixel]').first.evaluate(
-        'e=>new DOMMatrix(getComputedStyle(e).transform).m42')
+    # The painted cap spans the whole face. Use a side wall to measure the relief's row.
+    side_walls = page.locator('.pv-face-front[data-relief-pixel][data-texture-id="block/grass_block_side"]:empty')
+    side_relief_center_y = side_walls.first.evaluate('e=>new DOMMatrix(getComputedStyle(e).transform).m42')
     page.screenshot(path=str(artifacts / 'grass-block-side-relief-preview.png'))
     assert abs(side_relief_center_y - (-85 + 1.5 * 170 / 16)) < .01, side_relief_center_y
     side_export = page.evaluate('''async id=>{
@@ -479,7 +487,7 @@ def run(browser, url, artifacts):
     assert page.locator('#edTools [data-t="depthDown"]').count() == 0
     seed_saved_map(page, pack_id, 'block/dirt', 'recessMap', 5 * 16 + 5)
     assert page.evaluate('(id)=>CB.find(id).textureLayers["block/dirt"].layers.some(layer=>layer.recessMap&&layer.recessMap.some(value=>value>0))', pack_id)
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
     side_recess_faces = page.locator('.pv-face[data-relief-pixel]').evaluate_all(
         'faces=>Array.from(new Set(faces.map(face=>Array.from(face.classList).find(name=>name.startsWith("pv-face-")))))')
@@ -496,12 +504,13 @@ def run(browser, url, artifacts):
     print('PASS: flat-pixel recesses on block side textures form preview walls and export on every matching side', flush=True)
 
     texture(page, 'block/cactus_side')
+    page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
     assert page.locator('[data-layer-depth]').first.input_value() == '1'
     choose_color(page, '#F04488')
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
     cactus_export = page.evaluate('''async id=>{
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
@@ -517,7 +526,7 @@ def run(browser, url, artifacts):
     texture(page, 'block/stone')
     seed_saved_map(page, pack_id, 'block/stone', 'recessMap', 0)
     assert page.evaluate('(id)=>CB.find(id).textureLayers["block/stone"].layers[0].recessMap[0]', pack_id) == 1
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
     recessed_stone = page.evaluate('''async id=>{
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
@@ -534,12 +543,13 @@ def run(browser, url, artifacts):
 
     texture(page, 'item/ender_pearl')
     assert page.locator('#edTools [data-t="depthDown"]').count() == 0
+    page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
     assert page.locator('[data-layer-depth]').first.input_value() == '1'
     choose_color(page, '#F04488')
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
     pearl_export = page.evaluate('''async id=>{
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
@@ -551,10 +561,11 @@ def run(browser, url, artifacts):
     assert pearl_export['first']['from'][2] == 8.5 and pearl_export['first']['to'][2] == 9.5
     assert {'south', 'west', 'east', 'up', 'down'} <= set(pearl_export['first']['faces'])
     page.locator('#edTabs button.tab[data-id="item/ender_pearl"]').click()
+    page.locator('#layersTab').click()
     page.locator('[data-layer-select="base"]').click()
     seed_saved_map(page, pack_id, 'item/ender_pearl', 'depthMap', 17, layer_index=1)
     assert page.evaluate('(id)=>CB.find(id).textureLayers["item/ender_pearl"].layers[1].depthMap[17]', pack_id) == 1
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     preview_z = page.locator('#pvW .pv-face-front[data-relief-pixel]').first.evaluate('e=>new DOMMatrix(getComputedStyle(e).transform).m43')
     assert abs(preview_z - 13.28125) < 0.001
     assert page.locator('#pvW .pv-face-back[data-relief-pixel]').count() > 0
@@ -566,6 +577,7 @@ def run(browser, url, artifacts):
     }''', pack_id)
     assert pearl_carved[2] == 9.25
     page.locator('#edTabs button.tab[data-id="item/ender_pearl"]').click()
+    page.locator('#layersTab').click()
     page.locator('[data-layer-select="base"]').click()
     flat_coord = page.evaluate('''id=>{
       const project=CB.find(id),stack=project.textureLayers['item/ender_pearl'];
@@ -577,7 +589,7 @@ def run(browser, url, artifacts):
     flat_index = flat_coord[1] * 16 + flat_coord[0]
     seed_saved_map(page, pack_id, 'item/ender_pearl', 'recessMap', flat_index, value=16)
     assert page.evaluate('(args)=>CB.find(args[0]).textureLayers["item/ender_pearl"].layers[0].recessMap[args[1]]', [pack_id, flat_index]) == 16
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
     recessed_pearl = page.evaluate('''async ([id,index])=>{
       const blob=await ResourcePacks.buildZip(CB.find(id)),files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
@@ -599,10 +611,10 @@ def run(browser, url, artifacts):
     page.locator('#edPv').screenshot(path=str(artifacts / 'pearl-recess-edges.png'))
     print('PASS: saved Ender Pearl pixel cuts and recesses persist with valid preview geometry and export', flush=True)
 
-    page.set_viewport_size({'width': 1440, 'height': 600})
-    sidebar = page.locator('#edRight')
+    page.set_viewport_size({'width': 1440, 'height': 440})
+    sidebar = page.locator('#edLayers')
     scroll_metrics = sidebar.evaluate('e=>({overflow:getComputedStyle(e).overflowY,scrollHeight:e.scrollHeight,clientHeight:e.clientHeight})')
-    assert scroll_metrics['overflow'] == 'scroll' and scroll_metrics['scrollHeight'] > scroll_metrics['clientHeight']
+    assert scroll_metrics['overflow'] in {'auto', 'scroll'} and scroll_metrics['scrollHeight'] > scroll_metrics['clientHeight'], scroll_metrics
     sidebar.evaluate('e=>e.scrollTop=e.scrollHeight')
     assert sidebar.evaluate('e=>e.scrollTop') > 0
     page.set_viewport_size({'width': 1440, 'height': 900})
@@ -722,12 +734,13 @@ def run(browser, url, artifacts):
     choose_tool(page, 'pencil')
     draw(page, [0, 0])
     assert pixel(page) == [51, 238, 119, 255]
+    page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
     assert page.locator('[data-layer-depth]').first.input_value() == '1'
     choose_color(page, '#F04488')
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#pvW .pv-face-front[data-relief-pixel]")')
     assert page.locator('#pvW .pv-face-back[data-relief-pixel]').count() > 0
     with page.expect_download() as offline_download:
@@ -742,14 +755,14 @@ def run(browser, url, artifacts):
     page.screenshot(path=str(artifacts / 'offline-editor.png'))
     print('PASS: offline page reload, reopened edits, unvisited vanilla texture, painting, playable pack download', flush=True)
     context.set_offline(False)
-    # 3D preview stays pinned when the open-texture list overflows.
+    # Preview stays pinned when the texture tabs overflow.
     for identifier in ['block/dirt','block/oak_log','block/diamond_ore','block/andesite','block/granite','block/sand','block/gravel','block/coal_ore','block/iron_ore','block/gold_ore','block/copper_ore','block/emerald_ore','block/netherrack','block/soul_sand','block/obsidian']:
         texture(page, identifier)
     assert page.locator('#textureTabs').evaluate('''strip=>{
       const active=strip.querySelector('[aria-selected=true]').parentElement;
       return strip.scrollLeft>0 && active.offsetLeft+active.offsetWidth<=strip.scrollLeft+strip.clientWidth+1;
     }''')
-    preview_box=page.locator('#edTabs [data-id="preview"]').bounding_box()
+    preview_box=page.locator('#previewTab').bounding_box()
     assert preview_box['x']+preview_box['width']<=1440
     assert page.locator('#editedToday').inner_text() == '6 textures edited today'
     editor_radii = page.evaluate('''()=>{
@@ -760,17 +773,18 @@ def run(browser, url, artifacts):
     texture(page, 'block/oak_door_bottom')
     assert page.locator('[data-layer-depth]').count() > 0
     assert page.evaluate('id=>!MinecraftTextures.reliefModel(MinecraftTextures.resolve(id))', 'block/oak_door_bottom')
+    page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
     choose_color(page, '#F04488')
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
-    page.locator('#edTabs [data-id="preview"]').click()
+    page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#pvW .pv-face[data-relief-pixel]")')
     print('PASS: static item depth exports on both sides; special block textures show depth in the 3D preview', flush=True)
     assert page.locator('html').get_attribute('data-theme') == 'dark'
     page.wait_for_function('getComputedStyle(document.querySelector("#edWrap")).backgroundColor==="rgb(32, 38, 33)"')
     page.screenshot(path=str(artifacts / 'dark-editor.png'))
-    print('PASS: pinned 3D preview with overflowing tabs, unique daily texture count, dark transparency checkerboard', flush=True)
+    print('PASS: pinned 3D preview with overflowing texture tabs, unique daily texture count, dark transparency checkerboard', flush=True)
     page.locator('#edBack').click()
     project_card_radius = page.locator('#v-home .pc').first.evaluate('e=>getComputedStyle(e).borderRadius')
     assert project_card_radius == '0px', project_card_radius
@@ -799,11 +813,13 @@ def run(browser, url, artifacts):
     page.locator('#mn').fill('Animation basics')
     page.locator('#mcreate').click()
     page.wait_for_function('document.querySelector("#edName").textContent==="Animation basics" && document.querySelector("#edArea").style.display!=="none" && document.querySelector("#edPath").textContent!==""')
-    assert page.locator('#edFit').is_visible() and page.locator('#canvasAnimate').is_visible()
+    assert page.locator('#edFit').is_visible()
     source = pixel(page)
-    page.locator('#canvasAnimate').click()
+    page.locator('#edR').click()
+    page.locator('#animationTab').click()
+    page.locator('#animCreate').click()
     page.wait_for_function('document.querySelectorAll("#animFrames .anim-row").length===2')
-    assert page.locator('#edFrames').is_visible()
+    assert page.locator('#edAnimation').is_visible()
     assert page.locator('#animPlay').is_visible() and page.locator('#animSeconds').is_visible()
     assert page.locator('#animTime').is_hidden() and page.locator('#animRemove').is_hidden()
     page.locator('#animSeconds').fill('0.25')
@@ -818,15 +834,15 @@ def run(browser, url, artifacts):
     page.locator('#animSeconds').press('Tab')
     assert page.locator('#animSeconds').input_value() == '0.25' and page.locator('#animTime').input_value() == '5'
     page.locator('#animFrames [data-frame="1"]').click()
-    assert page.locator('#edFrames').is_hidden()
+    assert page.locator('#edRight').evaluate('e=>e.inert')
     assert page.locator('#canvasDocumentMeta').inner_text() == 'Editing frame 2 of 2'
     assert pixel(page) == source
-    page.locator('#edFramesToggle').click()
+    page.locator('#edR').click()
     page.locator('[data-anim-action="add"]').click()
     assert page.locator('#animFrames .anim-row').count() == 3
-    page.locator('#edFramesClose').click()
+    page.locator('#edR').click()
     page.locator('#edUndo').click()
-    page.locator('#edFramesToggle').click()
+    page.locator('#edR').click()
     assert page.locator('#animFrames .anim-row').count() == 2
     page.locator('#animPlay').click()
     page.wait_for_function('document.querySelector("#edAnimation").dataset.playingFrame==="1"')
@@ -937,33 +953,51 @@ def run_animation_frames(browser, url, artifacts):
         pixels:TextureCodec.encode(ctx.getImageData(0,0,16,64)).pixels};
     }''')
     page.locator('#packImport').set_input_files({'name': 'Frame studio.zip', 'mimeType': 'application/zip', 'buffer': bytes(fixture['zip'])})
-    page.wait_for_function('document.querySelectorAll("#animFrames .anim-row").length===4')
+    page.wait_for_function('document.querySelector("#canvasDocumentMeta").textContent==="Editing frame 1 of 4"')
     project_id = page.evaluate('CB.D.projects[0].id')
-    assert page.locator('#edFrames #animPreview').is_visible()
-    assert page.locator('#edRight #edAnimation').count() == 0
-    assert page.locator('#canvasDocumentMeta').inner_text() == 'Editing frame 1 of 4'
+    canvas = page.locator('#edC').bounding_box()
+    page.locator('#editTab').focus()
+    page.keyboard.press('ArrowRight')
+    assert page.evaluate('document.activeElement.id') == 'animationTab'
+    assert page.locator('#edEdit').is_visible() and page.locator('#edAnimation').is_hidden()
+    page.keyboard.press('Enter')
+    assert page.locator('#animFrames .anim-row').count() == 4
+    assert page.locator('#edRight #animPreview').is_visible()
+    assert page.locator('#edC').bounding_box() == canvas
     assert page.locator('#animTime').is_hidden() and page.locator('#animAllTime').is_hidden()
     page.screenshot(path=str(artifacts / 'simple-animation.png'))
     assert pixel(page) == [221, 34, 51, 255]
-    rail = page.locator('#edFrames').bounding_box()
+    page.locator('#canvasCompare').click()
+    page.locator('#compareSplit').wait_for()
+    original_frame = page.locator('#compareOriginal')
+    read_pixel = 'cv=>Array.from(cv.getContext("2d").getImageData(0,0,1,1).data)'
+    assert original_frame.evaluate(read_pixel) == [221, 34, 51, 255]
+    page.locator('#animFrames [data-frame="1"]').click()
+    assert original_frame.evaluate(read_pixel) == [34, 51, 221, 255]
+    page.locator('[data-anim-view="sheet"]').evaluate('button=>button.click()')
+    assert original_frame.evaluate('cv=>[cv.width,cv.height]') == [16, 64]
+    page.locator('#animFrames [data-frame="0"]').click()
+    page.locator('#canvasCompare').click()
     tools = page.locator('#edRight').bounding_box()
-    canvas = page.locator('#edC').bounding_box()
-    assert rail['x'] == canvas['x'] + canvas['width'] and rail['x'] + rail['width'] == tools['x']
+    assert tools['x'] == canvas['x'] + canvas['width']
     assert tools['x'] + tools['width'] == 1440
-    assert page.locator('#edC').evaluate('e=>e.getBoundingClientRect().width') >= 320
-    # The desktop close button releases the panel's space without changing data.
-    page.locator('#edFramesClose').click()
-    assert page.locator('#edFrames').is_hidden()
-    assert page.locator('#edFramesToggle').get_attribute('aria-expanded') == 'false'
-    assert page.locator('#edC').evaluate('e=>e.getBoundingClientRect().width') == canvas['width'] + rail['width']
+    assert canvas['width'] >= 320
+    # Returning to Edit stops playback and keeps the texture and frame rows mounted.
+    frame = page.locator('#animFrames [data-frame="0"]').element_handle()
+    page.locator('#animPlay').click()
+    page.locator('#editTab').click()
+    assert page.locator('#edAnimation').is_hidden()
+    assert page.locator('#animPlay').get_attribute('aria-pressed') == 'false'
+    assert page.locator('#edC').bounding_box() == canvas
     assert pixel(page) == [221, 34, 51, 255]
+    page.locator('#animationTab').click()
+    assert frame.evaluate("button=>button===document.querySelector('#animFrames [data-frame=\"0\"]')")
     page.locator('#edBack').click()
     page.evaluate('id=>Ed.open(CB.find(id))', project_id)
     page.wait_for_function('document.querySelector("#edArea").style.display!=="none"')
-    assert page.locator('#edFrames').is_hidden()
-    page.locator('#edFramesToggle').click()
-    assert page.locator('#edFramesToggle').get_attribute('aria-expanded') == 'true'
-    assert page.locator('#edFrames').is_visible()
+    assert page.locator('#edEdit').is_visible()
+    page.locator('#animationTab').click()
+    assert page.locator('#edAnimation').is_visible()
     # Tools stay at the right edge; its divider resizes only that sidebar.
     tools = page.locator('#edRight').bounding_box()
     handle = page.locator('#resize-right').bounding_box()
@@ -973,38 +1007,19 @@ def run_animation_frames(browser, url, artifacts):
     page.mouse.move(handle['x']-28, handle['y']+100, steps=8)
     page.mouse.up()
     assert page.locator('#edRight').evaluate('e=>e.getBoundingClientRect().width') == tools['width'] + 32
-    assert page.locator('#edFrames').evaluate('e=>e.getBoundingClientRect().width') == 224
     page.locator('#resize-right').dblclick()
-    # Exercise real motion, including reversing a close before it finishes.
-    motion = page.evaluate('''async()=>{
-      CB.D.set.calm=false;CB.renderAll();
-      const rail=document.querySelector('#edFrames'), grid=document.querySelector('.edmn');
-      const delay=ms=>new Promise(ok=>setTimeout(ok,ms));
-      document.querySelector('#edFramesClose').click();
-      await delay(70);
-      const middle={width:parseFloat(getComputedStyle(grid).getPropertyValue('--frames-width')),
-        hidden:rail.hidden,inert:rail.inert,animations:rail.getAnimations().length,
-        gridClass:document.querySelector('#ed').className,transition:getComputedStyle(grid).transitionDuration};
-      document.querySelector('#edFramesToggle').click();
-      await delay(360);
-      const reopened=!rail.hidden&&!rail.inert&&document.querySelector('#edFramesToggle').getAttribute('aria-expanded')==='true';
-      document.querySelector('#edFramesClose').click();await delay(40);
-      CB.D.set.calm=true;CB.renderAll();
-      const cancelled=rail.hidden&&rail.getAnimations().length===0;
-      document.querySelector('#edFramesToggle').click();
-      return {middle,reopened,cancelled};
-    }''')
-    assert 0 < motion['middle']['width'] < 224, motion
-    assert not motion['middle']['hidden'] and motion['middle']['inert'] and motion['middle']['animations'] > 0, motion
-    assert motion['reopened'] and motion['cancelled'], motion
-    page.emulate_media(reduced_motion='reduce')
-    page.evaluate('()=>{CB.D.set.calm=false;CB.renderAll();document.querySelector("#edFramesClose").click()}')
-    assert page.locator('#edFrames').is_hidden()
-    assert page.evaluate('Motion.reduced()')
-    page.locator('#edFramesToggle').click()
-    assert page.locator('#edFrames').evaluate('e=>e.getAnimations().length') == 0
-    page.emulate_media(reduced_motion='no-preference')
     page.evaluate('()=>{CB.D.set.calm=false;CB.renderAll()}')
+    underline = "e=>getComputedStyle(e,'::after').transitionDuration"
+    assert page.locator('#editorPanelTabs').evaluate(underline) == '0.2s'
+    page.evaluate('''()=>{
+      for(const id of ['editTab','animationTab','editTab','animationTab'])document.getElementById(id).click();
+    }''')
+    assert page.locator('#editorPanelTabs [aria-selected=true]').get_attribute('id') == 'animationTab'
+    assert page.locator('#edC').bounding_box() == canvas
+    page.emulate_media(reduced_motion='reduce')
+    assert page.evaluate('Motion.reduced()')
+    assert page.locator('#editorPanelTabs').evaluate(underline) == '0s'
+    page.emulate_media(reduced_motion='no-preference')
     assert page.locator('#animFrames [data-frame="1"] small').inner_text() == '0.25 s'
     assert page.locator('#animFrames [data-frame="1"] canvas').evaluate('cv=>Array.from(cv.getContext("2d").getImageData(32,32,1,1).data)') == [34, 51, 221, 255]
     page.locator('#animFrames [data-frame="1"]').click()
@@ -1062,31 +1077,28 @@ def run_animation_frames(browser, url, artifacts):
     page.locator('#edBack').click()
     page.evaluate('id=>Ed.open(CB.find(id))', project_id)
     page.wait_for_function('document.querySelector("#edArea").style.display!=="none"')
+    page.locator('#animationTab').click()
     assert page.locator('#animFrames [data-frame="2"] small').inner_text() == '0.35 s'
     assert pixel(page) == [34, 51, 221, 255]
-    page.set_viewport_size({'width': 1101, 'height': 900})
-    assert page.locator('#edC').evaluate('e=>e.getBoundingClientRect().width') >= 320
-    page.locator('#edFramesToggle').click()
-    assert page.locator('#edFrames').is_hidden()
-    page.locator('#edFramesToggle').click()
-    page.set_viewport_size({'width': 950, 'height': 900})
-    page.locator('#edFramesToggle').click()
-    rail = page.locator('#edFrames').bounding_box()
-    tools = page.locator('#edRight').bounding_box()
-    assert rail['x'] + rail['width'] == tools['x']
-    page.locator('#edFramesClose').click()
+    for width in (1101, 950):
+        page.set_viewport_size({'width': width, 'height': 900})
+        canvas = page.locator('#edC').bounding_box()
+        tools = page.locator('#edRight').bounding_box()
+        assert canvas['width'] >= 320 and canvas['x'] + canvas['width'] == tools['x']
+        assert tools['x'] + tools['width'] == width
     page.set_viewport_size({'width': 390, 'height': 844})
-    page.locator('#edFramesToggle').click()
-    rail = page.locator('#edFrames').bounding_box()
-    assert rail['x'] >= 0 and rail['x'] + rail['width'] <= 390
+    assert page.locator('#edRight').evaluate('e=>e.inert')
+    page.locator('#edR').click()
+    page.wait_for_function('document.querySelector("#edRight").getBoundingClientRect().right<=390')
+    assert page.locator('#edAnimation').is_visible()
     assert page.locator('#ed').evaluate('e=>e.scrollWidth') <= 390
     page.screenshot(path=str(artifacts / 'mobile-animation-frames.png'))
-    page.locator('#edFramesClose').click()
-    assert not page.locator('#ed').evaluate('e=>e.classList.contains("frames-open")')
-    page.locator('#edFramesToggle').click()
+    page.keyboard.press('Escape')
+    assert page.locator('#edR').get_attribute('aria-expanded') == 'false'
+    page.locator('#edR').click()
     page.locator('.animation-options summary').click()
     page.locator('#animToggle').click()
-    assert page.locator('#edFrames').is_hidden()
+    assert page.locator('#animBody').is_hidden() and page.locator('#animCreate').is_visible()
     assert page.locator('#ec').evaluate('e=>e.width===16&&e.height===16')
     disabled = page.evaluate('''async id=>{
       const bytes=new Uint8Array(await (await ResourcePacks.buildZip(CB.find(id))).arrayBuffer());
@@ -1096,8 +1108,8 @@ def run_animation_frames(browser, url, artifacts):
     assert disabled == {'texture': {'blur': False}}
     assert not errors, errors
     context.close()
-    print('PASS: frames left of tools, desktop close/reopen and persisted preference, correct divider, thumbnails/reorder/timing/undo/export, narrow and mobile drawers', flush=True)
-    print('PASS: animated panel/canvas transition, rapid reversal, gliding frame reorder, and immediate cancellation for app/system reduced motion', flush=True)
+    print('PASS: shared tools panel, stable canvas width, playback pause, frame thumbnails/reorder/timing/undo/export, and compact tools drawer', flush=True)
+    print('PASS: arrow-key panel navigation, rapid tab switching, gliding frame reorder, and reduced motion', flush=True)
 
 
 def run_keyboard(browser, url, artifacts):
@@ -1138,11 +1150,28 @@ def run_keyboard(browser, url, artifacts):
         assert page.locator(selector).get_attribute('aria-checked') == 'true'
         page.keyboard.press(f'Shift+{key}')
         assert page.locator(selector).get_attribute('aria-checked') == 'false'
+    canvas = page.locator('#edArea').bounding_box()
+    page.locator('#editTab').focus()
+    assert page.locator('#vectorTab').is_hidden()
+    page.keyboard.press('End')
+    page.keyboard.press('Enter')
+    assert page.locator('#layersTab').get_attribute('aria-selected') == 'true'
+    page.keyboard.press('ArrowLeft')
+    page.keyboard.press('Enter')
+    assert page.locator('#animationTab').get_attribute('aria-selected') == 'true'
+    page.keyboard.press('ArrowRight')
+    page.keyboard.press('Enter')
+    assert page.locator('#layersTab').get_attribute('aria-selected') == 'true'
+    assert page.locator('#edLayers #layerPanel').is_visible()
+    assert page.locator('#edEdit').is_hidden() and page.locator('#edPv').is_hidden()
+    assert page.locator('#edTabs #previewTab').get_attribute('aria-selected') == 'false'
+    assert page.locator('#edArea').bounding_box() == canvas
     layers = page.locator('#textureLayers [role=listitem]')
     page.keyboard.press('Shift+n')
     assert layers.count() == 2 and pixel(page) == original
     page.keyboard.press('Control+z')
     assert layers.count() == 1 and pixel(page) == original
+    page.locator('#editTab').click()
     page.keyboard.press('b')
     assert active_tool.get_attribute('data-t') == 'pencil'
     print('PASS: numbered tools, typing guards, texture pages, mirror shortcuts, and undoable layer creation', flush=True)
@@ -1153,12 +1182,14 @@ def run_keyboard(browser, url, artifacts):
     page.locator('#animSeconds').fill('0.35')
     page.locator('#animSeconds').press('Tab')
     assert page.locator('#animFrames [data-frame="1"] small').inner_text() == '0.35 s'
+    page.locator('#editTab').click()
     choose_color(page, '#2233DD')
     draw(page, [0,0])
     choose_tool(page, 'eraser')
     draw(page, [1,1])
     choose_tool(page, 'pencil')
     copied = page.locator('#ec').evaluate('cv=>Array.from(cv.getContext("2d").getImageData(0,0,cv.width,cv.height).data)')
+    page.locator('#animationTab').click()
     page.locator('#animFrames [data-frame="1"]').click()
     page.keyboard.press('Meta+c')
     page.keyboard.press('Control+d')
@@ -1173,9 +1204,12 @@ def run_keyboard(browser, url, artifacts):
     page.keyboard.press('Control+v')
     assert page.locator('#animFrames [data-frame]').count() == 4
     assert page.locator('#animSeconds').input_value() == '0.35'
+    page.locator('#editTab').click()
     choose_color(page, '#FFAA22')
     draw(page, [0,0])
     assert page.evaluate('document.activeElement.id') == 'ec'
+    page.keyboard.press('Shift+f')
+    assert page.locator('#animationTab').get_attribute('aria-selected') == 'true'
     page.locator('#animFrames [data-frame="1"]').click()
     assert pixel(page) == [34,51,221,255], 'A pasted frame shared source pixels'
     page.keyboard.press('Control+x')
@@ -1217,11 +1251,15 @@ def run_keyboard(browser, url, artifacts):
     page.locator('#ec').focus()
     page.keyboard.press('p')
     page.wait_for_function('document.querySelector("#pvW .pv-face") && !document.querySelector("#pvT").textContent.includes("Loading")')
+    assert page.locator('#previewTab').get_attribute('aria-selected') == 'true'
+    assert page.locator('#edPv #pvReset').is_visible()
+    assert page.locator('#edLayers #textureLayers').is_visible()
     transform = page.locator('#pvW').get_attribute('style')
     page.keyboard.press('ArrowLeft')
     assert page.locator('#pvW').get_attribute('style') != transform
     page.keyboard.press('p')
     page.wait_for_function('document.querySelector("#edArea").style.display!=="none"')
+    assert page.locator('#animationTab').get_attribute('aria-selected') == 'true'
     page.locator('#ec').focus()
     page.keyboard.press('Control+f')
     assert page.evaluate('document.activeElement.id') == 'edQ'
@@ -1248,8 +1286,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser-path')
     parser.add_argument('--url')
-    parser.add_argument('--logout-only', action='store_true', help='Run the session/save/logout regression only')
-    parser.add_argument('--image-import-only', action='store_true', help='Run the image importer workflow only')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--logout-only', action='store_true', help='Run the session/save/logout regression only')
+    selection.add_argument('--image-import-only', action='store_true', help='Run the image importer workflow only')
+    selection.add_argument('--vectors-only', action='store_true', help='Run the vector editor workflow only')
     parser.add_argument('--artifacts', default='/tmp/cubeon-bench-app-checks')
     args = parser.parse_args()
     artifacts = Path(args.artifacts)
@@ -1266,14 +1306,19 @@ def main():
             try:
                 url = args.url or f'http://127.0.0.1:{server.server_port}/cubeon-bench/workspace.html'
                 from image_import_checks import run as run_image_import
+                from vector_checks import run as run_vectors
                 if args.image_import_only:
                     run_image_import(browser, url, artifacts, pixel, texture)
-                elif not args.logout_only:
+                elif args.vectors_only:
+                    run_vectors(browser, url, artifacts, pixel, texture)
+                elif args.logout_only:
+                    run_logout(browser, url, artifacts)
+                else:
+                    run_vectors(browser, url, artifacts, pixel, texture)
                     run(browser, url, artifacts)
                     run_animation_frames(browser, url, artifacts)
                     run_keyboard(browser, url, artifacts)
                     run_image_import(browser, url, artifacts, pixel, texture)
-                if not args.image_import_only:
                     run_logout(browser, url, artifacts)
             finally:
                 browser.close()
@@ -1281,7 +1326,7 @@ def main():
         if server:
             server.shutdown()
             server.server_close()
-    print('Image importer passed. Artifacts:' if args.image_import_only else 'Logout workflow passed. Artifacts:' if args.logout_only else 'Complete app workflows passed. Artifacts:', artifacts)
+    print('App checks passed. Artifacts:', artifacts)
 
 
 if __name__ == '__main__':

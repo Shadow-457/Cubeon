@@ -88,7 +88,7 @@ def resources_dir() -> Path:
 def _read(path: Path) -> dict:
     try:
         if path.stat().st_size > 1024 * 1024:
-            raise RustEngineError("Rust runtime metadata is too large.")
+            return {}
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             return data
@@ -140,10 +140,8 @@ def _runtime_valid(directory: Path, *, verify=True) -> bool:
         target = directory / relative
         if any(p.is_symlink() for p in (target, *target.parents)) or not target.is_file():
             return False
-        if verify:
-            with target.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                    return False
+        if verify and not _matches_file(target, "sha256", digest):
+            return False
     return all((directory / name).is_file() for name in
                (_exe("cubeon-rust"), _exe("cubeon-rust-prepare"), "research-lock.json"))
 
@@ -151,6 +149,16 @@ def _runtime_valid(directory: Path, *, verify=True) -> bool:
 def _check_cancel(cancel):
     if cancel is not None and cancel.is_set():
         raise RustEngineError("Install cancelled")
+
+
+def _matches_file(path: Path, algorithm: str, digest: str, *, size=None) -> bool:
+    try:
+        if size is not None and path.stat().st_size != size:
+            return False
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, algorithm).hexdigest() == digest
+    except OSError:
+        return False
 
 
 def _find_preparation_java(java_path=None, *, cancel=None) -> str | None:
@@ -241,11 +249,12 @@ def _download_url(url: str) -> bool:
     return parsed.hostname in ("release-assets.githubusercontent.com", "objects.githubusercontent.com")
 
 
-def _extract(archive: Path, stage: Path):
+def _extract(archive: Path, stage: Path, *, cancel=None):
     total = 0
 
     def checked(name, size):
         nonlocal total
+        _check_cancel(cancel)
         p = Path(name.replace("\\", "/"))
         total += size
         if p.is_absolute() or ".." in p.parts or ":" in name or total > 1024 * 1024 * 1024:
@@ -281,6 +290,71 @@ def _extract(archive: Path, stage: Path):
             (stage / name).chmod(0o755)
 
 
+def _release_archive(tag, cancel, progress_cb):
+    def check_cancel():
+        _check_cancel(cancel)
+
+    try:
+        manifest = net.get_json(RELEASE_BASE + "/manifest.json", timeout=20,
+                                url_validator=_download_url, cancel_check=check_cancel)
+    except net.HTTPStatusError as ex:
+        if ex.status_code == 404:
+            raise RustEngineError("The Cubeon Rust beta download is not available yet. Retry after the Rust release is published.") from ex
+        raise RustEngineError("Couldn't download Cubeon Rust beta metadata. Please retry. " + str(ex)) from ex
+    except net.DownloadError as ex:
+        raise RustEngineError("Couldn't connect to the Cubeon Rust download server. Check your connection and retry.") from ex
+    except (TypeError, ValueError) as ex:
+        raise RustEngineError("Invalid Cubeon Rust release metadata.") from ex
+
+    platforms = manifest.get("platforms") if isinstance(manifest, dict) else None
+    if (not isinstance(platforms, dict) or manifest.get("build") != BUILD
+            or manifest.get("minecraft") != VERSION):
+        raise RustEngineError("Invalid Cubeon Rust release metadata.")
+    item = platforms.get(tag)
+    if item is None:
+        raise RustEngineError("No Cubeon Rust beta build is available for this platform.")
+    if not isinstance(item, dict):
+        raise RustEngineError("Invalid Cubeon Rust release metadata.")
+    url, digest, size = item.get("url"), item.get("sha256"), item.get("size")
+    if (type(size) is not int or not 0 < size <= 1024 * 1024 * 1024
+            or not isinstance(url, str) or not _download_url(url)
+            or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+        raise RustEngineError("Invalid Cubeon Rust release metadata.")
+
+    # A hash-specific partial can resume even after the launcher or computer restarts.
+    archive = _owned(root() / "downloads" / BUILD / f"{tag}-{digest}.archive")
+    partial = _owned(archive.with_suffix(".archive.part"))
+    check_cancel()
+    if _matches_file(archive, "sha256", digest, size=size):
+        return archive
+    archive.unlink(missing_ok=True)
+    if partial.is_file() and partial.stat().st_size >= size:
+        if _matches_file(partial, "sha256", digest, size=size):
+            partial.replace(archive)
+            return archive
+        partial.unlink()
+
+    def progress(done, _):
+        if done > size:
+            raise RustEngineError("Rust runtime download exceeds its manifest size.")
+        progress_cb(done / size)
+
+    resuming = partial.is_file() and partial.stat().st_size > 0
+    options = dict(expected_hash=("sha256", digest), progress_cb=progress,
+                   url_validator=_download_url, cancel_check=check_cancel)
+    try:
+        net.download_to(str(archive), url, **options)
+    except net.DownloadError:
+        if not resuming or partial.exists():
+            raise
+        # The downloader removed a partial that failed integrity verification.
+        net.download_to(str(archive), url, **options)
+    if archive.stat().st_size != size:
+        archive.unlink()
+        raise RustEngineError("Cubeon Rust archive size does not match its manifest.")
+    return archive
+
+
 def _install_runtime(cancel, status_cb, progress_cb, *, local_only=False):
     target = runtime_dir()
     tag = platform_tag()
@@ -298,6 +372,7 @@ def _install_runtime(cancel, status_cb, progress_cb, *, local_only=False):
         if not local_valid or _read(local / "cubeon-runtime.json").get("files") == _read(target / "cubeon-runtime.json").get("files"):
             return target
     target.parent.mkdir(parents=True, exist_ok=True)
+    archive = None
     with tempfile.TemporaryDirectory(prefix="stage-", dir=target.parent) as temp:
         stage = Path(temp) / "runtime"
         stage.mkdir()
@@ -306,36 +381,12 @@ def _install_runtime(cancel, status_cb, progress_cb, *, local_only=False):
             shutil.copytree(local, stage, dirs_exist_ok=True)
         else:
             status_cb("Downloading Cubeon Rust beta")
+            archive = _release_archive(tag, cancel, progress_cb)
+            status_cb("Unpacking Cubeon Rust runtime")
             try:
-                manifest = net.get_json(RELEASE_BASE + "/manifest.json", timeout=20, attempts=1)
-            except net.HTTPStatusError as ex:
-                if ex.status_code == 404:
-                    raise RustEngineError("The Cubeon Rust beta download is not available yet. Retry after the Rust release is published.") from ex
-                raise RustEngineError("Couldn't download Cubeon Rust beta metadata. Please retry. " + str(ex)) from ex
-            except Exception as ex:
-                raise RustEngineError("Couldn't connect to the Cubeon Rust download server. Check your connection and retry.") from ex
-            item = (manifest.get("platforms") or {}).get(tag) if isinstance(manifest, dict) else None
-            if not isinstance(item, dict):
-                raise RustEngineError("No Cubeon Rust beta build is available for this platform.")
-            url, digest = item.get("url", ""), item.get("sha256", "")
-            size = item.get("size")
-            if (not isinstance(size, int) or not 0 < size <= 1024 * 1024 * 1024
-                    or manifest.get("build") != BUILD or manifest.get("minecraft") != VERSION
-                    or not isinstance(url, str) or not isinstance(digest, str)
-                    or not _download_url(url) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
-                raise RustEngineError("Invalid Cubeon Rust release metadata.")
-            archive = Path(temp) / "runtime.archive"
-
-            def progress(done, total):
-                _check_cancel(cancel)
-                if done > size:
-                    raise RustEngineError("Rust runtime download exceeds its manifest size.")
-                progress_cb(done / (total or max(done, 1)))
-            net.download_to(str(archive), url, expected_hash=("sha256", digest),
-                            progress_cb=progress, url_validator=_download_url)
-            if archive.stat().st_size != item.get("size"):
-                raise RustEngineError("Cubeon Rust archive size does not match its manifest.")
-            _extract(archive, stage)
+                _extract(archive, stage, cancel=cancel)
+            except (OSError, tarfile.TarError, zipfile.BadZipFile) as ex:
+                raise RustEngineError(f"Couldn't unpack the Cubeon Rust runtime: {ex}") from ex
         _check_cancel(cancel)
         if not _runtime_valid(stage):
             raise RustEngineError("Cubeon Rust runtime failed verification.")
@@ -350,6 +401,11 @@ def _install_runtime(cancel, status_cb, progress_cb, *, local_only=False):
             if previous.exists() and not target.exists():
                 previous.rename(target)
             raise
+    if archive is not None:
+        try:
+            archive.unlink(missing_ok=True)
+        except OSError:
+            logging.getLogger(__name__).warning("Could not clear the installed Rust download cache", exc_info=True)
     return target
 
 
@@ -367,7 +423,7 @@ def child_environment(username: str | None = None) -> dict:
 
 
 def _run(command, *, cancel=None, status_cb=lambda _: None, progress_cb=lambda _: None,
-         timeout=1800, allow_failure=False):
+         timeout=1800, allowed_exit_codes=(0,)):
     from .winproc import hidden
     _check_cancel(cancel)
     lines = queue.Queue(maxsize=256)
@@ -375,10 +431,13 @@ def _run(command, *, cancel=None, status_cb=lambda _: None, progress_cb=lambda _
     tail = []
     diagnostic = None
     plain_output = None
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               stdin=subprocess.DEVNULL, env=child_environment(),
-                               text=True, encoding="utf-8", errors="replace",
-                               start_new_session=os.name != "nt", **hidden())
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   stdin=subprocess.DEVNULL, env=child_environment(),
+                                   text=True, encoding="utf-8", errors="replace",
+                                   start_new_session=os.name != "nt", **hidden())
+    except OSError as ex:
+        raise RustEngineError(f"Couldn't start the Cubeon Rust preparer: {ex.strerror or ex}") from ex
 
     def read():
         try:
@@ -428,9 +487,10 @@ def _run(command, *, cancel=None, status_cb=lambda _: None, progress_cb=lambda _
             if isinstance(data, dict) and data.get("message"):
                 status_cb(str(data["message"]))
         code = process.wait(timeout=10)
-        if code and not allow_failure:
+        if code not in allowed_exit_codes:
             logging.getLogger(__name__).warning("Rust preparer exited with code %s:\n%s", code, "\n".join(tail))
-            detail = (diagnostic or plain_output or f"The preparer exited with code {code}.").strip()
+            result = f"0x{code & 0xffffffff:08X}" if os.name == "nt" and (code < 0 or code >= 0x80000000) else str(code)
+            detail = (diagnostic or plain_output or f"The preparer exited with code {result}.").strip()
             raise RustEngineError("Rust preparation failed: " + detail.removeprefix("error: ")[:1200])
         return code
     finally:
@@ -502,13 +562,14 @@ def install(*, cfg=None, cancel=None, status_cb=lambda _: None,
     from .versions import _active_install
     with _lock, _active_install(INSTANCE_ID):
         _check_cancel(cancel)
+        max_cb(1)
         runtime = _install_runtime(cancel, status_cb, progress_cb)
         preparer = str(runtime / _exe("cubeon-rust-prepare"))
         resources = resources_dir()
         resources.mkdir(parents=True, exist_ok=True)
         max_cb(1)
         if _run([preparer, "--check", "--output", str(resources)], cancel=cancel,
-                timeout=30, allow_failure=True):
+                timeout=30, allowed_exit_codes=(0, 1)):
             _check_cancel(cancel)
             from . import versions, jre
             status_cb("Getting Minecraft 26.3 resource files")
@@ -528,14 +589,10 @@ def install(*, cfg=None, cancel=None, status_cb=lambda _: None,
             status_cb("Getting the 26.3 world resource input")
             _check_cancel(cancel)
             max_cb(1)
-            cached = False
-            if server_jar.is_file():
-                with server_jar.open("rb") as stream:
-                    cached = hashlib.file_digest(stream, "sha1").hexdigest() == server["sha1"]
-            if not cached:
+            if not _matches_file(server_jar, "sha1", server["sha1"]):
                 net.download_to(str(server_jar), server["url"], expected_hash=("sha1", server["sha1"]),
-                                progress_cb=lambda done, total: (_check_cancel(cancel), progress_cb(done / (total or max(done, 1)))),
-                                url_validator=_official_url)
+                                progress_cb=lambda done, total: progress_cb(done / (total or max(done, 1))),
+                                url_validator=_official_url, cancel_check=lambda: _check_cancel(cancel))
             status_cb("Checking installed Java 25 for Rust resource preparation")
             java = _find_preparation_java((cfg or {}).get("java_path"), cancel=cancel)
             if not java:
@@ -547,8 +604,8 @@ def install(*, cfg=None, cancel=None, status_cb=lambda _: None,
                         max_cb(1)
                     status_cb("Rust resource preparation · " + text)
                 java = jre.install_jre(25, status_cb=java_status,
-                                       progress_cb=lambda done, total: (_check_cancel(cancel),
-                                           progress_cb(done / (total or max(done, 1)))))
+                                       progress_cb=lambda done, total: progress_cb(done / (total or max(done, 1))),
+                                       cancel_check=lambda: _check_cancel(cancel))
             status_cb("Preparing Rust world resources")
             max_cb(1)
             with tempfile.TemporaryDirectory(prefix="prepare-", dir=resources.parent) as temp:

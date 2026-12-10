@@ -170,19 +170,48 @@ class StartupTests(unittest.TestCase):
 PROBE = r'''
 package probe;
 import com.cubeon.client.hud.screen.*;
+import com.cubeon.client.ui.FriendsPanel;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import java.lang.reflect.*;
 public class StartupProbe implements ClientModInitializer {
+    final boolean friendsSend = Boolean.getBoolean("probe.friendsSend");
     int stage,ticks;
     static void check(boolean ok,String why) { if(!ok) throw new AssertionError(why); }
+    static Field field(Class<?> type, String name) throws Exception {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+    static void checkChatSend(FriendsChatScreen screen) throws Exception {
+        var panel = (FriendsPanel) field(FriendsChatScreen.class, "panel").get(screen);
+        var input = (EditBox) field(FriendsChatScreen.class, "input").get(screen);
+        field(FriendsPanel.class, "peer").set(panel, "ProbeFriend");
+        for (int key : new int[] {InputConstants.KEY_RETURN, InputConstants.KEY_NUMPADENTER}) {
+            String draft = "Draft from key " + key;
+            input.setValue(draft);
+            check(screen.keyPressed(new KeyEvent(key, 0, 0)), "Friends consumes Enter");
+            check(panel.draft().equals(draft) && input.getValue().equals(draft), "Enter sends through the panel and keeps the offline draft");
+        }
+        String draft = "Draft from Send button";
+        input.setValue(draft);
+        int x = panel.inputX() + panel.inputWidth() + 28, y = panel.inputY();
+        check(panel.hit(x, y) == FriendsPanel.SEND, "Mouse probe is over Send");
+        var click = new MouseButtonEvent(x, y, new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0));
+        check(screen.mouseClicked(click, false), "Friends consumes the Send click");
+        check(panel.draft().equals(draft) && input.getValue().equals(draft), "Send click keeps the offline draft");
+    }
     public void onInitializeClient() {
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if(mc.gui.overlay()!=null || mc.gui.screen()==null) return;
             try {
-                if(stage==0) {
+                if(stage==0 && !friendsSend) {
                     check(mc.options.guiScale().get()==Integer.getInteger("probe.scale",2),"Saved/default GUI scale");
                     check(mc.options.cutoutLeaves().get()==Boolean.getBoolean("probe.leaves"),"Saved/default see-through leaves");
                     KeyMapping menu=KeyMapping.get("key.cubeon-client.open_menu");
@@ -196,10 +225,14 @@ public class StartupProbe implements ClientModInitializer {
                     mc.options.guiScale().set(2);
                     mc.gui.setScreen(new CubeonHudMenuScreen());
                     System.out.println("CUBEON_NATIVE_MENU_READY"); stage=1;ticks=0;
-                } else if(stage==1 && ++ticks>=60) {
+                } else if(stage==0 || (stage==1 && ++ticks>=60)) {
                     mc.gui.setScreen(new FriendsChatScreen(mc.gui.screen()));
                     System.out.println("CUBEON_NATIVE_CHAT_READY");stage=2;ticks=0;
                 } else if(stage==2 && ++ticks>=60) {
+                    if (friendsSend) {
+                        checkChatSend((FriendsChatScreen) mc.gui.screen());
+                        System.out.println("CUBEON_NATIVE_CHAT_SEND_PASS");
+                    }
                     System.out.println("CUBEON_STARTUP_NATIVE_PASS");mc.stop();stage=3;
                 }
             } catch(Throwable error) {
@@ -235,6 +268,8 @@ def native(args):
     api = args.fabric_api
     java = Path.home() / "jdks/jdk-25.0.4.1+1/bin"
     output = ROOT / "archive/ui-captures/client-pixel"
+    if args.friends_send:
+        output /= "friends-send"
     output.mkdir(parents=True, exist_ok=True)
     display = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "1000x700x24", "-nolisten", "tcp"],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -272,6 +307,8 @@ def native(args):
             cases = [("defaults", "key_cubeon-client.open_menu:key.keyboard.k\n", 2, False, None),
                      ("saved-auto", "guiScale:0\ncutoutLeaves:true\nkey_cubeon-client.open_menu:key.keyboard.g\n", 0, True, 10),
                      ("saved-scale", "guiScale:3\ncutoutLeaves:false\n", 3, False, None)]
+            if args.friends_send:
+                cases = cases[:1]
             for name, saved, scale, leaves, key in cases:
                 work = base / name
                 mods = work / "mods"
@@ -283,6 +320,9 @@ def native(args):
                     shutil.copyfile(sodium, mods / sodium.name)
                 (work / "options.txt").write_text(saved + "maxFps:60\nenableVsync:false\nonboardAccessibility:false\n")
                 flags = ["-Xmx1536M", "-Xms256M", f"-Dprobe.scale={scale}", f"-Dprobe.leaves={str(leaves).lower()}"]
+                if args.friends_send:
+                    # An empty home keeps the probe disconnected from the real launcher bridge.
+                    flags.extend(("-Dprobe.friendsSend=true", f"-Duser.home={work}"))
                 if key is not None:
                     flags.append(f"-Dprobe.key={key}")
                 command = get_minecraft_command("fabric-loader-0.20.1-26.3", str(game), {
@@ -316,7 +356,11 @@ def native(args):
                 content = log.read_text(errors="replace")
                 assert process.returncode == 0 and "CUBEON_STARTUP_NATIVE_PASS" in content, f"Native probe failed: {log}"
                 assert "CUBEON_NATIVE_STARTUP_FRAME" in content, f"No real startup frame: {log}"
-                print(f"{name}: real Fabric + Sodium defaults, saved options, Right Shift, startup, menu and chat passed", flush=True)
+                if args.friends_send:
+                    assert "CUBEON_NATIVE_CHAT_SEND_PASS" in content, f"Friends send controls did not run: {log}"
+                    print("Fabric 26.3 Friends Return, keypad Enter, and Send passed with offline drafts intact", flush=True)
+                else:
+                    print(f"{name}: real Fabric + Sodium defaults, saved options, Right Shift, startup, menu and chat passed", flush=True)
     finally:
         display.terminate()
         display.wait(timeout=10)
@@ -324,11 +368,13 @@ def native(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--native", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--native", action="store_true")
+    mode.add_argument("--friends-send", action="store_true", help="Exercise the Friends send controls in real Fabric 26.3")
     parser.add_argument("--minecraft-dir", type=Path, default=Path.home() / ".cubeon_minecraft/instances/.runtime")
     parser.add_argument("--fabric-api", type=Path, default=Path.home() / ".cubeon_minecraft/instances/26.3-Fabric/minecraft/mods/fabric-api-0.166.2+26.3.jar")
     args, rest = parser.parse_known_args()
-    if args.native:
+    if args.native or args.friends_send:
         native(args)
     else:
         unittest.main(argv=[__file__, *rest])

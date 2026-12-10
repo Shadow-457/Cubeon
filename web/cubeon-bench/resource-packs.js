@@ -152,20 +152,17 @@
     var sourcePath = pathFor(entry), bytes = files[sourcePath] || await MT.bytes(entry);
     if (!files[sourcePath]) files[sourcePath] = bytes;
     var bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
-    if (bitmap.width !== 16 || bitmap.height !== 16) {
+    if (!MT.reliefSize(bitmap)) {
       bitmap.close();
-      throw new Error('Recessed relief needs 16×16 source textures.');
+      throw new Error('Relief needs a texture at least 16 pixels wide and tall.');
     }
-    var canvas = document.createElement('canvas'); canvas.width = canvas.height = 16;
+    var canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
     var context = canvas.getContext('2d'); context.drawImage(bitmap, 0, 0); bitmap.close();
-    return context.getImageData(0, 0, 16, 16);
+    return context.getImageData(0, 0, canvas.width, canvas.height);
   }
   async function recessTexture(files, entry, heights, namespace) {
     var image = await textureImage(files, entry);
-    var canvas = document.createElement('canvas'); canvas.width = canvas.height = 16;
-    var context = canvas.getContext('2d');
-    for (var i = 0; i < 256; i++) if (heights[i] < 0) image.data[i * 4 + 3] = 0;
-    context.putImageData(image, 0, 0);
+    MT.maskRelief(image, heights);
     var textureId = entry.textureId || entry.id.split(':').pop();
     var folder = textureId.replace(/^(block|item)\//, '$1/cubeon_recess/');
     var outputNamespace = entry.namespace || namespace, outputPath = 'assets/' + outputNamespace + '/textures/' + folder + '.png';
@@ -173,13 +170,8 @@
     return outputNamespace + ':' + folder;
   }
   function layerStackHeights(project, layers) {
-    var heights=new Float32Array(256);
-    layers.forEach(function(layer){
-      if(!layer.visible||layer.opacity<=0)return;
-      var pixels=layer.pixels?codec.decode(layer.pixels,project).data:layer.data.data,depths=MT.layerDepths(layer);
-      for(var i=0;i<256;i++)if(pixels[i*4+3])heights[i]+=depths[i];
-    });
-    return heights;
+    return MT.reliefHeights(layers.filter(layer => layer.visible && layer.opacity > 0 && MT.layerDepths(layer).some(Boolean))
+      .map(layer => ({...layer, data: layer.pixels ? codec.decode(layer.pixels, project) : layer.data})));
   }
   async function raisedGeometry(files, project, model, layers, namespace, folder, prefix) {
     var heights = new Float32Array(256), byPixel = Array.from({length: 256}, function () { return []; });
@@ -187,22 +179,23 @@
     var rectangles = [];
     for (var index = 0; index < layers.length; index++) {
       var layer = layers[index], pixels = codec.decode(layer.pixels, project);
-      if (pixels.width !== 16 || pixels.height !== 16) throw new Error('Layer relief needs 16×16 pixels.');
-      var image = new ImageData(new Uint8ClampedArray(pixels.data), 16, 16);
+      if (!MT.reliefSize(pixels)) throw new Error('Layer relief needs a texture at least 16 pixels wide and tall.');
+      var image = new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height);
       for (var alpha = 3; alpha < image.data.length; alpha += 4) image.data[alpha] = Math.round(image.data[alpha] * layer.opacity);
       var alias = prefix + index, texture = folder + '/' + layer.id;
       model.textures[alias] = namespace + ':' + texture;
       files['assets/' + namespace + '/textures/' + texture + '.png'] = new Uint8Array(await (await codec.png(image)).arrayBuffer());
       var depths = MT.layerDepths(layer);
       var biomeTint = MT.reliefUsesBiomeTint(image, depths);
-      MT.reliefRectangles(image, 1, heights, depths).forEach(function (rect) {
+      var grid = MT.reliefGrid(image);
+      MT.reliefRectangles(grid, 1, heights, depths).forEach(function (rect) {
         rectangles.push({rect: rect, alias: alias, biomeTint: biomeTint});
       });
       for (var i = 0; i < 256; i++) {
-        if (!image.data[i * 4 + 3] || depths[i] <= 0) continue;
+        if (!grid.data[i * 4 + 3] || depths[i] <= 0) continue;
         byPixel[i].push({base: heights[i], top: heights[i] + depths[i]});
         heights[i] += depths[i];
-        opaque[i] = image.data[i * 4 + 3] === 255;
+        opaque[i] = grid.data[i * 4 + 3] === 255;
       }
     }
     return {rectangles: rectangles, byPixel: byPixel, heights: heights, opaque: opaque};
@@ -272,7 +265,7 @@
   }
   async function addItemLayerRelief(files, project, entry, id, stack, layers) {
     if (!MT.reliefItem(entry) || window.TextureAnimation.hasOverride(project, id) || entry.animation) {
-      throw new Error('Raised or recessed item layers need a static 16×16 item texture.');
+      throw new Error('Raised or recessed item layers need a static square item texture at 16×16 or higher.');
     }
     var namespace = entry.namespace || 'minecraft', textureId = entry.textureId || id.split(':').pop();
     var root = textureId.replace(/^item\//, '');
@@ -324,7 +317,7 @@
       return faces;
     }
     if (!modelJson.elements.length) {
-      var baseMask = new ImageData(new Uint8ClampedArray(baseImage.data), 16, 16);
+      var baseMask = new ImageData(new Uint8ClampedArray(MT.reliefGrid(baseImage).data), 16, 16);
       for (var i = 0; i < 256; i++) if (signedHeights[i] < 0) baseMask.data[i * 4 + 3] = 0;
       MT.reliefRectangles(baseMask, 1, new Float32Array(256), null).forEach(function (rect) {
         itemElement(rect, back, front, itemFaces(rect, 'layer0'));

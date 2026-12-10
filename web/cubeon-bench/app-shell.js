@@ -67,6 +67,13 @@
     ['Canvas navigation', [
       ['Pan temporarily', 'Hold Space + drag'], ['Toggle Hand tool', 'H'],
       ['Zoom in / out', '+ / −'], ['Fit canvas / 100% zoom', 'F / 0'], ['Toggle pixel grid', 'Shift G']]],
+    ['Vector paths', [
+      ['Add a corner / draw a curve with Pen', 'Click / drag'],
+      ['Finish open / close a Pen path', 'Enter / Shift Enter or click the first anchor'],
+      ['Move a curve handle independently', 'Alt / Option + drag the handle'],
+      ['Insert an anchor in Direct Select', 'Double-click a path segment'],
+      ['Nudge shape or anchor', 'Arrows; hold Shift for five pixels'],
+      ['Remove selected shape or anchor', 'Delete / Backspace'], ['Duplicate selected shape', 'Ctrl / ⌘ D']]],
     ['Animation frames', [
       ['Copy / cut / paste frame', 'Ctrl / ⌘ C / X / V in frame panel'],
       ['Copy / cut / paste frame from canvas', 'Ctrl / ⌘ Shift C / X / V'],
@@ -74,8 +81,9 @@
       ['Previous / next frame', '↑ / ↓ / ← / → in frame list; Page Up / Down on canvas'],
       ['First / last frame', 'Home / End in frame list'], ['Move frame earlier / later', 'Alt ↑ / ↓ in frame panel'],
       ['Play / pause animation', 'Space in frame panel; Shift Space on canvas'],
-      ['Create animation / add frame', 'Shift A'], ['Show / hide frames', 'Shift F']]],
+      ['Create animation / add frame', 'Shift A'], ['Switch Edit / Animation', 'Shift F']]],
     ['3D preview and panels', [
+      ['Move between panel tabs', '← / → or Home / End, then Enter'],
       ['Rotate model', 'Arrow keys in 3D; Shift for larger steps'], ['Zoom model', '+ / − in 3D'],
       ['Reset model view', 'F / 0 in 3D'], ['Toggle auto-rotation', 'Space in 3D'],
       ['Resize focused sidebar divider', '← / →'], ['Focus controls / activate button', 'Tab / Shift Tab; Enter / Space']]]

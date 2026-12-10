@@ -66,6 +66,11 @@ boot artwork with only `java.base`. On macOS, set `CUBEON_TEST_COCOA_SPLASH=1`
 to run the same check with Minecraft's LWJGL and a Cocoa window. The artwork
 uses the original 32 × 32 icon packed by `tools/build_mod_jars.py`.
 
+`python tools/test_client_startup.py --friends-send` uses Xvfb and cached
+Fabric 26.3 to exercise Return, keypad Enter and the Send button in the bundled
+Friends screen. An isolated Java home keeps the bridge offline and verifies
+that each control hands the draft to the panel and preserves it after refusal.
+
 `python tools/check_macos_game_startup.py --loader fabric --output PATH` exercises
 Minecraft 1.21.11 in an isolated graphical macOS session. Repeat with
 `--loader quilt` to check Quilt. Use a Mac session with OpenGL support. The

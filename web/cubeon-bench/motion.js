@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  var preference = matchMedia('(prefers-reduced-motion: reduce)'), running = new Set(), current = new WeakMap(), panels = new Map();
+  var preference = matchMedia('(prefers-reduced-motion: reduce)'), running = new Set(), current = new WeakMap();
   function reduced() { return preference.matches || document.body && document.body.classList.contains('calm'); }
   function animate(element, frames, options) {
     if (!element || !element.animate || reduced()) return;
@@ -38,22 +38,6 @@
     animate(host.querySelector('.edt'), [{opacity: 0, transform: 'translateY(-4px)'}, {opacity: 1, transform: 'translateY(0)'}], {duration: 240});
     animate(host.querySelector('.edc'), [{opacity: .6}, {opacity: 1}], {duration: 220});
   }
-  function panel(element, visible) {
-    if (!element) return;
-    var old = panels.get(element);
-    if (old && old.visible === visible && (old.animation || element.hidden === !visible)) return;
-    var wasHidden = element.hidden, style = !wasHidden && getComputedStyle(element);
-    var from = wasHidden ? {opacity: 0, transform: 'translateX(16px)'} : {opacity: style.opacity, transform: style.transform};
-    if (old && old.animation) old.animation.cancel();
-    var state = {visible: visible, animation: null}; panels.set(element, state);
-    element.inert = !visible; element.setAttribute('aria-hidden', String(!visible));
-    if (reduced() || !element.animate || wasHidden && !visible) { element.hidden = !visible; return; }
-    element.hidden = false;
-    var animation = animate(element, [from, {opacity: visible ? 1 : 0, transform: visible ? 'none' : 'translateX(12px)'}], {duration: visible ? 280 : 180});
-    state.animation = animation;
-    function finish() { if (panels.get(element) !== state) return; element.hidden = !state.visible; state.animation = null; }
-    animation.finished.then(finish, finish);
-  }
   function capture(elements) {
     var boxes = new Map(); if (reduced()) return boxes;
     Array.from(elements).forEach(function (element) { if (element.dataset.motionKey && element.getClientRects().length) boxes.set(element.dataset.motionKey, element.getBoundingClientRect()); });
@@ -71,13 +55,12 @@
   function sync() {
     if (!reduced()) return;
     running.forEach(function (animation) { animation.cancel(); });
-    panels.forEach(function (state, element) { element.hidden = !state.visible; state.animation = null; });
   }
   window.addEventListener('resize', function () { nav(false); }, {passive: true});
   preference.addEventListener('change', function () {
     sync();
     if (window.bench) window.bench.setReduced(reduced());
   });
-  window.Motion = {reduced: reduced, sync: sync, reveal: reveal, nav: nav, editor: editor, panel: panel, capture: capture, reorder: reorder,
+  window.Motion = {reduced: reduced, sync: sync, reveal: reveal, nav: nav, editor: editor, capture: capture, reorder: reorder,
     surface: function (element) { animate(element, [{opacity: 0, transform: 'translateY(6px)'}, {opacity: 1, transform: 'translateY(0)'}], {duration: 220}); }};
 })();

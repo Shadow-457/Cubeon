@@ -69,7 +69,7 @@ public final class FriendsChatScreen extends Screen {
         panel.press(action);
         minecraft.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK));
         if (action == FriendsPanel.CLOSE) { onClose(); return true; }
-        if (action == FriendsPanel.SEND) { return choose(FriendsPanel.SEND); }
+        if (action == FriendsPanel.SEND) { panel.send(input.getValue()); return true; }
         if (action >= 0) {
             panel.saveDraft(input.getValue()); panel.select(action); input.setValue(panel.draft());
             setInitialFocus(input); return true;
