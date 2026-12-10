@@ -461,6 +461,8 @@ def install_safe_stubs(verbose=False):
         return []
 
     ft.FilePicker.pick_files = _async_noop
+    from cubeon import winwindow
+    winwindow.pick_files = lambda **kwargs: []
     if hasattr(ft.FilePicker, "save_file"):
         ft.FilePicker.save_file = _async_noop
     if hasattr(ft.FilePicker, "get_directory_path"):

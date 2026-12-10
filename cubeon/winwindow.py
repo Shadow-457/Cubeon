@@ -1,4 +1,4 @@
-"""Windows: make the flet client's window actually visible.
+"""Windows: find and interact with the launcher's native window.
 
 The launcher's window process is started HIDDEN on purpose
 (`ft.run(..., view=ft.AppView.FLET_APP_HIDDEN)` -> flet_desktop sets
@@ -21,18 +21,19 @@ java), locates its top-level window and calls ShowWindow() - the one reveal
 that does not depend on the client processing anything. It logs what it found
 either way, so the next report of "no window" comes with evidence.
 
-Windows-only by construction: with no user32 (i.e. anywhere else) every entry
-point degrades to a no-op, so callers never need a platform guard. It BLOCKS
+The visibility backstop is a no-op without user32, so its callers never need
+a platform guard. It BLOCKS
 for up to `timeout` seconds - always call it from a worker thread, never from
 flet's event loop (see main.py's `_backstop_window_visible`).
 """
 import logging
 import os
 import time
+from pathlib import PureWindowsPath
 
 log = logging.getLogger("cubeon.winwindow")
 
-__all__ = ["client_pids", "Win32Windows", "ensure_client_window_visible"]
+__all__ = ["client_pids", "Win32Windows", "ensure_client_window_visible", "pick_files"]
 
 # A real launcher window is at least this big. Flutter's engine also owns
 # tiny hidden helper windows; showing one of those would do nothing useful.
@@ -151,6 +152,57 @@ class Win32Windows:
         """Show a hidden window, restoring it first if it is minimized."""
         flag = self.SW_RESTORE if self._user32.IsIconic(hwnd) else self.SW_SHOW
         self._user32.ShowWindow(hwnd, flag)
+
+
+def pick_files(*, title: str, extensions: list[str]) -> list[str]:
+    """Open Windows' multi-file chooser on a worker, owned by our Flet window."""
+    import ctypes
+    from ctypes import wintypes as win
+
+    class OpenFileNameW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", win.DWORD), ("hwndOwner", win.HWND),
+            ("hInstance", win.HINSTANCE), ("lpstrFilter", win.LPCWSTR),
+            ("lpstrCustomFilter", win.LPWSTR), ("nMaxCustFilter", win.DWORD),
+            ("nFilterIndex", win.DWORD), ("lpstrFile", win.LPWSTR),
+            ("nMaxFile", win.DWORD), ("lpstrFileTitle", win.LPWSTR),
+            ("nMaxFileTitle", win.DWORD), ("lpstrInitialDir", win.LPCWSTR),
+            ("lpstrTitle", win.LPCWSTR), ("Flags", win.DWORD),
+            ("nFileOffset", win.WORD), ("nFileExtension", win.WORD),
+            ("lpstrDefExt", win.LPCWSTR), ("lCustData", win.LPARAM),
+            ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", win.LPCWSTR),
+            ("pvReserved", ctypes.c_void_p), ("dwReserved", win.DWORD), ("FlagsEx", win.DWORD),
+        ]
+
+    windows = Win32Windows()
+    owner = next((hwnd for hwnd in windows.handles_of(client_pids()) if windows.is_visible(hwnd)), None)
+    patterns = ";".join(f"*.{ext}" for ext in extensions)
+    paths = ctypes.create_unicode_buffer(128 * 1024)
+    flags = (
+        0x00080000  # OFN_EXPLORER, returns NUL-separated names for multi-select
+        | 0x00000200  # OFN_ALLOWMULTISELECT
+        | 0x00001000  # OFN_FILEMUSTEXIST
+        | 0x00000800  # OFN_PATHMUSTEXIST
+        | 0x00000008  # OFN_NOCHANGEDIR
+        | 0x00000004  # OFN_HIDEREADONLY
+    )
+    request = OpenFileNameW(
+        lStructSize=ctypes.sizeof(OpenFileNameW), hwndOwner=owner,
+        lpstrFilter=f"Supported files ({patterns})\0{patterns}\0\0", nFilterIndex=1,
+        lpstrFile=ctypes.cast(paths, win.LPWSTR), nMaxFile=len(paths), lpstrTitle=title, Flags=flags,
+    )
+    dialog = ctypes.WinDLL("comdlg32")
+    dialog.GetOpenFileNameW.argtypes = [ctypes.POINTER(OpenFileNameW)]
+    dialog.GetOpenFileNameW.restype = win.BOOL
+    dialog.CommDlgExtendedError.argtypes = []
+    dialog.CommDlgExtendedError.restype = win.DWORD
+    if not dialog.GetOpenFileNameW(ctypes.byref(request)):
+        if error := dialog.CommDlgExtendedError():
+            raise OSError(f"Windows file chooser error 0x{error:04X}")
+        return []
+
+    first, *names = paths[:].split("\0\0", 1)[0].split("\0")
+    return [str(PureWindowsPath(first, name)) for name in names] if names else [first]
 
 
 def ensure_client_window_visible(assets_dir=None, timeout: float = 10.0,

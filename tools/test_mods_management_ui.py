@@ -582,6 +582,40 @@ class ManagementUI(unittest.TestCase):
         self.assertEqual(status.value, 'current surface')
         self.assertFalse(env(self.fns['handle_local_mod_files'])['local_install_busy'])
 
+    def test_windows_import_button_reports_failure_and_can_retry(self):
+        view = self.refresh.__self__
+        button = view.local_install_btn
+        jar_paths = [r'C:\Mods\資料.jar', r'C:\Mods\Another Mod.jar']
+        with patch.object(ui_mods, 'platform', 'win32'), \
+                patch.object(ui_mods.winwindow, 'pick_files', side_effect=[OSError('native error'), [], jar_paths]) as pick, \
+                patch('cubeon.local_mods.review_files', return_value={'entries': []}) as review, \
+                patch('ui.local_mod_import.LocalModImport') as prompt:
+            button.on_click(None)
+            button.on_click(None)
+            self.assertTrue(button.disabled)
+            self.assertEqual(len(QueuedThread.jobs), 1)
+            with self.assertLogs('ui.mods_tab', level='WARNING'):
+                QueuedThread.jobs.pop()()
+            self.assertIn('native error', view.local_install_status.value)
+            self.assertTrue(view.local_install_status.visible)
+            self.assertFalse(button.disabled)
+
+            button.on_click(None)
+            QueuedThread.jobs.pop()()
+            self.assertFalse(view.local_install_status.visible)
+            self.assertFalse(button.disabled)
+
+            button.on_click(None)
+            QueuedThread.jobs.pop()()
+            self.assertTrue(button.disabled)
+            QueuedThread.jobs.pop()()
+            review.assert_called_once_with(jar_paths, '1.21.11', 'fabric', version_id='instance-A')
+            prompt.return_value.open.assert_called_once_with()
+            prompt.call_args.kwargs['closed']()
+            self.assertFalse(button.disabled)
+            self.assertEqual(pick.call_count, 3)
+            pick.assert_called_with(title='Choose mod JARs to import', extensions=['jar'])
+
     def test_browse_completion_does_not_start_duplicate_fetch(self):
         calls = []
         self.core.get_recommended_mods = lambda **kw: calls.append(kw) or []

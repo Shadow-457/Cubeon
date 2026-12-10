@@ -171,6 +171,12 @@ const blockFiles = await exportFiles([
 ]);
 const grass = model(blockFiles, 'block/grass_block');
 assert.equal(grass.parent, 'minecraft:block/block');
+const grassOverlay = grass.elements.find(element => element.faces.north?.texture === '#cubeon_overlay_north');
+assert.ok(grassOverlay.from[0] < 0 && grassOverlay.to[0] > 16, 'grass keeps its offset side overlay');
+for (const face of Object.values(grassOverlay.faces)) {
+  assert.deepEqual(face.uv, [0, 0, 16, 16], 'offset grass overlay samples within the sprite');
+  assert.equal(face.tintindex, 0);
+}
 assert.ok(grass.elements.some(element => element.faces.down?.texture === '#cubeon_relief_grass_block_top_mirror_0'
   && element.from[1] === -1));
 assert.ok(grass.elements.some(element => element.faces.up?.texture === '#cubeon_relief_grass_block_top_0'

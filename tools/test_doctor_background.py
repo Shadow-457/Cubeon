@@ -47,6 +47,7 @@ class BackgroundDoctorTests(unittest.TestCase):
         view.refresh_mods_list = lambda **kw: None
         patch.object(mods_tab, 'check_content', side_effect=check).start()
         patch.object(mods_tab, 'show_content_issues', side_effect=lambda *a, **kw: popups.append((a, kw))).start()
+        notify = patch.object(mods_tab.toast, 'show').start()
         patch.object(mods_tab.threading, 'Thread', Worker).start()
         patch.object(thread_safe_ui, 'refresh', lambda c: None).start()
         view.auto_check()
@@ -66,13 +67,23 @@ class BackgroundDoctorTests(unittest.TestCase):
         self.assertEqual(calls[-1][1], {})
         self.assertEqual(len(popups), 2)
         self.assertFalse(view.check_repair_btn.disabled)
+        notify.assert_not_called()
         mods_tab.check_content.side_effect = lambda *a, **kw: {'fixed':[], 'unfixed':[], 'elapsed':.005}
         view.run_mod_repair()
         jobs.pop()()
         self.assertEqual(statuses[-1], ('Compatible · 5 ms',))
+        notify.assert_called_once_with(view.page, 'No compatibility issues found.',
+                                       title='Compatibility check', kind='ok')
         state['running_version'] = 'instance'
         view.run_mod_repair()
         self.assertFalse(jobs)
+        self.assertEqual(notify.call_args.kwargs['kind'], 'warning')
+
+        state['running_version'] = None
+        state['mod_loader'] = 'vanilla'
+        view.run_mod_repair()
+        self.assertFalse(jobs)
+        self.assertIn('modded instance', notify.call_args.args[1])
 
     def test_named_results_are_visible_inline(self):
         # Run the actual UI mutation method, rather than just checking tooltip

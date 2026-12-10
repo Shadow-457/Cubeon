@@ -1426,15 +1426,13 @@ check("mod delete re-renders the browse page",
       "on_delete must refresh the browse view like on_delete_content does")
 
 # --- local 'Install from file' must not run on the UI thread --------------------
-# install_local_mod/_content is real disk work (global-store copy, meta write,
-# for packs a full zip verify) and run_mod_repair does network checks. It used
-# to run inline in the FilePicker result handler.
+# Store writes and pack validation used to run inline in the picker result handler.
 _local_src = _fn_src(_mods_src, "handle_local_mod_files")
 check("local install runs on a worker thread",
       "threading.Thread" in _local_src and "cubeon-local-mod-install" in _mods_src,
       "handle_local_mod_files must not block the UI thread")
 check("local install parks its button",
-      "local_install_btn.disabled = True" in _local_src
+      "local_install_btn.disabled = self.local_install_busy or not self._can_install(verify=False)" in _local_src
       and "self.local_install_btn.disabled = not self._can_install(verify=False)" in _local_src,
       "the Install-from-file button must be parked while installing")
 check("local install repaints via control refresh, not page.update",

@@ -15,11 +15,14 @@ import weakref
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import PureWindowsPath
+from sys import platform
+from types import SimpleNamespace
 
 import flet as ft
 
 import launcher_core as core
-from cubeon import cubeonfriends, dialogs, i18n, mod_catalogue, net, rust_engine, scrolling, status_text, storage, thread_safe_ui
+from cubeon import cubeonfriends, dialogs, i18n, mod_catalogue, net, rust_engine, scrolling, status_text, storage, thread_safe_ui, winwindow
 from cubeon import eta as cubeon_eta
 from cubeon import icons as _icons
 from cubeon import instances as instance_info
@@ -37,6 +40,7 @@ from cubeon.theme import (
     RADIUS, ROW_HOVER, TEXT_FAINT, animated_switch, attach_hover,
     pixel_divider, quiet_chip,
 )
+from ui import toast
 from ui.chrome import PaneFade, SNAP, position_pane
 from ui.content_checks import show_content_issues
 from ui.content_states import empty_state
@@ -244,34 +248,7 @@ class ModsView:
         self.local_install_status = ft.Text("", size=12, color=self.TEXT_DIM, visible=False)
         self.local_install_label = ft.Text(i18n.t('Import mods'), color=self.TEXT_DIM, size=12, weight=ft.FontWeight.W_600)
 
-        self.local_mod_file_picker = ft.FilePicker()
-        self.local_mod_file_picker.on_result = self.on_local_mod_picked
-
-        # Same version-spanning registration dance used for the profile
-        # picture / skin FilePickers in main.py and skin_tab.py - newer Flet
-        # self-registers Services, older Flet needs the explicit overlay append.
-        _lmf_registered = False
-        _lmf_services_list = getattr(self.page, "_services", None)
-        _lmf_already_registered = (
-            _lmf_services_list is not None
-            and hasattr(_lmf_services_list, "_services")
-            and self.local_mod_file_picker in _lmf_services_list._services
-        )
-        _lmf_register_fn = getattr(self.page, "register_service", None)
-        if _lmf_already_registered:
-            _lmf_registered = True
-        elif callable(_lmf_register_fn):
-            try:
-                _lmf_register_fn(self.local_mod_file_picker)
-                _lmf_registered = True
-            except Exception:
-                _lmf_registered = False
-        if not _lmf_registered:
-            try:
-                if self.local_mod_file_picker not in self.page.overlay:
-                    self.page.overlay.append(self.local_mod_file_picker)
-            except Exception:
-                pass
+        self.local_mod_file_picker = None
 
     def _build_browse_controls(self):
         """Create the retained search grid, provider sessions and detail host."""
@@ -410,7 +387,7 @@ class ModsView:
                 [
                     ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, color=self.TEXT_DIM, size=14),
                     ft.Text(
-                        "Mods need Fabric, Quilt, Forge, or NeoForge. Choose a loader on Play.",
+                        i18n.t("Select or create a modded instance on Play to use mods."),
                         size=12, color=self.TEXT_DIM,
                     ),
                 ],
@@ -1232,6 +1209,9 @@ class ModsView:
             thread_safe_ui.refresh(self.repair_status)
             thread_safe_ui.refresh(self.repair_details)
 
+    def _notify_check(self, message, *, kind="info"):
+        toast.show(self.page, i18n.t(message), title=i18n.t("Compatibility check"), kind=kind)
+
     def _repair_sections(self):
         return ["mods"] if self._is_mod() else ["shaders" if self._ct() == "shader" else "resourcepacks"]
 
@@ -1298,9 +1278,13 @@ class ModsView:
             if not after_change and any(self.state.get(key) for key in (
                     "running_version", "installing_version", "launching_version", "fixing_mods")):
                 if explicit:
-                    self._set_repair_status("Close the game and finish installs before checking")
+                    self._notify_check("Close the game and finish installs before checking", kind="warning")
                 return False
-            if self._checking_target is not None or self._mod_rows_changing(target):
+            if self._checking_target is not None:
+                return False
+            if self._mod_rows_changing(target):
+                if explicit:
+                    self._notify_check("Wait for the current mod change, then check again.")
                 return False
             self._checking_target = target
             self._set_check_button_busy(True)
@@ -1338,11 +1322,17 @@ class ModsView:
                         label = ("Mod files checked · loader checks on Play" if report.get("loader_managed") else
                                  "Mods checked · runtime checked on Play" if report.get("runtime_unverified") else "Compatible")
                         self._remember_check_status(target, (f"{label} · {report.get('elapsed', 0) * 1000:.0f} ms",))
+                        if explicit and self._check_is_visible(target) and self.active_view['value'] == 'installed':
+                            message = "No compatibility issues found." if label == "Compatible" else label
+                            self._notify_check(message, kind="ok")
             except Exception as error:
                 logging.getLogger(__name__).warning("background content check failed", exc_info=True)
                 with thread_safe_ui.TREE_LOCK:
                     if target not in self._pending_mod_checks and not self._mod_rows_changing(target):
-                        self._remember_check_status(target, (f"Could not complete this check: {error}",), checked=False)
+                        message = f"Could not complete this check: {error}"
+                        self._remember_check_status(target, (message,), checked=False)
+                        if explicit and self._check_is_visible(target) and self.active_view['value'] == 'installed':
+                            self._notify_check(message, kind="error")
             finally:
                 with thread_safe_ui.TREE_LOCK:
                     self._checking_target = None
@@ -1355,23 +1345,27 @@ class ModsView:
             with thread_safe_ui.TREE_LOCK:
                 self._checking_target = None
                 self._set_check_button_busy(False)
-                self._remember_check_status(target, (f"Could not start this check: {error}",), checked=False)
+                message = f"Could not start this check: {error}"
+                self._remember_check_status(target, (message,), checked=False)
+                if explicit:
+                    self._notify_check(message, kind="error")
                 if not after_change:
                     self._start_pending_mod_check()
             return False
         return True
 
     def run_mod_repair(self, e=None):
+        ft.context.disable_auto_update()
         if self._is_rust():
             return
         mc = self.state.get("selected_mc_version")
         loader = self.state.get("mod_loader") or "vanilla"
         version_id = self.version_dropdown.value
         if not mc or not version_id:
-            self._set_repair_status("Pick an instance first")
+            self._notify_check("Select an instance on Play first.")
             return
-        if self._is_mod() and loader == "vanilla":
-            self._set_repair_status("Vanilla runs resource packs, not mods")
+        if self._is_mod() and not self._can_install():
+            self._notify_check("Select or create a modded instance on Play to check mods.")
             return
         self._start_repair(mc, loader, version_id, self._repair_sections(), explicit=True)
 
@@ -1677,37 +1671,29 @@ class ModsView:
                                      loader=self.loader_for_content())
 
     def handle_local_mod_files(self, files):
-        if not files:
+        with thread_safe_ui.TREE_LOCK:
+            if self.local_install_busy:
+                return
+            target = self.picker_target or self._installed_target()
             self.picker_target = None
-            self.local_install_btn.disabled = not self._can_install(verify=False)
-            thread_safe_ui.refresh(self.local_install_btn)
-            return
-        if self.local_install_busy:
-            return
-        target = self.picker_target or self._installed_target()
-        self.picker_target = None
-        if target != self._installed_target():
-            self.local_install_status.value = 'The selected instance changed. Choose the file again.'
-            self.local_install_status.visible = True
-            self.local_install_btn.disabled = not self._can_install(verify=False)
+            if not files:
+                self.local_install_status.value = ""
+                self.local_install_status.visible = False
+            elif target != self._installed_target():
+                self.local_install_status.value = 'The selected instance changed. Choose the files again.'
+                self.local_install_status.visible = True
+            elif not self._can_install():
+                self.local_install_status.value = "Select or create a modded instance on Play first."
+                self.local_install_status.visible = True
+            else:
+                self.local_install_busy = True
+                self.local_install_status.value = "Checking selected mods…" if target[0] == 'mod' else "Installing selected files…"
+                self.local_install_status.visible = True
+            self.local_install_btn.disabled = self.local_install_busy or not self._can_install(verify=False)
             thread_safe_ui.refresh(self.local_install_status)
             thread_safe_ui.refresh(self.local_install_btn)
-            return
-        if not self._can_install():
-            self.local_install_status.value = "Choose a compatible mod loader on the Play tab first. Texture packs work in vanilla."
-            self.local_install_status.visible = True
-            self.local_install_btn.disabled = True
-            thread_safe_ui.refresh(self.local_install_status)
-            thread_safe_ui.refresh(self.local_install_btn)
-            return
-        self.local_install_busy = True
-        self.local_install_status.value = "Checking selected mods…" if target[0] == 'mod' else "Installing selected files…"
-        self.local_install_status.visible = True
-        thread_safe_ui.refresh(self.local_install_status)
-        # Park the trigger so a double-pick can't run two installs into the
-        # same profile; the worker below restores it.
-        self.local_install_btn.disabled = True
-        thread_safe_ui.refresh(self.local_install_btn)
+            if not self.local_install_busy:
+                return
 
         if target[0] == 'mod' and not rust_engine.is_instance(target[3]):
             def release_import():
@@ -1723,6 +1709,7 @@ class ModsView:
                         count = sum(result['status'] == 'imported' for result in results)
                         failed = sum(result['status'] == 'failed' for result in results)
                         self.local_install_status.value = f'{count} mods imported' + (f' · {failed} failed' if failed else '')
+                        self.local_install_status.visible = True
                         thread_safe_ui.refresh(self.local_install_status)
 
             def review_worker():
@@ -1745,20 +1732,19 @@ class ModsView:
                     with thread_safe_ui.TREE_LOCK:
                         if target == self._installed_target():
                             self.local_install_status.value = f"Couldn't check the selected files: {error}"
+                            self.local_install_status.visible = True
                             thread_safe_ui.refresh(self.local_install_status)
                     release_import()
             try:
                 threading.Thread(target=review_worker, daemon=True, name='cubeon-local-mod-install').start()
             except Exception as error:
-                self.local_install_status.value = f"Couldn't start importing: {error}"
-                thread_safe_ui.refresh(self.local_install_status)
-                release_import()
+                with thread_safe_ui.TREE_LOCK:
+                    self.local_install_status.value = f"Couldn't start importing: {error}"
+                    thread_safe_ui.refresh(self.local_install_status)
+                    release_import()
             return
 
-        # The install is real disk work (global-store copy/link, sidecar meta;
-        # for packs a full copy + pack.mcmeta verify/fix) and run_mod_repair
-        # even does network checks - none of it belongs on the UI thread
-        # (same treatment the cosmetics uploads got).
+        # Store writes and pack validation stay on the install worker.
         def worker():
             message = None
             try:
@@ -1804,11 +1790,12 @@ class ModsView:
         try:
             threading.Thread(target=worker, daemon=True, name="cubeon-local-mod-install").start()
         except Exception as error:
-            self.local_install_busy = False
-            self.local_install_status.value = f"Couldn't start installation: {error}"
-            self.local_install_btn.disabled = not self._can_install(verify=False)
-            thread_safe_ui.refresh(self.local_install_status)
-            thread_safe_ui.refresh(self.local_install_btn)
+            with thread_safe_ui.TREE_LOCK:
+                self.local_install_busy = False
+                self.local_install_status.value = f"Couldn't start installation: {error}"
+                self.local_install_btn.disabled = not self._can_install(verify=False)
+                thread_safe_ui.refresh(self.local_install_status)
+                thread_safe_ui.refresh(self.local_install_btn)
 
     def on_local_mod_picked(self, e):
         # Old-Flet path: pick_files() ran synchronously and the result
@@ -1819,39 +1806,68 @@ class ModsView:
         self.handle_local_mod_files(e.files)
 
     def open_local_mod_picker(self, e):
-        if self.local_install_busy or self.picker_target is not None:
-            return
-        if not self._can_install():
-            self.local_install_status.value = "Mods and shaders need a compatible mod loader. Choose one on the Play tab."
+        ft.context.disable_auto_update()
+        with thread_safe_ui.TREE_LOCK:
+            if self.local_install_busy or self.picker_target is not None:
+                return
+            target = self._installed_target()
+        if not target[1] or not target[3]:
+            blocked = "Select an instance on Play first."
+        elif not self._can_install():
+            blocked = "Select or create a modded instance on Play first."
+        else:
+            blocked = None
+        with thread_safe_ui.TREE_LOCK:
+            if self.local_install_busy or self.picker_target is not None or target != self._installed_target():
+                return
+            self.local_install_status.value = i18n.t(blocked or "Opening the file chooser…")
             self.local_install_status.visible = True
             thread_safe_ui.refresh(self.local_install_status)
-            return
-        if self._is_mod():
-            # Vanilla can't load mods: refuse here instead of letting the
-            # install land in a profile the game never reads. (install_local_
-            # mod enforces the same rule at the core layer as a backstop.)
-            if not self._is_rust() and self.state["mod_loader"] == "vanilla":
-                self.local_install_status.value = (
-                    "Vanilla can't load mods - switch the loader on the "
-                    "Play tab first.")
-                self.local_install_status.visible = True
-                thread_safe_ui.refresh(self.local_install_status)
+            if blocked:
                 return
-            exts, title = (["hmod"], "Choose Rust content mods to import") if self._is_rust() else (["jar"], "Choose mod JARs to import")
-        else:
-            exts, title = ["zip"], f"Choose a {self._type_label()} .zip"
-        self.picker_target = self._installed_target()
-        self.local_install_btn.disabled = True
-        thread_safe_ui.refresh(self.local_install_btn)
+            if self._is_mod():
+                exts, title = (["hmod"], "Choose Rust content mods to import") if self._is_rust() else (["jar"], "Choose mod JARs to import")
+            else:
+                exts, title = ["zip"], f"Choose a {self._type_label()} .zip"
+            self.picker_target = target
+            self.local_install_btn.disabled = True
+            thread_safe_ui.refresh(self.local_install_btn)
+
         def picker_failed(error):
+            logging.getLogger(__name__).warning("local content chooser failed", exc_info=error)
             with thread_safe_ui.TREE_LOCK:
                 self.picker_target = None
                 self.local_install_btn.disabled = not self._can_install(verify=False)
-                self.local_install_status.value = f"Couldn't open the file chooser: {error}"
-                self.local_install_status.visible = True
+                self.local_install_status.value = (f"Couldn't open the file chooser: {error}"
+                                                   if target == self._installed_target() else "")
+                self.local_install_status.visible = bool(self.local_install_status.value)
                 thread_safe_ui.refresh(self.local_install_status)
                 thread_safe_ui.refresh(self.local_install_btn)
+
+        def pick_on_windows():
+            try:
+                paths = winwindow.pick_files(title=title, extensions=exts)
+                files = [SimpleNamespace(path=path, name=PureWindowsPath(path).name) for path in paths]
+            except Exception as error:
+                picker_failed(error)
+            else:
+                self.handle_local_mod_files(files)
+
         try:
+            if platform == "win32":
+                threading.Thread(target=pick_on_windows, daemon=True, name="cubeon-local-file-picker").start()
+                return
+            if self.local_mod_file_picker is None:
+                picker = ft.FilePicker()
+                services = getattr(self.page, "_services", None)
+                if picker not in getattr(services, "_services", ()):
+                    register = getattr(services, "register_service", None) or getattr(self.page, "register_service", None)
+                    if callable(register):
+                        register(picker)
+                    else:
+                        self.page.overlay.append(picker)
+                picker.on_result = self.on_local_mod_picked
+                self.local_mod_file_picker = picker
             core.run_file_picker(
                 self.page, self.local_mod_file_picker,
                 on_files=self.handle_local_mod_files, on_error=picker_failed,
@@ -1957,8 +1973,12 @@ class ModsView:
         thread_safe_ui.refresh(self.client_preference_row)
 
     def _sync_content_notices(self):
+        version = self.version_dropdown.value
+        needs_mod_loader = (self._is_mod() and not self._is_rust()
+                            and (self.state.get('mod_loader') not in MOD_CAPABLE_LOADERS
+                                 or (version in self.instance_loaders and not self._can_install(verify=False))))
         for notice, visible in (
-            (self.vanilla_mods_notice, self._is_mod() and not self._is_rust() and self.state.get('mod_loader') == 'vanilla'),
+            (self.vanilla_mods_notice, needs_mod_loader),
             (self.shader_notice, self._ct() == 'shader' and not self._is_rust() and not self.shader_requirement_installed()),
         ):
             if notice.visible != visible:
@@ -1976,7 +1996,7 @@ class ModsView:
         disabled = self.local_install_busy or self.picker_target is not None or not allowed
         tooltip = None if allowed else hover_hint(
             'This Rust beta supports Horizon content mods.' if self._is_rust()
-            else 'Choose a mod loader on the Play tab first.')
+            else 'Select or create a modded instance on Play.')
         if (self.local_install_btn.disabled, self.local_install_btn.tooltip) != (disabled, tooltip):
             self.local_install_btn.disabled, self.local_install_btn.tooltip = disabled, tooltip
             thread_safe_ui.refresh(self.local_install_btn)
@@ -1994,7 +2014,7 @@ class ModsView:
                                             else 'Search installed shaders...')
         self.header_title.value = dict(self.CONTENT_TABS)[self._ct()]
         if self._is_mod():
-            self.header_subtitle.value = "Choose a mod loader on Play to install mods." if not self._can_install(verify=False) else ''
+            self.header_subtitle.value = "Select or create a modded instance on Play to use mods." if not self._can_install(verify=False) else ''
             self.mod_search_field.hint_text = ("Search Horizon mods..." if self._is_rust()
                                                else "Search or paste a link...")
         elif self._ct() == "resourcepack":

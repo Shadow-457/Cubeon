@@ -414,7 +414,8 @@
         overlays.forEach(function (item) {
           var key = 'cubeon_overlay_' + item.direction;
           modelJson.textures[key] = textureReference(item.source, namespace);
-          overlayFaces[item.direction] = {texture: '#' + key, tintindex: 0};
+          // The offset avoids z-fighting, but UVs derived from it leave the sprite.
+          overlayFaces[item.direction] = {texture: '#' + key, uv: [0, 0, 16, 16], tintindex: 0};
         });
         modelJson.elements.push({from: [inset - 0.01, 0, inset - 0.01], to: [16 - inset + 0.01, top, 16 - inset + 0.01], faces: overlayFaces});
       }
