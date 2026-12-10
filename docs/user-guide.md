@@ -337,15 +337,18 @@ You can cancel the copy from the same Settings page.
   Import or drop a cape image, rotate the player to preview it, then choose
   **CONFIRM** to save and update it immediately. GIF, APNG and animated WebP
   imports keep their frames, transparency, timing and loops in-game. Still and
-  animated cape sheets keep their resolution up to **1024×512** using the
-  2:1 Minecraft layout with a power-of-two width. Other artwork fits the cape
-  panel automatically. Uploads accept up to 8 MB and 500 frames, with up to 32
-  frames at 1024×512. Animation requires the updated Fabric Cubeon Client.
-  Older clients display the first frame through CustomSkinLoader. Keep Cubeon
-  open while playing.
-  Cape pages stay loaded when switching tabs. Built-in and custom cape
-  choices and No Cape affect your own screen; friends still see the shared
-  Cubeon cape, as with the launcher's Cape pane.
+  animated cape sheets use the 2:1 Minecraft layout at up to **1024×512**.
+  Flat animations fit the outer face and use solid black on the back and edges.
+  Selecting an older upload with duplicated faces and empty edges applies the
+  black backing. Still artwork fits both faces. The importer picks a lower
+  resolution for longer animations to stay within its pixel
+  budget. Uploads accept up to 8 MB and 500 frames, with up to 32 frames at
+  1024×512. Reimport an older upload from its original file to recover detail.
+  Animation requires the Fabric Cubeon Client. Older clients display the
+  first frame through CustomSkinLoader. Keep Cubeon open while playing.
+  Other Cubeon players receive one still at up to **128×64**, taken from
+  the first frame with visible artwork. **No Cape** hides the cape locally.
+  Selecting **Cubeon Cape** restores the default for everyone.
 - **Skin arms:** each uploaded skin has an **Auto / Alex / Steve** control.
   Auto detects normal skin sheets; choose **Alex · 3 px** for a slim skin
   whose editor filled its unused pixels, or **Steve · 4 px** for wide arms.
@@ -735,8 +738,9 @@ instance, click **Folder** on Play, and open `saves/` (or `minecraft/saves/`). A
 played may not have any world saves yet.
 
 **Open Mods Folder** opens the folder Minecraft reads: add a compatible JAR to
-install it, or remove it to uninstall it. Deleting an instance retains its game
-folder under `backups/deleted-instances/` for recovery.
+install it, or remove it to uninstall it. Deleting a registered instance clears
+its entry even if the version files or metadata are damaged. Its game folder
+goes under `backups/deleted-instances/` for recovery when the folder exists.
 
 The **Organize Minecraft files** prompt migrates old global content, removes old
 content folders from the main directory and combines shared version files under

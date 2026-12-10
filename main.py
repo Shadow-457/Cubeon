@@ -4272,6 +4272,8 @@ async def main(page: ft.Page):
         # Startup reuses its just-read snapshot. Later refreshes read current disk state.
         installed = (core.get_installed_versions() if _installed_versions is None
                      else _installed_versions)
+        if _installed_versions is not None and any(v["id"] in _deleted_versions for v in installed):
+            installed = core.get_installed_versions()
         state["installed"] = {v["id"] for v in installed}
         state["installed_meta"] = {v["id"]: v for v in installed}
         _refresh_pack_index()  # keep the version+loader -> pack-name map current
@@ -5842,7 +5844,7 @@ async def main(page: ft.Page):
             # Delete the vanilla base first; if THAT fails for a real reason,
             # its loader installs are left intact too (nothing half-cascaded).
             try:
-                core.delete_version(vid)
+                core.delete_version(vid, allow_damaged=True)
             except ValueError as ve:
                 # "That version folder no longer exists" means the folder is
                 # already gone (a previous delete half-finished, or the user
@@ -5866,7 +5868,7 @@ async def main(page: ft.Page):
                             "cascade: keeping %s (in use)", dep)
                         continue
                     try:
-                        core.delete_version(dep)
+                        core.delete_version(dep, allow_damaged=True)
                     except ValueError as ve:
                         if "no longer exists" not in str(ve):
                             logging.getLogger(__name__).warning(

@@ -96,7 +96,7 @@ python3 tools/test_faces.py
 python3 tools/test_cosmetic_renderers.py
 ```
 
-The cache test measures 80 profile requests sharing three KV reads. The peer
+The cache test measures 80 profile requests sharing four KV reads. The peer
 test drives two simulated hours: 24 refreshes instead of 120. These are fixture
 measurements, not production-account traffic claims. Deploy the skins Worker
 and distribute updated launcher/client binaries to apply both halves; old

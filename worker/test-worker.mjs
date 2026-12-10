@@ -378,6 +378,38 @@ check("slim model stored under 'slim'",
   body.textures.slim === skinIdFor(pngBytes(64, 64, 9)));
 await checkTexturesResolve("SlimGal", body.textures);
 
+// A cape-only upload uses the same cached PNG path as existing CSL profiles.
+const publicCape = readFileSync(join(PROJECT, "assets", "capes", "builtin", "builtin_royal_chevron.png"));
+const publicCapeId = sha(publicCape);
+const capeUpload = { uuid: UUID_U, cape: b64(publicCape) };
+check("cape upload requires authentication", (await post("/api/cape", capeUpload)).status === 401);
+check("cape upload checks the existing owner",
+  (await post("/api/cape", capeUpload, SECRET_B)).status === 403);
+check("cape upload cannot claim a fresh identity",
+  (await post("/api/cape", { ...capeUpload, uuid: randomUUID() }, SECRET_A)).status === 403);
+res = await post("/api/cape", capeUpload, SECRET_A);
+check("public cape is content-addressed", res.status === 200 && (await res.json()).id === publicCapeId);
+body = await (await get("/skins/RenamedUploader.json")).json();
+check("CSL profile serves the custom cape alongside the same skin",
+  body.textures.cape === publicCapeId && body.textures.slim === sha(skinA2));
+check("CSL receives byte-identical still PNG",
+  Buffer.from(await (await get(`/skins/textures/${body.textures.cape}`)).arrayBuffer()).equals(publicCape));
+let capeWrites = putCount;
+await post("/api/cape", capeUpload, SECRET_A);
+check("same cape refresh costs zero writes", putCount === capeWrites);
+check("caps public PNG resolution", (await post("/api/cape",
+  { ...capeUpload, cape: b64(pngBytes(1024, 512)) }, SECRET_A)).status === 400);
+check("public cape needs a complete static PNG", (await post("/api/cape",
+  { ...capeUpload, cape: b64(publicCape.subarray(0, 28)) }, SECRET_A)).status === 400);
+res = await post("/api/cape", { uuid: UUID_U, cape: null }, SECRET_A);
+body = await (await get("/skins/RenamedUploader.json")).json();
+check("clearing the public cape restores Cubeon's default",
+  res.status === 200 && (await res.json()).id === null
+  && body.textures.cape === capeSha && body.textures.slim === sha(skinA2));
+capeWrites = putCount;
+await post("/api/cape", { uuid: UUID_U, cape: null }, SECRET_A);
+check("same default choice costs zero writes", putCount === capeWrites);
+
 // --- upload rejections ---
 res = await post("/api/skin", { uuid: UUID_U, model: "default", skin: b64(pngBytes(32, 32, 1)) }, SECRET_A);
 check("wrong dimensions -> 400 bad_skin", res.status === 400 && (await res.json()).error === "bad_skin");

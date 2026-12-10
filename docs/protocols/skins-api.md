@@ -39,6 +39,7 @@ Re-run step 3 after any change to `cubeon-skins.js`, including after
 |-------|------|--------------|
 | `POST /api/heartbeat` | `Authorization: Bearer <secret_token>` | claim/verify a UUID, repoint `<username>` at it |
 | `POST /api/skin` | `Authorization: Bearer <secret_token>` | publish a skin sheet against the caller's UUID |
+| `POST /api/cape` | `Authorization: Bearer <secret_token>` | publish a small still cape against the caller's existing UUID |
 | `GET /skins/<name>.json` | none | CustomSkinAPI lookup for CSL: name → UUID → texture ids |
 | `GET /skins/textures/<id>` | none | the PNG CSL fetches for one content id (`root + "textures/" + <id>`) |
 | `GET /textures/<id>` | none | the same PNG bytes, alias kept for hand-seeding / old records |
@@ -50,6 +51,7 @@ Re-run step 3 after any change to `cubeon-skins.js`, including after
 ```
 pointer:<lowercase-username> -> uuid                        (ephemeral name pointer)
 skin:<uuid>                  -> {"id":"<sha256>","model":"default"|"slim"}
+cape:<uuid>                  -> <sha256>                   (public cape PNG)
 owner:<uuid>                 -> sha256(secret_token)        (TOFU ownership lock)
 texture:<sha256>             -> base64 PNG
 report:<uuid>                -> pending moderation report   (self-expiring)
@@ -62,6 +64,16 @@ must be just the id - a URL makes CSL fetch `.../skins/textures/https://…` and
 silently drop the texture. (`skin:` records written by older builds stored an
 absolute `{"url": "<origin>/textures/<id>"}` instead; reads still accept that
 form and use the id from the last path segment.)
+
+The launcher prepares the public cape after a selection is saved. It sends
+`{uuid, cape}` with a base64 still PNG at 64×32 or 128×64. For animations it
+uses the first frame with visible artwork at that resolution. For flat
+animations the launcher checks the outer face for visible artwork and skips
+empty artwork frames. The Worker
+limits the upload to 36 KiB and accepts one static RGBA image. A `null` cape
+restores the bundled default. The cape slot keeps the existing bare content ID
+format, so compatible CSL clients fetch it through the same immutable PNG URL.
+The wearer's HD cape and animation are read from local files.
 
 ## Verify by Hand
 

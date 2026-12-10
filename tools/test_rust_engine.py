@@ -270,8 +270,13 @@ class RustEngineTests(unittest.TestCase):
 
     def test_preparer_failure_timeout_and_cancellation(self):
         self.assertEqual(rust._run([sys.executable, "-c", "raise SystemExit(7)"], allow_failure=True), 7)
-        with self.assertRaisesRegex(rust.RustEngineError, "failed"):
+        with self.assertRaisesRegex(rust.RustEngineError, "fixture error"):
             rust._run([sys.executable, "-c", "print('fixture error'); raise SystemExit(7)"])
+        output = ("print(" + repr(json.dumps({"message": "Imported client 26.3"})) + ")\n"
+                  "print(" + repr(json.dumps({"error": "A required input is missing"})) + ")\n"
+                  "raise SystemExit(1)")
+        with self.assertRaisesRegex(rust.RustEngineError, r"^Rust preparation failed: A required input is missing$"):
+            rust._run([sys.executable, "-c", output])
         with self.assertRaisesRegex(rust.RustEngineError, "timed out"):
             rust._run([sys.executable, "-c", "import time; time.sleep(10)"], timeout=0.15)
 

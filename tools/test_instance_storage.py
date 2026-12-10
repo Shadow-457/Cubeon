@@ -423,6 +423,31 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(sibling.is_dir())
         self.assertTrue((self.root / "backups" / "deleted-instances" / data["id"] / "saves" / "My world" / "level.dat").is_file())
 
+    def test_explicit_delete_clears_damaged_registered_instance(self):
+        ids, _ = self.legacy()
+        storage.migrate(storage.inventory())
+        self.restart()
+        victim = ids[0]
+        folder = storage.folder_for(victim)
+        world = next(folder.rglob("level.dat"))
+        content = world.read_bytes()
+        sibling = storage.folder_for(ids[1])
+        runtime = Path(versions.version_folder(victim))
+        (folder / "instance.json").write_text("{damaged")
+        with self.assertRaises(storage.InstanceMetadataError):
+            versions.delete_version(victim)
+        self.assertTrue(runtime.is_dir())
+        shutil.rmtree(runtime)
+        self.assertIn(victim, {entry["id"] for entry in versions.get_installed_versions()})
+
+        versions.delete_version(victim, allow_damaged=True)
+
+        self.assertNotIn(victim, storage.registry()["instances"])
+        self.assertNotIn(victim, {entry["id"] for entry in versions.get_installed_versions()})
+        recovery = self.root / "backups" / "deleted-instances" / folder.name
+        self.assertEqual((recovery / world.relative_to(folder)).read_bytes(), content)
+        self.assertTrue(sibling.is_dir())
+
     def test_local_import_before_first_launch_uses_same_directory(self):
         from cubeon import local_mods
         storage.initialize()

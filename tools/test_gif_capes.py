@@ -1,6 +1,7 @@
 """Animated cape import, timing, bounded decoding and local bridge regressions."""
 from pathlib import Path
 from contextlib import ExitStack
+import io
 import json
 import subprocess
 import sys
@@ -51,7 +52,7 @@ public final class GifCapeTest {
   check(twice.index(start+680_000_000L,start)==2,"Finite loop stops at its final frame");
   var bad=new HashMap<String,Object>(animation);bad.put("durations",List.of(0,100,200));invalid(bad);
   bad=new HashMap<>(animation);bad.put("count",501);invalid(bad);
-  bad=new HashMap<>(animation);bad.put("width",128);invalid(bad);
+  bad=new HashMap<>(animation);bad.put("width",256);invalid(bad);
   bad=new HashMap<>(animation);bad.put("loop",-1);invalid(bad);
   bad=new HashMap<>(animation);bad.put("count",3.5);invalid(bad);
   bad=new HashMap<>(animation);bad.put("width",1024);bad.put("height",512);
@@ -98,6 +99,7 @@ class GifCapes(unittest.TestCase):
         self.stack.enter_context(patch.object(capes, "CAPES_META_PATH", str(self.library / "capes.json")))
         self.stack.enter_context(patch.object(paths, "CAPES_DIR", str(self.library)))
         self.stack.enter_context(patch.object(paths, "game_dir_for", return_value=str(self.game)))
+        self.publish = self.stack.enter_context(patch("cubeon.skins._publish_skin_async"))
         self.cfg = {"username": "GifTester", "active_cape": None, "manage_skin_mod": True}
         self.state = {"running_version": "gif-fixture"}
         self.bridge = InGameCapes(self.cfg, self.state, threading.RLock())
@@ -120,16 +122,18 @@ class GifCapes(unittest.TestCase):
         manifest = capes.animation_info(entry["filename"])
         self.assertEqual((manifest["count"], manifest["durations"], manifest["loop"]), (3, [40, 100, 200], 0))
         with Image.open(path + ".frames.png") as atlas:
-            self.assertEqual(atlas.size, (64, 96))
-            self.assertEqual([atlas.getpixel((5, 5 + 32*i))[:3] for i in range(3)],
+            self.assertEqual(atlas.size, (128, 192))
+            self.assertEqual([atlas.getpixel((5, 5 + 64*i))[:3] for i in range(3)],
                              [(255, 0, 0), (0, 128, 0), (0, 0, 255)])
-            self.assertEqual(atlas.getpixel((40, 5))[3], 0)
+            self.assertEqual(atlas.getpixel((80, 5))[3], 0)
+            for x, y in ((25, 5), (0, 5), (23, 5), (5, 0), (25, 0)):
+                self.assertEqual(atlas.getpixel((x, y + 64)), (0, 0, 0, 255))
         with Image.open(path + ".gif") as exported:
             self.assertEqual(exported.n_frames, 3)
             self.assertEqual(exported.info["loop"], 0)
             exported.seek(1)
             self.assertEqual(exported.info["duration"], 100)
-            self.assertEqual(exported.convert("RGBA").getpixel((40, 5))[3], 0)
+            self.assertEqual(exported.convert("RGBA").getpixel((80, 5))[3], 0)
         preview = self.folder / "preview.gif"
         capes.render_cape_preview(entry["filename"], str(preview))
         with Image.open(preview) as image:
@@ -171,6 +175,49 @@ class GifCapes(unittest.TestCase):
         self.assertNotIn("animated", entry)
         with Image.open(capes.get_custom_cape_path(entry["filename"])) as image:
             self.assertEqual(image.size, (1024, 512))
+
+    def test_large_artwork_and_first_visible_public_frame(self):
+        size = (160, 256)
+        first = Image.new("RGBA", size)
+        second = Image.new("RGBA", size, "blue")
+        second.paste("red", (0, 0, 80, 256))
+        source = self.folder / "artwork.gif"
+        first.save(source, save_all=True, append_images=[second], duration=[40, 100],
+                   disposal=2, loop=0)
+        entry = capes.add_custom_cape(str(source), "Portrait animation")
+        filename = entry["filename"]
+        path = capes.get_custom_cape_path(filename)
+        with Image.open(path) as local:
+            self.assertEqual(local.size, (1024, 512))
+            self.assertIsNone(local.getchannel("A").crop((16, 16, 176, 272)).getbbox())
+            self.assertEqual(local.getpixel((193, 18)), (0, 0, 0, 255))
+        with Image.open(path + ".frames.png") as atlas:
+            self.assertEqual(atlas.getpixel((95, 532)), (255, 0, 0, 255))
+            self.assertEqual(atlas.getpixel((96, 532)), (0, 0, 255, 255))
+        with Image.open(io.BytesIO(capes.peer_cape_png(filename))) as peer:
+            self.assertEqual((peer.size, peer.n_frames), ((128, 64), 1))
+            self.assertEqual(peer.getpixel((4, 6)), (255, 0, 0, 255))
+            self.assertEqual(peer.getpixel((20, 6)), (0, 0, 255, 255))
+            self.assertEqual(peer.getpixel((30, 6)), (0, 0, 0, 255))
+        self.assertEqual(capes._frame_sheet_size(*size, 40), (512, 256))
+
+    def test_selected_legacy_flat_animation_replaces_duplicate_with_black(self):
+        frames = [capes._to_cape_sheet(Image.new("RGBA", (10, 16), color), (64, 32))
+                  for color in ("red", "green")]
+        with patch.object(capes, "_decode_cape", return_value=(frames, [40, 100], 0, False)):
+            entry = capes.add_custom_cape(str(self.gif()), "Legacy artwork")
+        filename = entry["filename"]
+        path = capes.get_custom_cape_path(filename)
+        manifest = Path(path + ".frames.json")
+        info = json.loads(manifest.read_text())
+        info.pop("layout")
+        manifest.write_text(json.dumps(info))
+        capes.set_active_cape(self.cfg, filename)
+        self.assertEqual(capes.animation_info(filename)["layout"], "black-back")
+        with Image.open(path + ".frames.png") as atlas:
+            self.assertEqual(atlas.getpixel((5, 37)), (0, 128, 0, 255))
+            self.assertEqual(atlas.getpixel((16, 37)), (0, 0, 0, 255))
+            self.assertEqual(atlas.getpixel((11, 37)), (0, 0, 0, 255))
 
     def test_apng_and_webp_keep_timing_and_translucent_frames(self):
         size = (512, 256)
@@ -286,6 +333,7 @@ class GifCapes(unittest.TestCase):
         with patch.object(capes, "save_config", side_effect=OSError("disk full")), self.assertRaises(OSError):
             capes.set_active_cape(self.cfg, entry["filename"])
         self.assertEqual(self.cfg, original)
+        self.publish.assert_not_called()
 
     def test_delete_cleans_animation_and_rejects_traversal(self):
         entry = self.imported()

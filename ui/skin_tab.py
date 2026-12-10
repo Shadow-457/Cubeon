@@ -938,9 +938,8 @@ class CapePane(LibraryPane):
 
     def tooltip(self):
         return ("Upload an image, GIF, APNG, or animated WebP up to 8 MB.\n"
-                "Cape sheets keep their resolution up to 1024×512.\n"
-                "Your custom cape replaces the shared Cubeon cape in-game; "
-                "friends still see the shared one on you for now.")
+                "Your cape plays in-game at up to 1024×512. "
+                "Other Cubeon players see a still of your cape at up to 128×64.")
 
     def entries(self): return core.list_capes()
     def _hidden(self): return bool(self.ctx.cfg.get("hide_cubeon_cape"))
@@ -994,9 +993,7 @@ class CapePane(LibraryPane):
         self.ctx.repaint_preview()
         self.sync_selection()
         self.grid.refresh()
-        # The shared cape is assigned server-side, so this only hides it locally.
-        self.status.set("Cape hidden on your screen. Friends still see "
-                        "your shared Cubeon cape.")
+        self.status.set("Cape hidden on your screen. Friends still see your public cape.")
 
 
 class StorePane(Pane):

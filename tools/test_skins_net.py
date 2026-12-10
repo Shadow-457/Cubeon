@@ -25,6 +25,7 @@ between them is invisible until a real player's skin silently doesn't show:
 """
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -697,6 +698,56 @@ reset_calls()
 skins._publish_skin(default_cfg)
 check("changing API base republishes the same image, not just the pointer",
       len(_calls) == 3 and any(c["url"] == skins._UPLOAD_URL for c in _calls))
+
+from cubeon import capes
+
+with (
+    tempfile.TemporaryDirectory() as folder,
+    patch.object(capes, "CAPES_DIR", folder),
+    patch.object(capes, "CAPES_META_PATH", os.path.join(folder, "capes.json")),
+):
+    source = os.path.join(folder, "animation.gif")
+    Image.new("RGBA", (160, 256), "red").save(source, save_all=True,
+        append_images=[Image.new("RGBA", (160, 256), "blue")], duration=100, loop=0)
+    cape = capes.add_custom_cape(source, "Sharing fixture")["filename"]
+    cfg = {"username": "CapeTester"}
+    clear_marker()
+    next_response(200, {"fresh_identity": True})
+    skins._publish_skin(cfg)
+    cfg["active_cape"] = cape
+    png = capes.peer_cape_png(cape)
+    digest = hashlib.sha256(png).hexdigest()
+    reset_calls()
+    next_response(200, {"ok": True, "id": digest})
+    skins._publish_skin(cfg)
+    check("cape choice publishes only the small still using the existing identity",
+          len(_calls) == 1 and _calls[0]["url"].endswith("/api/cape")
+          and _calls[0]["headers"]["Authorization"] == "Bearer " + stable_secret()
+          and _calls[0]["json"]["uuid"] == stable_uuid())
+    with Image.open(io.BytesIO(base64.b64decode(_calls[0]["json"]["cape"]))) as peer:
+        check("an HD animated cape shares one visible 128×64 PNG",
+              peer.format == "PNG" and peer.size == (128, 64) and peer.n_frames == 1
+              and peer.getpixel((7, 9)) == (255, 0, 0, 255))
+    reset_calls()
+    skins._publish_skin(cfg)
+    skins._publish_skin({**cfg, "active_cape": None, "hide_cubeon_cape": True})
+    check("an unchanged or locally hidden cape spends no network requests", not _calls)
+    next_response(200, {"ok": True, "id": None})
+    skins._publish_skin({**cfg, "active_cape": None})
+    check("selecting the default clears only the custom cape",
+          len(_calls) == 1 and _calls[0]["json"] == {"uuid": stable_uuid(), "cape": None})
+    reset_calls()
+    next_response(503)
+    skins._publish_skin(cfg)
+    state = skins._load_publish_state()
+    check("a failed cape acknowledgment leaves a durable retry marker",
+          state.get("cape_publish", {}).get("pending") is True)
+    reset_calls()
+    next_response(200, {"ok": True, "id": None})
+    with patch.object(skins.time, "time", return_value=state["retry_not_before"] + 1):
+        skins._publish_skin({**cfg, "active_cape": None})
+    check("default selection clears a cape whose upload acknowledgment was lost",
+          len(_calls) == 1 and _calls[0]["json"]["cape"] is None)
 
 import threading
 skins._publish_skin_async = _original_publish_async

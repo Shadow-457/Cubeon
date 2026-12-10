@@ -320,13 +320,11 @@ def get_installed_versions() -> list[dict]:
 
     result = _scan_installed_versions(versions_dir, active)
 
-    if key is not None:
-        # The scan normalizes odd folder names by copying a canonical
-        # json/jar into place, so fingerprint the folder again instead of
-        # caching a key that no longer describes what is on disk.
-        fresh = _versions_scan_key(versions_dir, active)
+    if key is not None and _versions_scan_key(versions_dir, active) == key:
+        # A concurrent delete or path normalization invalidates this snapshot.
+        # Never cache results against a newer layout than the one we scanned.
         with _scan_cache_lock:
-            _scan_cache = (fresh or key, result)
+            _scan_cache = (key, result)
     return _with_rust_entries([dict(v) for v in result])
 
 
@@ -564,7 +562,7 @@ def _scan_installed_versions(versions_dir: str, active: set[str]) -> list[dict]:
     return sorted(found.values(), key=_display_key)
 
 
-def delete_version(version_id: str) -> None:
+def delete_version(version_id: str, *, allow_damaged=False) -> None:
     """Deletes an installed version's folder (.minecraft/versions/<id>).
 
     This is an explicit, user-initiated action, so unlike the client.json
@@ -599,12 +597,15 @@ def delete_version(version_id: str) -> None:
     if any(rec.get("version") in affected for rec in running):
         raise ValueError("Can't delete a version while Minecraft is using it.")
 
-    if not os.path.isdir(target):
-        raise ValueError("That version folder no longer exists.")
-
     try:
+        if not os.path.isdir(target):
+            if allow_damaged and storage.archive_instance(version_id, allow_damaged=True):
+                return
+            raise ValueError("That version folder no longer exists.")
+        if not allow_damaged:
+            storage.manifest(version_id)
         shutil.rmtree(target)
-        storage.archive_instance(version_id)
+        storage.archive_instance(version_id, allow_damaged=allow_damaged)
     except OSError as ex:
         raise ValueError(f"Couldn't delete this version: {ex}") from ex
 

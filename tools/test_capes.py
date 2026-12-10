@@ -8,7 +8,7 @@ No network, no real .minecraft: HOME is pointed at a temp directory before
 cubeon imports (see _sandbox_home).
 
 Covers still-cape compatibility (GIF regressions are in test_gif_capes.py):
-  * any image becomes a valid cape sheet (auto-fit onto the 10x16 panel),
+  * any image becomes a valid cape sheet with resolution-matched faces,
   * set_active_cape / sync: LocalSkin/capes/<USERNAME>.png appears, is the
     fitted sheet, and the bundled default works offline with rename/hide/opt-out.
 """
@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image                                              # noqa: E402
 
 from cubeon import capes                                           # noqa: E402
+peer_publisher = patch("cubeon.skins._publish_skin_async").start()
 
 _checks = []
 
@@ -70,13 +71,11 @@ check("still PNG validates", ok, err)
 entry = capes.add_custom_cape(src, "test still")
 sheet_path = capes.get_custom_cape_path(entry["filename"])
 with Image.open(sheet_path) as im:
-    check("still image fitted to 64x32 cape sheet",
-          im.size == (64, 32), f"got {im.size}")
-    # The panel region (1,1)-(11,17) should hold our red; the rest is clear.
-    check("back panel painted", im.getpixel((5, 5))[:3] == (200, 30, 30),
-          f"got {im.getpixel((5, 5))}")
-    check("off-panel transparent", im.getpixel((40, 5))[3] == 0,
-          f"got {im.getpixel((40, 5))}")
+    check("40×40 art fits the higher resolution sheet",
+          im.size == (256, 128), f"got {im.size}")
+    check("both cape faces carry the artwork",
+          all(im.getpixel((x, 32)) == (200, 30, 30, 255) for x in (20, 64)))
+    check("off-panel transparent", im.getpixel((160, 20))[3] == 0)
 
 # JPEG input (wrong shape AND wrong format) must be accepted and fitted.
 jpg = Image.new("RGB", (300, 100), (10, 120, 220))
@@ -84,10 +83,8 @@ jb = io.BytesIO(); jpg.save(jb, "JPEG")
 src2 = _tmpfile(jb.getvalue(), ".jpg")
 entry2 = capes.add_custom_cape(src2, "wide jpg")
 with Image.open(capes.get_custom_cape_path(entry2["filename"])) as im:
-    check("JPEG accepted, fitted to 64x32", im.size == (64, 32), f"got {im.size}")
-    # 300x100 scales to 10x3, centered vertically on the 16-tall panel
-    # (rows ~7-9). JPEG is lossy, so compare with tolerance, not equality.
-    px = im.getpixel((5, 8))
+    check("JPEG accepted, fitted to 1024×512", im.size == (1024, 512), f"got {im.size}")
+    px = im.getpixel((80, 128))
     check("JPEG panel painted",
           all(abs(a - b) <= 12 for a, b in zip(px[:3], (10, 120, 220))),
           f"got {px}")
@@ -117,7 +114,8 @@ synced = os.path.join(capes.CSL_LOCAL_CAPES_DIR, "Tester.png")
 check("csl LocalSkin cape synced", os.path.isfile(synced), synced)
 with Image.open(synced) as im:
     check("synced cape is the fitted sheet",
-          im.getpixel((5, 5))[:3] == (200, 30, 30), f"got {im.getpixel((5, 5))}")
+          im.getpixel((20, 32))[:3] == (200, 30, 30), f"got {im.getpixel((20, 32))}")
+check("successful selection queues the public still", peer_publisher.call_args.args[0] is cfg)
 
 capes.set_active_cape(cfg, None)
 with open(capes._DEFAULT_CAPE_PATH, "rb") as f:
@@ -135,7 +133,9 @@ check("re-sync writes new sheet", os.path.isfile(synced2))
 #    Cubeon cape locally, and picking any cape again lifts the hide.
 # --------------------------------------------------------------------------
 cfg3 = {"username": "Tester"}
+before_hide = peer_publisher.call_count
 capes.set_hide_cubeon_cape(cfg3, True)
+check("None leaves the public cape alone", peer_publisher.call_count == before_hide)
 check("None sets hide_cubeon_cape", cfg3.get("hide_cubeon_cape") is True)
 check("None clears a custom cape", cfg3.get("active_cape") is None)
 check("None writes a LocalSkin cape", os.path.isfile(synced))
@@ -150,7 +150,7 @@ check("picking a custom cape lifts the hide",
       cfg4.get("hide_cubeon_cape") is False)
 with Image.open(synced) as im:
     check("picking a custom cape rewrites the LocalSkin cape",
-          im.getpixel((5, 5))[:3] == (200, 30, 30), f"got {im.getpixel((5, 5))}")
+          im.getpixel((20, 32))[:3] == (200, 30, 30), f"got {im.getpixel((20, 32))}")
 
 cfg5 = {"username": "Tester"}
 capes.set_hide_cubeon_cape(cfg5, True)
@@ -217,6 +217,7 @@ check("cape failed writes clean temporary files",
 
 # --------------------------------------------------------------------------
 fails = [n for n, ok, _ in _checks if not ok]
+patch.stopall()
 print()
 print(f"{len(_checks) - len(fails)}/{len(_checks)} passed")
 if fails:

@@ -591,6 +591,57 @@ def _publish_skin(cfg: dict) -> None:
         _publish_skin_serial(cfg)
 
 
+def _peer_cape_update(cfg, state, machine_uuid):
+    if not cfg.get("manage_skin_mod", True) or cfg.get("hide_cubeon_cape"):
+        return None
+    previous = state.get("cape_publish", {})
+    same_identity = (previous.get("uuid") == machine_uuid
+                     and previous.get("base") == csl.CUBEON_API_BASE)
+    filename = cfg.get("active_cape")
+    if not filename and not (same_identity and (previous.get("hash") or previous.get("pending"))):
+        return None
+    from .capes import peer_cape_png
+    try:
+        png = peer_cape_png(filename) if filename else None
+    except (OSError, ValueError, Image.DecompressionBombError):
+        logging.getLogger(__name__).warning("Could not prepare the public cape", exc_info=True)
+        return None
+    digest = hashlib.sha256(png).hexdigest() if png else None
+    if same_identity and not previous.get("pending") and previous.get("hash") == digest:
+        return None
+    return png, {"uuid": machine_uuid, "base": csl.CUBEON_API_BASE, "hash": digest}
+
+
+def _publish_peer_cape(update, state, headers):
+    png, record = update
+    # An upload can commit even if the response is lost. Keep enough state
+    # to retry it or clear that selection on the next sync.
+    state["cape_publish"] = {**record, "pending": True}
+    _save_publish_state(state)
+    try:
+        response = _post(
+            record["base"] + "/api/cape",
+            json={"uuid": record["uuid"], "cape": base64.b64encode(png).decode("ascii") if png else None},
+            headers=headers, timeout=_NET_TIMEOUT,
+        )
+    except requests.RequestException:
+        _record_publish_failure(state)
+        return False
+    if response.status_code in (404, 405):
+        return False  # Older Workers still serve skins and the default cape.
+    if response.status_code == 200:
+        try:
+            reply = response.json()
+            if (isinstance(reply, dict) and reply.get("ok") is True
+                    and "id" in reply and reply["id"] == record["hash"]):
+                state["cape_publish"] = record
+                return True
+        except ValueError:
+            pass
+    _record_publish_failure(state, response)
+    return False
+
+
 def _publish_skin_serial(cfg: dict) -> None:
     """Pushes identity + skin to the Worker so other players see them.
 
@@ -600,7 +651,7 @@ def _publish_skin_serial(cfg: dict) -> None:
     swallowed - the player still sees their own skin locally regardless, so
     there's nothing actionable to surface from here.
 
-    Two calls, each fired only when its inputs changed:
+    Updates are sent only when their inputs change:
       heartbeat  POST /api/heartbeat - repoints <username> at public_uuid.
                  Needed when the name or uuid differs from the last push.
                  Fires even for a vanilla player: the pointer it creates is
@@ -611,6 +662,8 @@ def _publish_skin_serial(cfg: dict) -> None:
                  nothing - that would burn KV writes re-shipping Steve and
                  make serveProfile serve Steve-as-a-skin instead of a clean
                  cape-only profile.
+      cape       POST /api/cape - publishes a bounded still of the selected
+                 cape for other players, or restores the default.
 
     Both carry Authorization: Bearer <secret_token>. A 403 means this UUID is
     owned by another install's secret - swallowed; LocalSkin still shows this
@@ -670,7 +723,8 @@ def _publish_skin_serial(cfg: dict) -> None:
         else:
             skin_changed = False
 
-        if not identity_changed and not skin_changed and not cosmetics_changed:
+        cape_update = _peer_cape_update(cfg, state, machine_uuid)
+        if not identity_changed and not skin_changed and not cosmetics_changed and cape_update is None:
             return
 
         # 1. Heartbeat first: it claims ownership of the UUID (TOFU) and
@@ -785,6 +839,8 @@ def _publish_skin_serial(cfg: dict) -> None:
             except requests.RequestException:
                 _record_publish_failure(state)
                 return
+        if cape_update is not None and not _publish_peer_cape(cape_update, state, headers):
+            return
         state.pop("failure_count", None)
         state.pop("retry_not_before", None)
         _save_publish_state(state)

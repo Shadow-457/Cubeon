@@ -273,20 +273,43 @@ def update_meta(version_id, meta):
         return True
 
 
-def archive_instance(version_id):
+def archive_instance(version_id, *, allow_damaged=False):
     """Deleting an install preserves its worlds in a clearly named recovery folder."""
     assert_writable()
     with _mutex:
-        folder = folder_for(version_id)
-        if folder is None:
-            return
-        data = manifest(version_id)
-        backup = _owned(root(), "backups", "deleted-instances", data["id"])
-        backup.parent.mkdir(parents=True, exist_ok=True)
-        if backup.exists():
-            raise RuntimeError("An instance recovery folder already exists; nothing was overwritten.")
-        os.replace(folder, backup)
         value = registry()
+        if not value or version_id not in value["instances"]:
+            return False
+        ident = _name(value["instances"][version_id])
+        folder = _owned(root() / "instances", ident)
+        if any(other != version_id and isinstance(name, str)
+               and os.path.normcase(name) == os.path.normcase(ident)
+               for other, name in value["instances"].items()):
+            raise ValueError("This instance folder is shared with another registered instance.")
+        try:
+            data = _manifest_from_registry(version_id, value)
+            backup_id = _name(data.get("id"))
+        except (InstanceMetadataError, ValueError):
+            if not allow_damaged:
+                raise
+            backup_id = ident
+            recovered = _owned(root(), "backups", "deleted-instances", backup_id)
+            if recovered.exists():
+                backup_id = f"{backup_id}-{uuid.uuid4().hex[:8]}"
+
+        backup = None
+        try:
+            folder.stat()
+        except FileNotFoundError:
+            if not allow_damaged:
+                raise
+        else:
+            backup = _owned(root(), "backups", "deleted-instances", backup_id)
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            if backup.exists():
+                raise RuntimeError("An instance recovery folder already exists; nothing was overwritten.")
+            os.replace(folder, backup)
+
         value["instances"].pop(version_id)
         value["legacy"] = [vid for vid in value["legacy"] if vid != version_id]
         generations = value.setdefault("generations", {})
@@ -294,8 +317,10 @@ def archive_instance(version_id):
         try:
             write_json(str(registry_path()), value)
         except BaseException:
-            os.replace(backup, folder)
+            if backup is not None:
+                os.replace(backup, folder)
             raise
+        return True
 
 
 def discard_registration(version_id, ident):

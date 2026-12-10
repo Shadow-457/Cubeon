@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import platform
@@ -372,6 +373,8 @@ def _run(command, *, cancel=None, status_cb=lambda _: None, progress_cb=lambda _
     lines = queue.Queue(maxsize=256)
     finished = threading.Event()
     tail = []
+    diagnostic = None
+    plain_output = None
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                stdin=subprocess.DEVNULL, env=child_environment(),
                                text=True, encoding="utf-8", errors="replace",
@@ -404,12 +407,18 @@ def _run(command, *, cancel=None, status_cb=lambda _: None, progress_cb=lambda _
                 if finished.is_set():
                     break
                 continue
-            tail.append(line.strip())
+            line = line.strip()
+            if not line:
+                continue
+            tail.append(line)
             tail[:] = tail[-12:]
             try:
                 data = json.loads(line)
             except ValueError:
-                data = {}
+                plain_output = line
+                continue
+            if isinstance(data, dict) and isinstance(data.get("error"), str):
+                diagnostic = data["error"]
             if isinstance(data, dict) and "fraction" in data:
                 try:
                     fraction = float(data["fraction"])
@@ -420,7 +429,9 @@ def _run(command, *, cancel=None, status_cb=lambda _: None, progress_cb=lambda _
                 status_cb(str(data["message"]))
         code = process.wait(timeout=10)
         if code and not allow_failure:
-            raise RustEngineError("Rust preparation failed: " + "\n".join(tail)[-2500:])
+            logging.getLogger(__name__).warning("Rust preparer exited with code %s:\n%s", code, "\n".join(tail))
+            detail = (diagnostic or plain_output or f"The preparer exited with code {code}.").strip()
+            raise RustEngineError("Rust preparation failed: " + detail.removeprefix("error: ")[:1200])
         return code
     finally:
         if process.poll() is None:

@@ -11,6 +11,7 @@
  *   POST /api/heartbeat      {username, uuid}   Bearer -> claim/verify UUID,
  *                                               repoint username at it
  *   POST /api/skin           {uuid, model, skin} Bearer -> publish a sheet
+ *   POST /api/cape           {uuid, cape}      Bearer -> publish the small still
  *   GET  /api/unlocks        Bearer -> this UUID's earned-milestone ids
  *   POST /api/unlocks        {uuid, milestones} Bearer -> merge unlocks
  *   GET  /skins/<name>.json  CustomSkinAPI lookup for CustomSkinLoader:
@@ -103,6 +104,8 @@ const TEXTURE_ID_RE = /^[a-f0-9]{64}$/;
 // PNG base64-encoded (~33% larger) plus model/uuid.
 const MAX_SKIN_BYTES = 24 * 1024;
 const MAX_SKIN_BODY = 48 * 1024;
+const MAX_CAPE_BYTES = 36 * 1024;
+const MAX_CAPE_BODY = 50 * 1024;
 const MAX_HEARTBEAT_BODY = 1024;
 const MAX_REPORT_BODY = 1024;
 
@@ -151,6 +154,10 @@ export default {
     if (path === "/api/skin") {
       if (request.method !== "POST") return methodNotAllowed("POST");
       return handleSkinUpload(request, env);
+    }
+    if (path === "/api/cape") {
+      if (request.method !== "POST") return methodNotAllowed("POST");
+      return handleCapeUpload(request, env);
     }
     if (path === "/api/cosmetics") {
       if (request.method !== "POST") return methodNotAllowed("POST");
@@ -776,6 +783,35 @@ async function handleSkinUpload(request, env) {
   return json({ ok: true, id }, "no-store");
 }
 
+async function handleCapeUpload(request, env) {
+  const secretHash = await bearerSecretHash(request);
+  if (!secretHash) return problem(401, "missing_or_bad_token");
+  const body = await readJsonLimited(request, MAX_CAPE_BODY);
+  if (!body) return problem(400, "bad_body");
+  const uuid = typeof body.uuid === "string" ? body.uuid.toLowerCase() : "";
+  if (!UUID_RE.test(uuid)) return problem(400, "bad_uuid");
+  const owner = await env.SKINS.get(`owner:${uuid}`);
+  if (!owner || !constantTimeEqual(owner, secretHash)) return problem(403, "not_yours");
+  if (await env.SKINS.get(`blocked:${uuid}`)) return problem(403, "blocked");
+
+  let id = null;
+  const key = `cape:${uuid}`;
+  if (body.cape !== null) {
+    let bytes;
+    try { bytes = base64ToBytes(body.cape); }
+    catch { return problem(400, "bad_cape"); }
+    if (bytes.length > MAX_CAPE_BYTES || !isPeerCapePng(bytes)) return problem(400, "bad_cape");
+    id = await sha256HexBytes(bytes);
+    if ((await putIfChanged(env, `texture:${id}`, bytesToBase64(bytes))) === "quota")
+      return problem(429, "kv_write_budget_exhausted");
+  } else if (!await env.SKINS.get(key)) {
+    return json({ ok: true, id }, "no-store");
+  }
+  if ((await putIfChanged(env, key, id || CAPE_ID)) === "quota")
+    return problem(429, "kv_write_budget_exhausted");
+  return json({ ok: true, id }, "no-store");
+}
+
 /**
  * Persists a skin record and its textures with put-if-changed semantics:
  * textures only when the content id is new, the record only when it differs.
@@ -975,19 +1011,21 @@ async function serveProfile(username, env) {
   // (This is the "cape for every Cubeon user" growth loop - a vanilla-Steve
   // Cubeon player is visible as a Cubeon player without shipping Steve as a
   // fake custom skin.)
-  const record = await env.SKINS.get(`skin:${targetUuid}`, "json");
+  const [record, uploadedCape] = await Promise.all([
+    env.SKINS.get(`skin:${targetUuid}`, "json"),
+    env.SKINS.get(`cape:${targetUuid}`),
+  ]);
+  const cape = TEXTURE_ID_RE.test(uploadedCape || "") ? uploadedCape : CAPE_ID;
   const skinId = skinTextureId(record);
   if (!skinId) {
-    return json({ username, textures: { cape: CAPE_ID } },
+    return json({ username, textures: { cape } },
                 PROFILE_CACHE);
   }
 
-  // 3. Full profile. "slim" is the 3px-arm Alex model; anything else is
-  // classic. The shared Cubeon cape rides along in its own texture slot -
-  // and a user's own uploaded cape would override it once uploads exist (M3).
+  // 3. Full profile. "slim" is the 3px-arm Alex model; anything else is classic.
   const textures = {
     [record.model === "slim" ? "slim" : "default"]: skinId,
-    cape: CAPE_ID,
+    cape,
   };
 
   return json({ username, textures }, PROFILE_CACHE);
@@ -1083,6 +1121,28 @@ function isPngWithSize(bytes, w, h) {
   const width = ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0;
   const height = ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0;
   return width === w && height === h;
+}
+
+/** The launcher emits a single RGBA PNG with no animation or metadata chunks. */
+function isPeerCapePng(bytes) {
+  if (bytes.length < 45 || !(isPngWithSize(bytes, 64, 32) || isPngWithSize(bytes, 128, 64)))
+    return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const chunk = offset => String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+  if (view.getUint32(8) !== 13 || chunk(8) !== "IHDR" ||
+      bytes[24] !== 8 || bytes[25] !== 6 || bytes[26] || bytes[27] || bytes[28]) return false;
+  let hasPixels = false;
+  for (let offset = 33; offset + 12 <= bytes.length;) {
+    const length = view.getUint32(offset);
+    const end = offset + length + 12;
+    if (end > bytes.length) return false;
+    const type = chunk(offset);
+    if (type === "IEND") return hasPixels && length === 0 && end === bytes.length;
+    if (type !== "IDAT") return false;
+    hasPixels ||= length > 0;
+    offset = end;
+  }
+  return false;
 }
 
 // -------------------------------------------------------------------- helpers

@@ -21,18 +21,18 @@ That ordering is entirely a csl.py concern (see the ORDER CONTRACT comment
 above EXTRALIST_ENTRIES there); this module only stores the file and puts it
 where CSL can find it.
 
-Like every LocalSkin texture, a local cape is visible only to THIS player -
-friends still see the shared Cubeon cape, because their own client fetches it
-from the Worker for your username.
+Other players receive a small still of the selected cape through the existing
+CustomSkinLoader profile. The local player's texture retains its resolution
+and animation.
 
 FLEXIBLE INPUT (2026-09-07)
 Any image Pillow can read is accepted (PNG/JPEG/WebP/GIF/BMP...). The file
 only has to be a real, decodable image; shape is not a precondition:
 
   * Already cape-shaped (2:1, power-of-two width) -> kept as-is, up to 1024x512.
-  * Anything else -> drawn onto a proper cape layout: the source is scaled
-    to fit the visible back panel (the 10x16 region), everything else
-    transparent. No user should ever have to learn what "64x32" means.
+  * Flat animations are fitted to the outer face with an opaque black backing
+    and edges. Flat stills use both faces. The artwork and frame count determine
+    the available resolution.
 
 """
 import json
@@ -40,6 +40,7 @@ import io
 import os
 from functools import lru_cache
 import re
+import shutil
 import uuid
 import tempfile
 import threading
@@ -67,6 +68,7 @@ BUILTIN_CAPES_DIR = os.path.join(os.path.dirname(_DEFAULT_CAPE_PATH), "builtin")
 # ratio-relative and handles any of them.
 _VALID_CAPE_WIDTHS = {64, 128, 256, 512, 1024}
 _MAX_CAPE_WIDTH = max(_VALID_CAPE_WIDTHS)
+PEER_CAPE_WIDTH = 128
 
 # Hard input limit. Real capes are tiny; anything past this is either a
 # camera photo or an accident, and both are better rejected than decoded.
@@ -98,44 +100,53 @@ def _save_capes_meta(meta: dict) -> None:
     write_json(CAPES_META_PATH, meta)
 
 
-def _frame_sheet_size(w: int, h: int) -> tuple[int, int]:
-    """The vanilla-faithful cape sheet size for an arbitrary input image.
+def _is_cape_sheet(w: int, h: int) -> bool:
+    return w >= 64 and w == h * 2 and (w & (w - 1)) == 0
 
-    64x32 unless the image is already a bigger 2:1 layout: HD capes scale the
-    whole sheet, and honoring that keeps HD uploads crisp instead of crushing
-    them to 64x32.
-    """
-    if w >= 64 and w == h * 2 and (w & (w - 1)) == 0:
+
+def _frame_sheet_size(w: int, h: int, frame_count: int) -> tuple[int, int]:
+    """Choose one sheet resolution for the whole animation."""
+    if _is_cape_sheet(w, h):
         if w > _MAX_CAPE_WIDTH:
             raise ValueError("Cape sheets can be up to 1024×512.")
-        return w, h
-    return 64, 32
+        preferred = w
+    else:
+        preferred = next(
+            (width for width in sorted(_VALID_CAPE_WIDTHS)
+             if w <= 10 * (width // 64) and h <= 16 * (width // 64)),
+            _MAX_CAPE_WIDTH,
+        )
+    for width in sorted(_VALID_CAPE_WIDTHS, reverse=True):
+        if width <= preferred and frame_count * width * (width // 2) <= MAX_ANIMATION_PIXELS:
+            return width, width // 2
+    raise ValueError("Choose an animation with fewer frames.")
 
 
-def _to_cape_sheet(img: Image.Image) -> Image.Image:
-    """Turns any image into a proper cape layout.
+def _black_backing(sheet: Image.Image) -> None:
+    n = sheet.width // 64
+    for bounds in ((12, 1, 22, 17), (0, 1, 1, 17), (11, 1, 12, 17),
+                   (1, 0, 11, 1), (11, 0, 21, 1)):
+        sheet.paste((0, 0, 0, 255), tuple(value * n for value in bounds))
 
-    Cape-shaped inputs pass through untouched (bar an RGBA flatten). Anything
-    else is fitted onto the visible back panel - the 10x16 region at (1,1) of
-    a 64x32 sheet - scaled to fit, centered, with the rest transparent. The
-    result is ALWAYS a valid cape no matter what the user picked.
-    """
+
+def _to_cape_sheet(img: Image.Image, size: tuple[int, int], *, black_back=False) -> Image.Image:
     img = img.convert("RGBA")
     w, h = img.size
-    sheet_w, sheet_h = _frame_sheet_size(w, h)
-    if (sheet_w, sheet_h) == (w, h):
-        return img
+    if _is_cape_sheet(w, h):
+        return img if img.size == size else img.resize(size, Image.Resampling.BOX)
 
-    sheet = Image.new("RGBA", (sheet_w, sheet_h), (0, 0, 0, 0))
-    n = sheet_w // 64
+    sheet = Image.new("RGBA", size)
+    n = size[0] // 64
     panel_w, panel_h = 10 * n, 16 * n
     scale = min(panel_w / w, panel_h / h)
     tw, th = max(1, round(w * scale)), max(1, round(h * scale))
     fitted = img.resize((tw, th), Image.LANCZOS if scale < 1 else Image.NEAREST)
-    # Center on the back panel, matching how the panel itself is centered.
-    px = 1 * n + (panel_w - tw) // 2
-    py = 1 * n + (panel_h - th) // 2
-    sheet.paste(fitted, (px, py))
+    x, y = (panel_w - tw) // 2, (panel_h - th) // 2
+    sheet.paste(fitted, (n + x, n + y))
+    if black_back:
+        _black_backing(sheet)
+    else:
+        sheet.paste(fitted, (12 * n + x, n + y))
     return sheet
 
 
@@ -168,11 +179,10 @@ def _decode_cape(path):
             frame_count = count - start
             if frame_count < 1:
                 raise ValueError("That cape has no readable frames.")
-            width, height = _frame_sheet_size(source.width, source.height)
-            limit = min(MAX_ANIMATION_FRAMES, MAX_ANIMATION_PIXELS // (width * height))
-            if frame_count > limit:
-                raise ValueError(f"A {width}×{height} cape can have up to {limit} frames. "
-                                 "Trim the animation or choose a smaller cape sheet.")
+            if frame_count > MAX_ANIMATION_FRAMES:
+                raise ValueError(f"A cape can have up to {MAX_ANIMATION_FRAMES} frames.")
+            size = _frame_sheet_size(source.width, source.height, frame_count)
+            black_back = frame_count > 1 and not _is_cape_sheet(source.width, source.height)
             if pixels * count > MAX_DECODED_PIXELS:
                 raise ValueError("Choose a shorter animation or one with smaller source frames.")
             frames, durations = [], []
@@ -184,9 +194,9 @@ def _decode_cape(path):
                 raise ValueError("Choose an animation with at most 65,535 repeats.")
             for index in range(start, count):
                 source.seek(index)
-                frames.append(_to_cape_sheet(source))
+                frames.append(_to_cape_sheet(source, size, black_back=black_back))
                 durations.append(max(10, min(655350, round(source.info.get("duration", 100) or 100))))
-            return frames, durations, loop
+            return frames, durations, loop, black_back
     except ValueError:
         raise
     except Exception as error:
@@ -227,6 +237,21 @@ def _gif_bytes(frames, durations, loop):
     return output.getvalue()
 
 
+def _animation_files(path, frames, durations, loop, layout):
+    width, height = frames[0].size
+    atlas = Image.new("RGBA", (width, height * len(frames)))
+    for index, frame in enumerate(frames):
+        atlas.paste(frame, (0, index * height))
+    files = {path: _png_bytes(frames[0]), path + ".frames.png": _png_bytes(atlas),
+             path + ".gif": _gif_bytes(frames, durations, loop),
+             path + ".frames.json": json.dumps({"schema": 1, "count": len(frames),
+                 "width": width, "height": height, "durations": durations, "loop": loop,
+                 "layout": layout}).encode("utf-8")}
+    if any(len(data) > MAX_ANIMATION_BYTES for data in files.values()):
+        raise ValueError("Choose a shorter or simpler animation (each saved cape file must fit in 32 MB).")
+    return files
+
+
 def animation_info(filename):
     """Small validated manifest; frames stay on disk outside HTTP responses."""
     path = get_cape_path(filename) + ".frames.json"
@@ -249,6 +274,65 @@ def animation_info(filename):
             or data.get("loop") is not None and (type(data["loop"]) is not int or not 0 <= data["loop"] <= 65535)):
         raise ValueError("That animated cape needs to be imported again.")
     return data
+
+
+def _legacy_flat_frame(frame):
+    """Recognize the old flat importer by matching faces and empty padding."""
+    n = frame.width // 64
+    outer = frame.crop((n, n, 11 * n, 17 * n))
+    inner = frame.crop((12 * n, n, 22 * n, 17 * n))
+    if outer.tobytes() != inner.tobytes():
+        return False
+    alpha = frame.getchannel("A")
+    unused = ((0, 0, 64, 1), (0, 17, 64, 32), (0, 1, 1, 17),
+              (11, 1, 12, 17), (22, 1, 64, 17))
+    return not any(alpha.crop(tuple(value * n for value in bounds)).getbbox() for bounds in unused)
+
+
+def _repair_legacy_animation(filename, path):
+    if is_builtin_cape(filename) or os.path.islink(path):
+        return
+    with _LOCK:
+        info = animation_info(filename)
+        if not info or "layout" in info:
+            return
+        entry = next((item for item in _load_capes_meta()["capes"]
+                      if isinstance(item, dict) and item.get("filename") == filename), None)
+        if not entry or entry.get("store_id"):
+            return
+        atlas_path = path + ".frames.png"
+        if os.path.islink(atlas_path) or os.path.getsize(atlas_path) > MAX_ANIMATION_BYTES:
+            return
+        width, height = info["width"], info["height"]
+        frames = []
+        with Image.open(atlas_path) as atlas:
+            if atlas.format != "PNG" or atlas.size != (width, height * info["count"]):
+                return
+            for i in range(info["count"]):
+                frame = atlas.crop((0, i * height, width, (i + 1) * height)).convert("RGBA")
+                if not _legacy_flat_frame(frame):
+                    info["layout"] = "sheet"
+                    _write_bytes(path + ".frames.json", json.dumps(info).encode("utf-8"))
+                    return
+                _black_backing(frame)
+                frames.append(frame)
+        files = _animation_files(path, frames, info["durations"], info.get("loop"), "black-back")
+        with tempfile.TemporaryDirectory(prefix=".cape-backup-", dir=CAPES_DIR) as backup:
+            originals = {}
+            for index, file in enumerate(files):
+                if os.path.islink(file) or os.path.getsize(file) > MAX_ANIMATION_BYTES:
+                    return
+                originals[file] = os.path.join(backup, str(index))
+                shutil.copyfile(file, originals[file])
+            written = []
+            try:
+                for file, data in files.items():
+                    _write_bytes(file, data)
+                    written.append(file)
+            except OSError:
+                for file in reversed(written):
+                    os.replace(originals[file], file)
+                raise
 
 
 def list_custom_capes() -> list[dict]:
@@ -299,19 +383,68 @@ def get_cape_path(filename: str) -> str:
     return os.path.join(BUILTIN_CAPES_DIR, filename) if is_builtin_cape(filename) else custom
 
 
+def _peer_still(frame: Image.Image, *, black_back=False) -> bytes | None:
+    width = min(frame.width, PEER_CAPE_WIDTH)
+    sheet = frame.convert("RGBA")
+    if width != frame.width:
+        # Integer scaling keeps the Minecraft UV edges aligned.
+        sheet = sheet.resize((width, width // 2), Image.Resampling.BOX)
+    n = width // 64
+    alpha = sheet.getchannel("A")
+    faces = (1,) if black_back else (1, 12)
+    if not any(alpha.crop((x * n, n, (x + 10) * n, 17 * n)).getbbox() for x in faces):
+        return None
+    sheet.info.clear()
+    return _png_bytes(sheet)
+
+
+def peer_cape_png(filename: str) -> bytes | None:
+    """Return one visible, size-bounded frame for the multiplayer profile."""
+    path = get_cape_path(filename)
+    if os.path.islink(path) or os.path.getsize(path) > MAX_ANIMATION_BYTES:
+        raise ValueError("Invalid cape file")
+    try:
+        info = animation_info(filename)
+    except ValueError:
+        info = None
+    black_back = bool(info and info.get("layout") == "black-back")
+    with Image.open(path) as first:
+        if first.format != "PNG" or first.width not in _VALID_CAPE_WIDTHS or first.height * 2 != first.width:
+            raise ValueError("Invalid cape sheet")
+        result = _peer_still(first, black_back=black_back)
+    if result is not None:
+        return result
+
+    if not info:
+        return None
+    atlas_path = path + ".frames.png"
+    if os.path.islink(atlas_path) or os.path.getsize(atlas_path) > MAX_ANIMATION_BYTES:
+        raise ValueError("Invalid cape atlas")
+    height = info["height"]
+    with Image.open(atlas_path) as atlas:
+        if atlas.format != "PNG" or atlas.size != (info["width"], height * info["count"]):
+            raise ValueError("Invalid cape atlas")
+        for index in range(1, info["count"]):
+            frame = atlas.crop((0, index * height, atlas.width, (index + 1) * height))
+            result = _peer_still(frame, black_back=black_back)
+            if result is not None:
+                return result
+    return None
+
+
 def add_custom_cape(src_path: str, display_name: str, *, store_id: str | None = None,
                     store_sha256: str | None = None) -> dict:
     """Copies a validated image into CAPES_DIR as a real cape layout.
 
     Returns the new cape's metadata entry ({"filename", "name"}).
     """
-    frames, durations, loop = _decode_cape(src_path)
+    frames, durations, loop, black_back = _decode_cape(src_path)
     safe_name = re.sub(r"[^A-Za-z0-9_-]", "_", display_name.strip())[:64] or "cape"
     filename = f"{safe_name}_{uuid.uuid4().hex[:8]}.png"
     os.makedirs(CAPES_DIR, exist_ok=True)
     dest = os.path.join(CAPES_DIR, filename)
     entry = {"filename": filename, "name": display_name.strip()[:80] or safe_name}
-    width, height = frames[0].size
+    width = frames[0].width
     if width > 64:
         entry["width"] = width
     if store_id is not None:
@@ -319,18 +452,11 @@ def add_custom_cape(src_path: str, display_name: str, *, store_id: str | None = 
                 not isinstance(store_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", store_sha256)):
             raise ValueError("Invalid store cape identity.")
         entry.update(store_id=store_id, store_sha256=store_sha256)
-    files = {dest: _png_bytes(frames[0])}
     if len(frames) > 1:
-        atlas = Image.new("RGBA", (width, height * len(frames)))
-        for index, frame in enumerate(frames):
-            atlas.paste(frame, (0, index * height))
-        files[dest + ".frames.png"] = _png_bytes(atlas)
-        files[dest + ".gif"] = _gif_bytes(frames, durations, loop)
-        files[dest + ".frames.json"] = json.dumps({"schema": 1, "count": len(frames),
-            "width": width, "height": height, "durations": durations, "loop": loop}).encode("utf-8")
-        if any(len(data) > MAX_ANIMATION_BYTES for data in files.values()):
-            raise ValueError("Choose a shorter or simpler animation (each saved cape file must fit in 32 MB).")
+        files = _animation_files(dest, frames, durations, loop, "black-back" if black_back else "sheet")
         entry["animated"] = True
+    else:
+        files = {dest: _png_bytes(frames[0])}
     with _LOCK:
         try:
             for path, data in files.items():
@@ -396,10 +522,8 @@ def set_hide_cubeon_cape(cfg: dict, hide: bool) -> None:
     """The Cape pane's "None": hide the shared cape on THIS player's screen.
 
     A custom cape always wins when one is selected, so choosing None clears it.
-    Other players still see the shared Cubeon cape - the Worker assigns that
-    server-side, and a LocalSkin texture can only replace what this client
-    renders. Implemented as a fully transparent LocalSkin cape, which beats the
-    Worker's cape in CSL's load order (see the ORDER CONTRACT in cubeon/csl.py).
+    The transparent LocalSkin cape takes priority in this client's CSL load
+    order. The existing public cape stays visible to other players.
     """
     changes = {"hide_cubeon_cape": bool(hide)}
     if hide:
@@ -439,6 +563,9 @@ def _set_selection(cfg, changes):
                 else:
                     _write_bytes(path, data)
             raise
+        if cfg.get("manage_skin_mod", True) and not cfg.get("hide_cubeon_cape"):
+            from .skins import _publish_skin_async
+            _publish_skin_async(cfg)
 
 
 def sync_local_cape_to_csl(cfg: dict) -> None:
@@ -483,6 +610,10 @@ def sync_local_cape_to_csl(cfg: dict) -> None:
             src = get_cape_path(filename)
             if not os.path.isfile(src):
                 return
+            try:
+                _repair_legacy_animation(filename, src)
+            except (OSError, ValueError):
+                pass  # An old preview can still provide a usable still.
             with open(src, "rb") as source:
                 _write_bytes(dest, source.read())
         elif hide:

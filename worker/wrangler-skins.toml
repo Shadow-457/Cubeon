@@ -8,7 +8,7 @@
 # write-frugality contract every route follows.
 #
 # ABUSE (see the "abuse" block of cubeon-skins.js): the write routes
-# (/api/heartbeat, /api/skin, /api/unlocks POST, /report) are throttled per IP.
+# (/api/heartbeat, /api/skin, /api/cape, /api/unlocks POST, /report) are throttled per IP.
 # The identity model is trust-on-first-use, so first contact is deliberately
 # unauthenticated - a random uuid plus a random secret are both well-formed -
 # and each POST costs 2 KV writes, so without a gate a single script can spend
