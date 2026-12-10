@@ -1,4 +1,7 @@
 /* Smooth mouse-wheel input before it reaches Flutter's GTK view. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <dlfcn.h>
 #include <gtk/gtk.h>
 #include <math.h>

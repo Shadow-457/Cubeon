@@ -65,4 +65,7 @@ def client_environment(env: dict) -> dict:
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python -m cubeon.desktop_scroll OUTPUT")
-    build(Path(sys.argv[1]))
+    try:
+        build(Path(sys.argv[1]))
+    except subprocess.CalledProcessError as error:
+        raise SystemExit((error.stderr or str(error)).rstrip()) from None
