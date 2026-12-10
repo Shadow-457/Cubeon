@@ -400,6 +400,91 @@
       case 'right': return [[16 - inset + near, lo, 16 - u1], [16 - inset + far, hi, 16 - u0]];
     }
   }
+
+  // Minecraft face UVs follow the direction being drawn, even on a wall
+  // extruded from a different face. Keep the source texels along the wall.
+  var blockReliefEdges = {
+    top: {'x-': ['left', 270], 'x+': ['right', 90], 'y-': ['back', 180], 'y+': ['front', 0]},
+    bottom: {'x-': ['left', 90], 'x+': ['right', 270], 'y-': ['front', 0], 'y+': ['back', 180]},
+    front: {'x-': ['left', 0], 'x+': ['right', 0], 'y-': ['top', 0], 'y+': ['bottom', 0]},
+    back: {'x-': ['right', 0], 'x+': ['left', 0], 'y-': ['top', 180], 'y+': ['bottom', 180]},
+    left: {'x-': ['back', 0], 'x+': ['front', 0], 'y-': ['top', 90], 'y+': ['bottom', 270]},
+    right: {'x-': ['front', 0], 'x+': ['back', 0], 'y-': ['top', 270], 'y+': ['bottom', 90]}
+  };
+
+  function reliefEdgeCoordinate(rect, edge) {
+    if (edge === 'x-') return rect.x;
+    if (edge === 'x+') return rect.x + rect.w;
+    if (edge === 'y-') return rect.y;
+    return rect.y + rect.h;
+  }
+
+  function reliefWallPlane(rect, edge) {
+    var boundary = reliefEdgeCoordinate(rect, edge);
+    return edge[0] === 'x' ? {x: boundary, y: rect.y, w: 0, h: rect.h} :
+      {x: rect.x, y: boundary, w: rect.w, h: 0};
+  }
+
+  function blockReliefWalls(face, rect, edge, heights, rim) {
+    var xEdge = edge[0] === 'x', lower = edge[1] === '-';
+    var boundary = reliefEdgeCoordinate(rect, edge);
+    if (rim && boundary === (lower ? 0 : 16)) return [];
+    var uv = face.uv || [0, 0, 16, 16];
+    var axis = xEdge ? 0 : 1, neighbor = boundary - (lower ? 1 : 0);
+    if (neighbor < uv[axis] || neighbor >= uv[axis] + uv[axis + 2]) {
+      return [{rect: rect, near: rect.base}];
+    }
+    var start = xEdge ? rect.y : rect.x, length = xEdge ? rect.h : rect.w;
+    var far = rect.base + rect.depth, walls = [];
+    for (var i = 0; i < length; i++) {
+      var index = xEdge ? (start + i) * 16 + neighbor : neighbor * 16 + start + i;
+      var near = Math.max(rect.base, heights[index]), previous = walls[walls.length - 1];
+      if (near >= far - .00001) continue;
+      if (previous && previous.near === near && previous.end === i) {
+        previous.end++;
+      } else walls.push({start: i, end: i + 1, near: near});
+    }
+    return walls.map(function (wall) {
+      var portion = wall.start === 0 && wall.end === length ? rect :
+        xEdge ? {x: rect.x, y: rect.y + wall.start, w: rect.w, h: wall.end - wall.start} :
+          {x: rect.x + wall.start, y: rect.y, w: wall.end - wall.start, h: rect.h};
+      return {rect: portion, near: wall.near};
+    });
+  }
+
+  function blockReliefRim(model, faces, heights, opaque) {
+    if (faces.length !== 6 || model.width !== 1 || model.height !== 1 || model.faceSpan) return 0;
+    var depth = heights[0];
+    if (!depth) return 0;
+    for (var i = 0; i < 256; i++) {
+      if (i >= 16 && i < 240 && i % 16 !== 0 && i % 16 !== 15) continue;
+      if (!opaque[i] || Math.abs(heights[i] - depth) > .00001) return 0;
+    }
+    return depth;
+  }
+
+  // Extend an opaque raised rim across the outside corners. The extra strips
+  // and corner pixels keep the main face UVs at their original scale.
+  function blockReliefRimPieces(rect, depth) {
+    if (!depth || Math.abs(rect.base + rect.depth - depth) > .00001) return [];
+    function extents(start, length) {
+      var spans = [{start: start, length: length, pixel: start, pixels: length}];
+      if (start === 0) spans.push({start: -depth, length: depth, pixel: 0, pixels: 1});
+      if (start + length === 16) spans.push({start: 16, length: depth, pixel: 15, pixels: 1});
+      return spans;
+    }
+    var pieces = [];
+    extents(rect.x, rect.w).forEach(function (x, i) {
+      extents(rect.y, rect.h).forEach(function (y, j) {
+        if (i || j) pieces.push({
+          bounds: {x: x.start, y: y.start, w: x.length, h: y.length},
+          pixels: {x: x.pixel, y: y.pixel, w: x.pixels, h: y.pixels}
+        });
+      });
+    });
+    return pieces;
+  }
+
   function reliefModel(e, catalog) {
     if(!e||e.cat!=='block')return null;
     var name=(e.textureId||e.id).split(':').pop().replace(/^block\//,'');
@@ -422,6 +507,17 @@
     var depths=new Float32Array(256),cuts=layer.depthMap,recesses=layer.recessMap;
     for(var i=0;i<256;i++)depths[i]=Math.max(0,(layer.depth||0)-((cuts&&cuts[i]||0)/4))-((recesses&&recesses[i]||0)/4);
     return depths;
+  }
+  function reliefUsesBiomeTint(image, depths, opacity = 1) {
+    var pixels = image.data;
+    for (var index = 0; index < depths.length; index++) {
+      var p = index * 4;
+      if (!depths[index] || !Math.round(pixels[p + 3] * opacity)) continue;
+      // Vanilla grayscale material follows its biome. A colored relief layer
+      // already carries the artist's palette, including its neutral accents.
+      if (pixels[p] !== pixels[p + 1] || pixels[p] !== pixels[p + 2]) return false;
+    }
+    return true;
   }
   function mirroredReliefLayers(layers) {
     return layers.filter(function (layer) {
@@ -493,5 +589,8 @@
   }
   var vanilla = catalog(entries);
   window.MinecraftTextures = Object.assign(vanilla, {catalog: catalog, load: load, bytes: bytes, release: release,
+    blockReliefEdges: blockReliefEdges, blockReliefWalls: blockReliefWalls, reliefWallPlane: reliefWallPlane,
+    reliefUsesBiomeTint: reliefUsesBiomeTint,
+    blockReliefRim: blockReliefRim, blockReliefRimPieces: blockReliefRimPieces,
     frame: frame, draw: draw, matches: matches, search: search, within: within, blockModel: blockModel, blockPreviewKind: blockPreviewKind, clipFaceRect: clipFaceRect, blockFaceBounds: blockFaceBounds,reliefModel:reliefModel,reliefItem:reliefItem,itemReliefBounds:itemReliefBounds,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,mirroredReliefLayers:mirroredReliefLayers,blockReliefFaces:blockReliefFaces,tintColor:tintColor,tintImage:tintImage});
 })();

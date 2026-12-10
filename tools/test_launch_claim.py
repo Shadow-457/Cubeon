@@ -22,6 +22,7 @@ import os
 import sys
 import time
 from unittest.mock import patch
+import flet as ft
 
 sys.path[:0] = [os.path.dirname(__file__),
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
@@ -135,8 +136,8 @@ with patch("main.threading.Thread", DeferredThread):
     switch_tab("play")
     check("returning from Mods preserves the pending cancellation",
           cancel.is_set() and play_button.disabled and play_text.value == "CANCELLING...")
-    keyboard = play_button.cubeon_keyboard_button
-    check("the keyboard action stays disabled while cancelling", keyboard.disabled)
+    check("the native keyboard action stays disabled while cancelling",
+          isinstance(play_button, ft.FilledButton) and play_button.disabled)
     for mode in ("busy", "play", "download", "install_loader"):
         set_button_mode(mode)
         check(f"a stale {mode} repaint cannot offer Cancel again",
@@ -182,22 +183,22 @@ with patch("main.threading.Thread", DeferredThread):
           f"jobs={len(jobs)}")
 
     observed = {}
-    real_refresh = thread_safe_ui.refresh
+    from ui import toast
+    real_notice = toast.show
 
-    def flaky_refresh(control):
-        # The worker's first progress_card repaint happens right after it
-        # clears installing_version and claims the launch slot, before the
-        # "running" handover. That is exactly the window this claim covers.
-        if control is scope["progress_card"]:
+    def flaky_notice(page, message, **kwargs):
+        # The launch notice lands after installing_version transfers to
+        # launching_version, before the game can be registered as running.
+        if message == "Launching" and kwargs.get("busy"):
             observed["text"] = play_text.value
             observed["disabled"] = play_button.disabled
             observed["launching"] = state.get("launching_version")
             observed["installing"] = state.get("installing_version")
             raise RuntimeError("fixture: repaint failed")
-        return real_refresh(control)
+        return real_notice(page, message, **kwargs)
 
     try:
-        with patch.object(thread_safe_ui, "refresh", flaky_refresh):
+        with patch.object(toast, "show", flaky_notice):
             jobs.pop(0)()
     except RuntimeError as ex:
         observed["error"] = str(ex)
@@ -238,7 +239,7 @@ with patch.dict(os.environ, {"CUBEON_RELAUNCH": "1"}), \
     check("settings restart restores both live games and the split action",
           list(restarted_state["running_sessions"]) == ["1.20.1", "1.21.11"]
           and restarted_text.value == "QUIT GAME" and not launch_other.disabled
-          and not launch_other.cubeon_keyboard_button.disabled)
+          and isinstance(launch_other, ft.FilledButton) and launch_other.visible)
     check("a restored instance cannot start a second time",
           restarted_begin("1.20.1", "tester") is False and restarted_state["installing_version"] is None)
 
@@ -262,9 +263,11 @@ with patch.dict(os.environ, {"CUBEON_RELAUNCH": "1"}), \
               quit_game.call_args is not None and quit_game.call_args.args == (1234, "restart-fixture"))
         check("the second game remains running after Quit",
               list(restarted_state["running_sessions"]) == ["1.21.11"]
-              and restarted_text.value == "QUIT GAME" and not launch_other.disabled)
+              and restarted_text.value == "QUIT GAME" and not launch_other.disabled
+              and restarted_state["selected_version"] == "1.21.11")
 
     jobs.clear()
+    picked("1.20.1")
     with patch("main.threading.Thread", DeferredThread):
         launch_other.on_click(None)
         check("Launch Another can start an inactive selection while a game is open",

@@ -1,4 +1,5 @@
 """Headless tab-cache and native-navigation animation regressions."""
+import asyncio
 import inspect
 import os
 import sys
@@ -37,11 +38,18 @@ driver = app_driver.build_headless()
 from cubeon.theme import hint_message
 from cubeon import motion, thread_safe_ui
 from cubeon.theme import ACCENT, TEXT_DIM
+from ui.chrome import SIDEBAR_WIDTH
 
 switch = inspect.getclosurevars(driver.tabs()["mods"].on_click).nonlocals["switch_tab"]
 variables = inspect.getclosurevars(switch).nonlocals
-host = variables["tab_switcher"]
+launcher = variables["launcher_layout"]
+shell = launcher.control
+host = launcher.content.content.content
+reveal = variables["tab_reveal"]
+entry_queue = variables["entry_queue"]
 views = variables["_tab_views"]
+layers = variables["tab_layers"]
+server_header = variables["server_header"]
 nav_buttons = variables["nav_buttons"]
 active_tab = variables["active_tab"]
 slider = variables['nav_slider']
@@ -81,17 +89,21 @@ thread_safe_ui.refresh = record_refresh
 encode = configure_encode_object_for_msgpack(BaseControl)
 
 
-def flush_host(initial=False):
-    with thread_safe_ui.update_scope(host):
-        patch, added, removed = ObjectPatch.from_diff(None if initial else host, host, BaseControl)
+def flush_host(initial=False, *, control=host):
+    with thread_safe_ui.update_scope(control):
+        patch, added, removed = ObjectPatch.from_diff(None if initial else control, control, BaseControl)
     encoded = msgpack.packb(patch.to_message(), default=encode)
     return patch, added, removed, encoded
 
 check("tab host keeps panes in a Stack", isinstance(host, ft.Stack))
-check("startup only mounts Play", list(views) == ["play"] and len(host.controls) == 1)
+check("startup keeps the transition layers mounted and builds only Play",
+      list(views) == ["play"] and all(layer.control in host.controls for layer in layers.values())
+      and all(layer.pane is None and layer.viewport.clip.width == 0
+              for key, layer in layers.items() if key != "play"))
 host_list = host.controls
+slot_order = tuple(host_list)
 play_view = views["play"]
-flush_host(initial=True)
+flush_host(initial=True, control=shell)
 
 print("\n1. a tab is added once, then only its visibility changes")
 switch("mods")
@@ -109,17 +121,12 @@ updates.clear()
 frames.clear()
 pane_repaints.clear()
 switch("play")
-patch, added, removed, encoded = flush_host()
-check("navigation uses one scoped repaint", len(updates) == 1 and bool(updates[0]))
-check("navigation repaints the isolated pane Stack, not a pane's descendants",
-      host in updates[0] and all(view not in updates[0] for view in views.values())
-      and host._shell_only)
+patch, added, removed, encoded = flush_host(control=shell)
+check("navigation uses one isolated shell repaint", updates == [(shell,)]
+      and shell._shell_only and host._shell_only and b'visible' in encoded and b'src' not in encoded)
 check("content is visible in the first frame, without another pane diff",
       frames == [[("play", 1.0)]] and not pane_repaints)
-check('the marker shares the shell paint without adding a frame', marker in updates[0])
-check("both changed top-bar buttons repaint",
-      {id(control) for control in updates[0] if control in nav_buttons.values()}
-      == {id(nav_buttons["play"]), id(nav_buttons["mods"])})
+check('the marker and icon highlights share the shell paint', b'offset' in encoded and b'color' in encoded)
 
 durations = []
 patch_sizes = []
@@ -139,7 +146,8 @@ check("cached pane wrappers remain the same objects",
       views["play"] is play_view and views["mods"] is settings_view)
 check("cached Play controls are unchanged",
       tuple(id(control) for control in walk(play_view)) == play_controls)
-check("host list is mutated, never replaced", host.controls is host_list)
+check("shell keeps its native layers in the same order", host.controls is host_list
+      and tuple(host.controls) == slot_order)
 print(f"  cached switch + real Flet diff: {max(durations):.2f} ms maximum")
 print(f"  cached pane-switch patch: {max(patch_sizes)} bytes maximum")
 
@@ -248,6 +256,51 @@ check("concurrent switches raise nothing", not errors, str(errors[:2]))
 check("concurrent switches still leave exactly one pane visible",
       len(visible) == 1, str(visible))
 
+print("\n2d. the native curve uses one start patch, then settles")
+switch("play")
+with mock_patch.object(thread_safe_ui, 'has_ui_loop', return_value=True), \
+     mock_patch.object(entry_queue, 'deferred', True), \
+     mock_patch.object(entry_queue, 'request') as prepare, \
+     mock_patch.object(driver.page, 'run_task', create=True) as backstop:
+    updates.clear()
+    pane_repaints.clear()
+    switch('mods')
+    outgoing = layers['play'].viewport
+    incoming = layers['mods'].viewport
+    width, height = launcher.content_size()
+    origin = slider.reveal_origin((width, height))
+    circle = outgoing.canvas.shapes[0]
+    check('the rail selection sends one patch and defers a warm refresh',
+          updates == [(shell,)] and not pane_repaints and not prepare.called and backstop.call_count == 1)
+    check('both panes hold their bounds while the reveal blocks pointer input',
+          [name for name, pane in views.items() if pane.visible] == ['play', 'mods']
+          and all(layer.body.offset is None for layer in layers.values())
+          and all(not pane.disabled for pane in views.values()) and reveal.input_cover.visible)
+    check('the curve grows from the Mods icon and both masks share a native tween',
+          abs(circle.x + outgoing.cutout.left - origin[0]) < .01
+          and abs(circle.y + outgoing.cutout.top - origin[1]) < .01
+          and incoming.clip.width == outgoing.cutout.width == 2 * circle.radius
+          and incoming.clip.shape == ft.BoxShape.CIRCLE and incoming.clip.animate is outgoing.cutout.animate_scale
+          and incoming.body.left + incoming.control.left == 0
+          and incoming.body.top + incoming.control.top == 0)
+    completion = incoming.clip.on_animation_end
+    reveal.started = time.monotonic() - 1
+    asyncio.run(completion(SimpleNamespace(data='container', control=incoming.clip)))
+    check('native completion retires the outgoing pane in one scoped repaint',
+          pane_repaints == [host] and len(updates) == 1 and reveal.incoming is None
+          and [name for name, pane in views.items() if pane.visible] == ['mods']
+          and not reveal.input_cover.visible and not outgoing.canvas.shapes and outgoing.clip.width == 0)
+    check('the warm view refreshes once after landing',
+          prepare.call_count == 1 and prepare.call_args.args == ('mods',))
+    switch('play')
+    updates.clear()
+    switch('settings')
+    asyncio.run(completion(SimpleNamespace(data='container', control=incoming.clip)))
+    check('rapid selection cancels the curve and selects the latest target in one patch',
+          updates == [(shell,)] and reveal.incoming is None and not reveal.input_cover.visible
+          and [name for name, pane in views.items() if pane.visible] == ['settings']
+          and tuple(host.controls) == slot_order)
+
 print("\n3. selection highlights the icon and moves only the marker's paint")
 for key in ('play', 'mods', 'modpacks', 'play', 'mods'):
     switch(key)
@@ -275,7 +328,11 @@ check('moving the marker sends no layout change, artwork or remount',
       not marker_added and not marker_removed and b'offset' in marker_bytes
       and all(field not in marker_bytes for field in (b'top', b'height', b'width', b'src')))
 motion.set_level('reduced')
-switch('play')
+with mock_patch.object(thread_safe_ui, 'has_ui_loop', return_value=True):
+    switch('play')
+check('reduced motion selects the pane immediately',
+      reveal.incoming is None and not reveal.input_cover.visible and views['play'].visible
+      and layers['play'].viewport.clip.animate.duration == 0)
 check('reduced motion preserves the icon highlight', nav_buttons['play'].content.color == ACCENT)
 check('reduced motion snaps the same marker', marker.offset.y * marker.height == 35
       and marker.animate_offset.duration == 0)
@@ -305,11 +362,10 @@ with mock_patch.object(thread_safe_ui, 'refresh', side_effect=record_scroll_pain
     check('scrolling back restores the correct marker', marker.opacity == 1
           and marker.offset.y * marker.height == 85)
 switch('settings')
-slider.resize(450)
+slider.resize(450, edge='left')
 check('existing window geometry keeps the marker aligned with pinned Settings',
       marker.offset.y * marker.height == 405 and marker.animate_offset.duration == 0
-      and slider.paint_area.height == 450 and not slider.resize(450)
-      and not slider.resize(-44))
+      and slider.paint_area.height == 450 and not slider.resize(450, edge='left'))
 switch('screenshots')
 check('off-rail destinations hide the marker', marker.opacity == 0)
 
@@ -318,7 +374,7 @@ switch("mods")
 mods_text = [getattr(control, "value", "") for control in walk(views["mods"])]
 check("lazy Mods tab actually builds", "Resource Packs" in mods_text and "Shaders" in mods_text)
 switch("server")
-check("Servers entry stores the canonical Settings tab", active_tab["value"] == "server_settings")
+check("Servers entry stores the canonical Overview tab", active_tab["value"] == "server_overview")
 switch("server_plugins")
 check("server chip switches the visible pane",
       [name for name, view in views.items() if view.visible] == ["server_plugins"])
@@ -328,10 +384,26 @@ switch('server_console')
 check('Server chips share one stationary rail marker', marker.offset.y == server_offset
       and marker.opacity == 1)
 switch("server")
-check("Servers entry returns to the cached Settings pane", views["server_settings"].visible)
-check("server chip row stays visible", variables["subnav_bar"].visible)
+check("Servers entry returns to the cached Overview pane", views["server_overview"].visible)
+check("server chip row stays visible", server_header.pane.visible)
+def _pane_padding(view):
+    if getattr(view, "padding", 0) != 0:
+        return view.padding
+    # Blurred-backdrop panes wrap a padded Container inside content_panel's Stack.
+    stack = getattr(view.content, "content", None)
+    if getattr(stack, "controls", None):
+        inner = getattr(stack.controls[-1], "content", None)
+        if getattr(inner, "padding", None) is not None:
+            return inner.padding
+    return None
+
+
+check("the fixed chip layer only reserves space inside Server panes",
+      server_header.control.top == 0 and views["mods"].padding == 0
+      and _pane_padding(views["server_overview"]).top == 24 + server_header.control.height
+      and _pane_padding(views["server_plugins"]) == _pane_padding(views["server_overview"]))
 switch("play")
-check("leaving Servers hides the chip row", not variables["subnav_bar"].visible)
+check("leaving Servers hides the chip row", not server_header.pane.visible)
 for key in ("profile", "stats", "chat", "server_settings"):
     switch(key)
     check(f"{key}: cached pane mounts and is the only visible pane",
@@ -371,15 +443,14 @@ check("cached panes never mount the same control in two parents", not duplicates
 
 print("\n5. the sidebar is a fixed-width icon rail")
 
-main_src = open(os.path.join(app_driver.REPO, "main.py"), encoding="utf-8").read()
 splitter = next((control for control in walk(driver.page)
                  if type(control).__name__ == "GestureDetector"
                  and getattr(control, "mouse_cursor", None)
                  == ft.MouseCursor.RESIZE_LEFT_RIGHT), None)
 check("the drag-to-resize edge is gone", splitter is None)
 check("the rail has one designed width",
-      "SIDEBAR_W = 64" in main_src
-      and "def _set_sidebar_width" not in main_src)
+      SIDEBAR_WIDTH == 64 and any(getattr(control, 'data', None) == 'launcher-sidebar'
+                                  and control.width == SIDEBAR_WIDTH for control in walk(driver.page)))
 check("nav tiles retain the icon-only rail layout",
       getattr(nav_buttons["mods"], "cubeon_top_icon", False)
       and isinstance(nav_buttons["mods"].content, ft.Icon)

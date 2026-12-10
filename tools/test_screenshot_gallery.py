@@ -1,10 +1,12 @@
 """Deterministic checks for the Minecraft screenshot gallery backend."""
 
+import io
 import os
 import inspect
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -45,14 +47,19 @@ with tempfile.TemporaryDirectory(prefix="cubeon-screenshots-") as root:
               == ["latest.png", "older.jpg"])
         check("metadata includes dimensions", items[0]["width"] == 1600
               and items[0]["height"] == 900)
-        thumb = gallery.image_base64("latest.png", max_size=(320, 220))
-        check("preview is bounded and encoded", bool(thumb))
+        thumb = gallery.image_bytes("latest.png", max_size=(320, 220))
+        with Image.open(io.BytesIO(thumb)) as rendered:
+            check("preview is a bounded PNG", rendered.size == (320, 180)
+                  and rendered.format == "PNG")
+        with patch.object(Image, "open", side_effect=AssertionError("reread original")):
+            check("preview reuses cached PNG bytes",
+                  gallery.image_bytes("latest.png", max_size=(320, 220)) == thumb)
         check("clipboard hand-off stays inside the screenshots folder",
               gallery.clipboard_path("latest.png")
               == os.path.join(root, "latest.png"))
 
         try:
-            gallery.image_base64("../notes.txt")
+            gallery.image_bytes("../notes.txt")
         except ValueError:
             safe = True
         else:
@@ -66,7 +73,7 @@ with tempfile.TemporaryDirectory(prefix="cubeon-screenshots-") as root:
         gallery.SCREENSHOTS_DIR = old_dir
         gallery._RENDER_CACHE_DIR = old_cache
 
-print("6/6 passed")
+print("7/7 passed")
 
 
 class FolderTests(unittest.TestCase):
@@ -178,16 +185,15 @@ class FolderTests(unittest.TestCase):
             raise OSError("File manager rejected folder")
 
         def repaint(control):
-            if getattr(control, "value", "") == "1 screenshot found":
+            if getattr(control, "value", "") == "1 screenshot":
                 scanned.set()
-            if control is button and not button.disabled:
-                finished.set()
 
         with patch.object(ui.store, "list_screenshots", return_value=[{
             "filename": "@other@same.png", "name": "same", "date": "today",
             "width": 3, "height": 3, "bytes": 1,
-        }]), patch.object(ui.store, "image_base64", return_value="image"), \
+        }]), patch.object(ui.store, "image_bytes", return_value=b"image"), \
              patch.object(ui.thread_safe_ui, "refresh", side_effect=repaint), \
+             patch.object(ui.dialogs, "show_snack", side_effect=lambda *_: finished.set()) as snack, \
              patch.object(ui.store, "open_screenshots_folder", side_effect=slow_failure) as opener:
             refresh()
             self.assertTrue(scanned.wait(3))
@@ -201,9 +207,7 @@ class FolderTests(unittest.TestCase):
                 release.set()
             self.assertTrue(finished.wait(3))
             self.assertFalse(button.disabled)
-            self.assertTrue(any(getattr(c, "value", "") ==
-                                "Couldn't open folder: File manager rejected folder"
-                                for c in controls))
+            snack.assert_called_once_with(page, "Couldn't open folder: File manager rejected folder")
         self.assertEqual(page.update_calls, 0)
 
 
@@ -257,14 +261,93 @@ class RefreshTests(unittest.TestCase):
         state, column = values["state"], render["thumb_column"]
         items = [{"filename": "one.png", "name": "one", "date": "today",
                   "width": 3, "height": 3, "bytes": 1}]
-        with patch.object(ui.threading.Thread, "start"), \
+        with patch.object(ui.threading.Thread, "start") as start, \
              patch.object(ui.thread_safe_ui, "refresh"), ui.thread_safe_ui.TREE_LOCK:
             scans.apply(items)
-            controls, generation = tuple(column.controls), state["generation"]
+            controls = tuple(column.controls)
             scans.apply(list(items))
             self.assertEqual(tuple(column.controls), controls)
             self.assertEqual(state["selected"], "one.png")
-            self.assertEqual(state["generation"], generation)
+            start.assert_called_once()
+
+    def test_scroll_discards_old_artwork_and_skips_outdated_work(self):
+        from _fuzz_common import FakePage
+        from ui import screenshot_gallery as ui
+
+        page = FakePage()
+        _, refresh = ui.build_screenshot_gallery_tab(page)
+        scans = inspect.getclosurevars(refresh).nonlocals["scans"]
+        values = inspect.getclosurevars(scans.apply).nonlocals
+        render = inspect.getclosurevars(values["_render_list"]).nonlocals
+        column, refs = render["thumb_column"], render["thumb_refs"]
+        items = [
+            {"filename": f"{index}.png", "name": str(index), "date": "today",
+             "width": 640, "height": 360, "bytes": 100}
+            for index in range(128)
+        ]
+        initial, entered, release, current = (threading.Event() for _ in range(4))
+        readers = []
+        viewport_rows = {f"{index}.png" for index in (*range(3), *range(95, 108))}
+
+        def read(filename, *, max_size=(960, 640)):
+            if max_size == (180, 112):
+                readers.append(filename)
+                if filename == "42.png":
+                    entered.set()
+                    release.wait(3)
+            return filename.encode()
+
+        def repaint(control):
+            if refs.get("7.png", (None,))[0] is control and refs["7.png"][1].visible:
+                initial.set()
+            if all(refs[name][1].visible for name in viewport_rows):
+                current.set()
+
+        with patch.object(ui.store, "image_bytes", side_effect=read), \
+             patch.object(ui.thread_safe_ui, "refresh", side_effect=repaint):
+            with ui.thread_safe_ui.TREE_LOCK:
+                scans.apply(items)
+                self.assertEqual(readers, [])
+                cards = tuple(column.controls)
+            column.on_size_change(SimpleNamespace(width=211, height=204))
+            self.assertTrue(initial.wait(3))
+            column.on_scroll(SimpleNamespace(pixels=42 * 68))
+            try:
+                self.assertTrue(entered.wait(3))
+                column.on_scroll(SimpleNamespace(pixels=100 * 68))
+            finally:
+                release.set()
+            self.assertTrue(current.wait(3))
+            with ui.thread_safe_ui.TREE_LOCK:
+                self.assertEqual(tuple(column.controls), cards)
+                self.assertEqual(values["state"]["selected"], "0.png")
+                self.assertEqual({name for name, ref in refs.items() if ref[1].visible},
+                                 viewport_rows)
+                self.assertEqual(refs["0.png"][1].src, b"0.png")
+                self.assertEqual(refs["7.png"][1].src, "icon.svg")
+                self.assertEqual(refs["42.png"][1].src, "icon.svg")
+        self.assertEqual(readers, [f"{index}.png" for index in range(8)] + ["42.png"]
+                         + [f"{index}.png" for index in (*range(100, 108), *range(95, 100))])
+        self.assertEqual(page.update_calls, 0)
+
+
+class RenderTests(unittest.TestCase):
+    def test_cached_render_respects_exif_rotation_and_transparency(self):
+        with tempfile.TemporaryDirectory(prefix="cubeon-screenshot-render-") as root, \
+             patch.object(gallery, "SCREENSHOTS_DIR", root), \
+             patch.object(gallery, "_RENDER_CACHE_DIR", os.path.join(root, "renders")):
+            exif = Image.Exif()
+            exif[274] = 6
+            Image.new("RGB", (120, 60), "red").save(
+                os.path.join(root, "rotated.jpg"), exif=exif)
+            Image.new("RGB", (120, 60), "red").save(
+                os.path.join(root, "transparent.png"), transparency=(255, 0, 0))
+            with Image.open(io.BytesIO(gallery.image_bytes("rotated.jpg", max_size=(80, 60)))) as rendered:
+                self.assertEqual(rendered.size, (30, 60))
+                self.assertIsNone(rendered.getexif().get(274))
+            with Image.open(io.BytesIO(gallery.image_bytes("transparent.png"))) as rendered:
+                self.assertEqual(rendered.mode, "RGBA")
+                self.assertEqual(rendered.getpixel((0, 0))[3], 0)
 
 
 if __name__ == "__main__":

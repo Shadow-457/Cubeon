@@ -1,14 +1,22 @@
 """Compact catalogue tiles with a lazy, width-aware native grid."""
 import flet as ft
-import asyncio
-from cubeon import thread_safe_ui, motion
+from cubeon import motion, thread_safe_ui
 from cubeon.theme import RADIUS, attach_hover, BORDER, SURFACE, CARD_FILL, CARD_BORDER
+from ui.chrome import PaneFade, SNAP, position_pane
 
+
+# Frosted-glass tiles for tabs that sit on the blurred key art.
+GLASS = ft.Colors.with_opacity(0.52, '#000000')
+GLASS_DARK = ft.Colors.with_opacity(0.68, '#000000')
+GLASS_HOVER = ft.Colors.with_opacity(0.36, '#000000')
+GLASS_EDGE = ft.Colors.with_opacity(0.07, '#ffffff')
+GLASS_FIELD = ft.Colors.with_opacity(0.45, '#000000')
+GLASS_BLUR = ft.Blur(18, 18)
 
 CARD_HEIGHT = 268  # browse cover cards (name, author, blurb, install)
 
 
-def tile_grid(*, rows=False, cards=False):
+def tile_grid(*, rows=False, cards=False, glass=False):
     grid = ft.GridView(runs_count=3, child_aspect_ratio=3.6, spacing=12,
                        run_spacing=12, expand=True, cache_extent=384,
                        build_controls_on_demand=True, padding=0)
@@ -17,6 +25,7 @@ def tile_grid(*, rows=False, cards=False):
     grid._tile_mode = True
     grid._row_mode = rows
     grid._cards = cards
+    grid._glass = glass
     grid.on_capacity_change = None
 
     def resized(event):
@@ -96,17 +105,23 @@ def loading_tiles(grid):
             data='content-loading', ignore_interactions=True,
         )
         tiles.append(style_tile(tile, SURFACE, BORDER, SURFACE,
-                                height=76 if grid._row_mode else 96))
+                                height=76 if grid._row_mode else 96,
+                                glass=getattr(grid, "_glass", False)))
     return tiles
 
 
-def style_tile(tile, surface, border, hover, *, height=96):
+def style_tile(tile, surface, border, hover, *, height=96, glass=False):
+    if glass:
+        surface, hover = GLASS, GLASS_HOVER
+        # The shared artwork behind the catalogue is already blurred.
+        tile.border = ft.border.Border.all(1, GLASS_EDGE)
+    else:
+        tile.border = ft.border.Border.all(1, border)
     tile.bgcolor = surface
-    tile.border = ft.border.Border.all(1, border)
     tile.border_radius = RADIUS
-    tile.padding = 12
+    tile.padding = ft.padding.Padding.symmetric(horizontal=14, vertical=12)
     tile.height = height
-    tile.content.spacing = 12
+    tile.content.spacing = 14
     return attach_hover(tile, surface, hover)
 
 
@@ -124,39 +139,37 @@ def content_header(subtitle, view_action, *actions):
                   spacing=12, height=46, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
 
-def catalogue_views(page, browse, installed):
-    """Crossfade retained panes in one viewport; never replace their native trees."""
+def catalogue_views(browse, installed, *, fill=SURFACE):
+    """Retain both grids and animate the selection in the shared viewport."""
     browse.visible = installed.visible = True
-    browse_host = ft.Container(browse, expand=True, opacity=1, animate_opacity=motion.BASE)
-    installed_host = ft.Container(installed, expand=True, opacity=0, animate_opacity=motion.BASE,
+    browse_host = ft.Container(browse, expand=True, opacity=1, animate_opacity=SNAP)
+    installed_host = ft.Container(installed, expand=True, opacity=0, animate_opacity=SNAP,
                                   ignore_interactions=True, disabled=True)
-    viewport = ft.Stack([browse_host, installed_host], expand=True, fit=ft.StackFit.EXPAND)
-    transition = {'generation': 0}
+    position_pane(browse_host, True, animate=False)
+    position_pane(installed_host, False, animate=False)
+    fades = {view: PaneFade(fill) for view in ('browse', 'installed')}
+    viewport = ft.Stack([browse_host, installed_host, *(fade.control for fade in fades.values())],
+                        expand=True, fit=ft.StackFit.EXPAND)
+    selected_view = 'browse'
 
     def select(view, *, animate=True):
-        transition['generation'] += 1
-        generation = transition['generation']
+        nonlocal selected_view
+        if view == selected_view:
+            return
+        fades[selected_view].select(False, animate=False)
+        fades[view].select(True, animate=animate)
+        selected_view = view
         selected = browse_host if view == 'browse' else installed_host
         for host in (browse_host, installed_host):
-            host.content.visible = True
-            host.visible = True
-            host.animate_opacity = motion.BASE if animate else ft.Animation(0, motion.BASE.curve)
-            host.ignore_interactions = host is not selected
-            if host is selected or not animate:
-                host.disabled = host is not selected
-            host.opacity = 1 if host is selected else 0
+            active = host is selected
+            position_pane(host, active, animate=animate)
+            host.ignore_interactions = not active
+            host.disabled = not active
+            # The incoming host rests at 0, so one update fades it in; the
+            # outgoing host leaves instantly instead of dimming the glass.
+            host.animate_opacity = motion.BASE if active and animate else SNAP
+            host.opacity = int(active)
         thread_safe_ui.refresh(viewport)
-        if not animate:
-            return
-
-        async def finish():
-            await asyncio.sleep(motion.BASE_MS / 1000)
-            with thread_safe_ui.TREE_LOCK:
-                if generation == transition['generation']:
-                    for host in (browse_host, installed_host):
-                        host.disabled = host is not selected
-                    thread_safe_ui.refresh(viewport)
-        page.run_task(finish)
 
     return viewport, browse_host, installed_host, select
 
@@ -170,10 +183,10 @@ def update_view_action(row, view, count, on_change, *, data, color, compact=Fals
     button.content = f'Installed ({count})' if destination == 'installed' else 'Browse'
     button.icon = ft.Icons.INVENTORY_2_OUTLINED if destination == 'installed' else ft.Icons.SEARCH_ROUNDED
     if compact:
-        button.width, button.height = 132, 36
+        button.width, button.height = 140, 36
         button.style = ft.ButtonStyle(
-            color=color, bgcolor=CARD_FILL,
-            side=ft.BorderSide(1, CARD_BORDER),
+            color=color, bgcolor='transparent',
+            side=ft.BorderSide(1, 'transparent'),
             shape=ft.RoundedRectangleBorder(radius=RADIUS),
             padding=ft.padding.Padding.symmetric(horizontal=10),
             text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600),

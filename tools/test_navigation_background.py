@@ -97,20 +97,58 @@ class NavigationBackground(unittest.TestCase):
                     self.assertTrue(thread_safe_ui.TREE_LOCK.acquire(timeout=0.5))
                     thread_safe_ui.TREE_LOCK.release()
                     if tab == 'server':
-                        settings = next(c for c in fz.every_control(page) if c.data == 'server-settings-view')
-                        self.assertEqual(settings.opacity, 0)
+                        overview = next(c for c in fz.every_control(page) if c.data == 'server-overview-view')
+                        self.assertFalse(overview.visible)
                 finally:
                     release.set()
                     navigation.join(4)
                     time.sleep(0.05)
                 if tab == 'server':
                     deadline = time.monotonic() + 2
-                    while settings.opacity == 0 and time.monotonic() < deadline:
+                    while not overview.visible and time.monotonic() < deadline:
                         time.sleep(.01)
-                    self.assertEqual(settings.opacity, 1)
-                    self.assertTrue(any(getattr(c, 'value', '') == 'Not installed yet'
-                                        for c in fz.walk(settings)))
+                    self.assertTrue(overview.visible)
+                    self.assertTrue(any(getattr(c, 'value', '') == 'Not installed'
+                                        for c in fz.walk(overview)))
         # No network or user game data was touched by the driver.
+
+    def test_same_server_refresh_keeps_fields_editable_and_preserves_drafts(self):
+        import inspect
+        import flet as ft
+        import app_driver
+        from _fuzz_common import walk
+
+        driver = app_driver.build_headless()
+        switch = inspect.getclosurevars(driver.tabs()['mods'].on_click).nonlocals['switch_tab']
+        scope = inspect.getclosurevars(switch).nonlocals
+        callbacks = inspect.getclosurevars(scope['_ensure_tab']).nonlocals['_tab_cbs']
+        switch('server')
+        refresh = callbacks['server']['refresh']
+        worker = inspect.getclosurevars(refresh).nonlocals['server_refresh']
+        self.finished(worker)
+        pane = scope['tabs']['server_settings']
+        fields = {control.label: control for control in walk(pane) if isinstance(control, ft.TextField)}
+        fields['Server name'].value = 'Unsaved before navigation'
+        entered, release = threading.Event(), threading.Event()
+
+        def blocked(_version):
+            entered.set()
+            release.wait(3)
+            return {'motd': 'On disk', 'level-seed': '123', 'max-players': '12'}
+
+        with patch.object(driver.core, 'get_server_properties', side_effect=blocked):
+            try:
+                refresh(background=True)
+                self.assertTrue(entered.wait(2))
+                self.assertFalse(fields['Server name'].disabled)
+                self.assertFalse(fields['World seed'].disabled)
+                fields['World seed'].value = '456'
+            finally:
+                release.set()
+                self.finished(worker)
+        self.assertEqual(fields['Server name'].value, 'Unsaved before navigation')
+        self.assertEqual(fields['World seed'].value, '456')
+        self.assertEqual(fields['Player limit'].value, '12')
 
     def test_large_server_log_reads_only_bounded_tail(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -327,7 +365,8 @@ class NavigationBackground(unittest.TestCase):
             try:
                 switch('mods')
                 self.assertTrue(entered.wait(1))
-                self.assertTrue(scope['_tab_views']['mods'].visible)
+                self.assertTrue(scope['tab_layers']['mods'].loading.visible)
+                self.assertFalse(scope['_tab_views']['mods'].visible)
                 self.assertFalse(scope['_tab_views']['mods']._content_ready)
                 switch('chat')
                 switch('stats')
@@ -350,7 +389,44 @@ class NavigationBackground(unittest.TestCase):
                 worker.join(3)
             self.assertEqual(built, ['mods'], 'cached return rebuilt the tab')
             self.assertTrue(scope['_tab_views']['mods']._content_ready)
+            self.assertTrue(scope['_tab_views']['mods'].visible)
+            self.assertEqual(scope['tab_layers']['mods'].loading.opacity, 0)
             self.assertIs(scope['_tab_views']['mods'].content, scope['tabs']['mods'])
+
+    def test_first_account_entry_opens_its_section_when_settings_is_ready(self):
+        import inspect
+        import app_driver
+        from _fuzz_common import walk
+
+        driver = app_driver.build_headless()
+        switch = inspect.getclosurevars(driver.tabs()['mods'].on_click).nonlocals['switch_tab']
+        scope = inspect.getclosurevars(switch).nonlocals
+        settings = scope['tabs']['settings']
+        screenshots = scope['tabs']['screenshots']
+        scope['entry_queue'].deferred = True
+        jobs = []
+
+        def visible_section():
+            return [control.data for control in walk(settings)
+                    if isinstance(getattr(control, 'data', None), str)
+                    and control.data.startswith('settings-pane-') and control.visible]
+
+        self.assertIsNone(settings.content)
+        self.assertEqual(screenshots.controls, [])
+        with patch.object(driver.page, 'run_thread', side_effect=jobs.append):
+            switch('settings', settings_section='account')
+            self.assertIsNone(settings.content)
+            self.assertFalse(scope['_tab_views']['settings']._content_ready)
+            self.assertEqual(len(jobs), 1)
+            jobs.pop()()
+            self.assertEqual(visible_section(), ['settings-pane-account'])
+            self.assertTrue(scope['_tab_views']['settings']._content_ready)
+
+            settings.content.select_section('versions')
+            self.assertEqual(visible_section(), ['settings-pane-versions'])
+            switch('settings', settings_section='account')
+            self.assertEqual(visible_section(), ['settings-pane-account'])
+            self.assertEqual(jobs, [])
 
     def test_cosmetics_resize_accepts_the_loading_placeholder(self):
         import inspect

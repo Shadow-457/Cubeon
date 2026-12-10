@@ -21,6 +21,8 @@ esac
 APP_VERSION="$(python tools/release_version.py current)"
 RUNTIME_ASSETS="$(python packaging/runtime_assets.py)"
 trap 'rm -rf "$RUNTIME_ASSETS"' EXIT
+PYINSTALLER_EXCLUDE_ARGS="$(python packaging/runtime_assets.py --pyinstaller-excludes)"
+read -r -a PYINSTALLER_EXCLUDES <<< "$PYINSTALLER_EXCLUDE_ARGS"
 
 FLET_VERSION="$(python -c 'import flet_desktop.version; print(flet_desktop.version.version)')"
 CLIENT_TAR="$(python -c 'import flet_desktop; print(flet_desktop.get_artifact_filename())')"
@@ -47,13 +49,13 @@ python -m PyInstaller --noconfirm --onedir --windowed \
   --target-arch "$TARGET_ARCH" \
   --osx-bundle-identifier online.ylet.cubeon \
   --add-data "$RUNTIME_ASSETS:assets" \
+  --add-data "$APP_DIR/$CLIENT_TAR:flet_desktop/app" \
   --add-data "mod/brackets.json:mod" \
+  "${PYINSTALLER_EXCLUDES[@]}" \
   --collect-data flet \
   --collect-submodules flet \
   --collect-binaries flet \
-  --collect-data flet_desktop \
   --collect-submodules flet_desktop \
-  --collect-binaries flet_desktop \
   --collect-submodules cubeon.lang \
   --collect-submodules templates \
   main.py

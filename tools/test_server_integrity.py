@@ -1,8 +1,11 @@
 import io
+import json
 import os
 from pathlib import Path
+import socket
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 import zipfile
@@ -303,6 +306,37 @@ check("latest announced address keeps its explicit port",
       M.read_public_address("unused", log_lines=host + ":25565\n" + host + ":25566") == host + ":25566")
 check("address punctuation is not included",
       M.read_public_address("unused", log_lines=f"Join ({host}:25566).") == host + ":25566")
+
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    listener.settimeout(1)
+    port = listener.getsockname()[1]
+    requests = []
+    payload = json.dumps({"players": {"online": 3, "max": 20}, "description": "x" * 170}).encode()
+    body = b"\x00" + bytes([(len(payload) & 127) | 128, len(payload) >> 7]) + payload
+    frame = bytes([(len(body) & 127) | 128, len(body) >> 7]) + body
+
+    def status_reply():
+        connection, _ = listener.accept()
+        with connection, connection.makefile("rb") as stream:
+            connection.settimeout(1)
+            handshake = stream.read(stream.read(1)[0])
+            requests.append((handshake[-1], stream.read(2)))
+            connection.sendall(frame)
+
+    reply = threading.Thread(target=status_reply)
+    reply.start()
+    with patch.object(S, "get_server_properties", return_value={"server-port": str(port)}):
+        online = S.server_player_count("1.21.11")
+    reply.join(timeout=2)
+    check("local Java status returns the live player count", online == 3)
+    check("the player query enters only the server-list status state", requests == [(1, b"\x01\x00")])
+
+with patch.object(S, "get_server_properties", return_value={"enable-status": "false"}), \
+        patch.object(S.socket, "socket") as connect:
+    check("disabled server-list status stays unavailable without connecting",
+          S.server_player_count("1.21.11") is None and not connect.called)
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

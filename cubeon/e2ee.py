@@ -226,9 +226,9 @@ def encrypt_dm(priv: bytes, peer_pub_b64: str, my_name: str, peer_name: str,
     }
 
 
-def decrypt_dm(priv: bytes, my_name: str, envelope: dict) -> str:
-    """Opens an envelope addressed to this machine. `my_name` is OUR name (the
-    KDF info is symmetric, so either side's view of the conversation works).
+def decrypt_dm(priv: bytes, my_name: str, envelope: dict, *,
+               recipient_pub_b64: str | None = None) -> str:
+    """Open received mail, or our own sent mail using the recipient's public key.
 
     Raises ValueError for an envelope version this code doesn't speak, and
     cryptography's InvalidTag when the key doesn't match or the ciphertext was
@@ -243,6 +243,12 @@ def decrypt_dm(priv: bytes, my_name: str, envelope: dict) -> str:
     spub = envelope.get("spub")
     if not isinstance(peer_name, str) or not isinstance(spub, str):
         raise ValueError("envelope is missing the sender name or public key")
+    if recipient_pub_b64 is not None:
+        if peer_name.lower() != my_name.lower() or spub != public_key_b64(priv):
+            raise ValueError("envelope was not sent with this identity")
+        peer_name, spub = envelope.get("to"), recipient_pub_b64
+        if not isinstance(peer_name, str) or not peer_name:
+            raise ValueError("envelope is missing the recipient name")
     shared = derive_shared(priv, spub)
     key = _derive_key(shared, my_name, peer_name)
     try:

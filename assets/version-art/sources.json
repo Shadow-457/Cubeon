@@ -128,6 +128,21 @@
       1440
     ]
   },
+  "deep-freeze": {
+    "title": "Deep Freeze",
+    "source": "https://launchercontent.mojang.com/v2/images/26.411280x720.jpg",
+    "source_page": "https://launchercontent.mojang.com/v2/javaPatchNotes/26-4.json",
+    "source_size": [
+      1280,
+      720
+    ],
+    "size": [
+      1280,
+      720
+    ],
+    "text_free": true,
+    "attribution": "Mojang/Microsoft; official Java Edition release screenshot"
+  },
   "java-edition": {
     "title": "Java Edition (shared cover for legacy/unknown versions)",
     "source": "https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/software/wallpapers_minecraft_pc_bundle.zip",

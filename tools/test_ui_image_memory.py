@@ -1,4 +1,4 @@
-"""Focused offline checks for thumbnail decode sizes and encoded-art retention."""
+"""Focused offline checks for artwork decode sizes and encoded-art retention."""
 import base64
 from collections import OrderedDict
 import io
@@ -15,11 +15,29 @@ import _sandbox_home
 _sandbox_home.isolate()
 import flet as ft
 from PIL import Image
-from cubeon import icons
-from ui.image_memory import preview_image
+from cubeon import icons, version_art
+from ui.image_memory import cover_cache_width, preview_image
 
 
 class ImageMemory(unittest.TestCase):
+    def test_cover_decode_accounts_for_crop_and_pixel_density(self):
+        self.assertEqual(cover_cache_width((2560, 1440), (1008, 708), 1), 1280)
+        self.assertEqual(cover_cache_width((2560, 1440), (1060, 760), 1), 1600)
+        self.assertEqual(cover_cache_width((3840, 2160), (1060, 760), 2), 3200)
+        self.assertEqual(cover_cache_width((2058, 1020), (1008, 708), 1), 1600)
+        self.assertEqual(cover_cache_width((2560, 1440), (1008, 708), 0), 1280)
+        self.assertIsNone(cover_cache_width((1920, 1080), (1060, 760), 2))
+        self.assertIsNone(cover_cache_width(None, (1060, 760), 1))
+
+    def test_manifest_sizes_match_bundled_covers(self):
+        assets = ROOT / "assets"
+        sizes = version_art.key_art_sizes(assets)
+        files = list((assets / "version-art").glob("*.webp"))
+        self.assertEqual(set(sizes), {f"version-art/{file.name}" for file in files})
+        for file in files:
+            with self.subTest(file=file.name), Image.open(file) as image:
+                self.assertEqual(sizes[f"version-art/{file.name}"], image.size)
+
     def encoded(self, color="green"):
         output = io.BytesIO()
         Image.new("RGB", (48, 32), color).save(output, "PNG")

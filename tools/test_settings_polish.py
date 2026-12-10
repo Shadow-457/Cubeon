@@ -34,7 +34,7 @@ class SettingsPolish(unittest.TestCase):
             cls.driver=app_driver.build_headless()
             cls.driver.open_tab('settings')
         switch=scope(cls.driver.tabs()['settings'].on_click)['switch_tab']
-        cls.root=scope(switch)['tabs']['settings']
+        cls.root=scope(switch)['tabs']['settings'].content
         cls.controls=list(walk(cls.root))
         cls.core=cls.driver.core
 
@@ -133,6 +133,8 @@ class SettingsPolish(unittest.TestCase):
                     self.assertEqual(getattr(layout.rail, side_position), offsets[side_position])
                     offsets[side_position] += SIDEBAR_WIDTH
                     self.assertEqual({edge: getattr(layout.content, edge) for edge in offsets}, offsets)
+                    self.assertIsNone(layout.content.foreground_decoration)
+                    self.assertIsNone(layout.content.content.border_radius)
                     self.assertEqual(nav.horizontal, side_position in HORIZONTAL_EDGES)
                     self.assertEqual(getattr(marker, side_position), 5)
             self.assertFalse(status.value)
@@ -248,6 +250,15 @@ class SettingsPolish(unittest.TestCase):
         with patch.object(threading.Thread,'start',side_effect=RuntimeError('fixture')):
             handle([SimpleNamespace(path='/tmp/fixture.png')])
         self.assertFalse(upload.disabled or values['_pfp_busy']['value'])
+
+    def test_account_picture_actions_wrap_at_their_natural_width(self):
+        row = self.control(data='account-picture-actions')
+        self.assertTrue(row.wrap)
+        for wrapper in row.controls:
+            artwork = wrapper.controls[0]
+            self.assertIsNone(artwork.alignment)
+            self.assertEqual(wrapper.height, 36)
+            self.assertTrue(artwork.content.tight)
 
     def test_appearance_saves_restore_value_and_key_presence(self):
         for handler in ('on_custom_chrome_change',):

@@ -380,7 +380,7 @@ class ContentInstallTests(unittest.TestCase):
 
     def test_plugin_detail_install_invokes_handler_and_shares_state(self):
         from cubeon.theme import pixel_divider
-        console, settings, plugins, refresh = build_server_tab(self.page, {}, self.state,
+        _, console, settings, plugins, refresh = build_server_tab(self.page, {}, self.state,
             section_label=section_label, pixel_divider=pixel_divider, **THEME)
         fns = functions(refresh, *(getattr(c, "on_click", None) for root in (console, settings, plugins) for c in fz.walk(root)))
         QueuedThread.jobs.clear()  # Ignore the separately stubbed public-address watcher.

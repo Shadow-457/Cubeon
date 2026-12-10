@@ -82,7 +82,7 @@ class InGameCapes:
         if entry.get("animated"):
             gif = Path(str(path) + ".gif")
             if gif.is_symlink() or gif.resolve().parent != path.resolve().parent:
-                raise ValueError("That GIF cape needs to be imported again.")
+                raise ValueError("That animated cape needs to be imported again.")
             result["gif_path"] = str(gif.resolve())
         if len(self._images) >= PAGE_SIZE + 3:
             self._images.clear()
@@ -129,18 +129,18 @@ class InGameCapes:
         info = capes.animation_info(filename)
         if info is None:
             if entry.get("animated"):
-                raise ValueError("That GIF cape needs to be imported again.")
+                raise ValueError("That animated cape needs to be imported again.")
             return None
         source = self._path(entry)
         path = Path(str(source) + ".frames.png")
         if path.is_symlink() or path.resolve().parent != source.resolve().parent:
-            raise ValueError("That GIF cape needs to be imported again.")
+            raise ValueError("That animated cape needs to be imported again.")
         stat = path.stat()
-        if stat.st_size > capes.MAX_SOURCE_BYTES:
-            raise ValueError("That GIF cape is too large.")
+        if stat.st_size > capes.MAX_ANIMATION_BYTES:
+            raise ValueError("That animated cape is too large.")
         with Image.open(path) as atlas:
             if atlas.format != "PNG" or atlas.size != (info["width"], info["height"] * info["count"]):
-                raise ValueError("That GIF cape needs to be imported again.")
+                raise ValueError("That animated cape needs to be imported again.")
         key = hashlib.sha256(json.dumps([info, str(path), stat.st_mtime_ns, stat.st_size], sort_keys=True).encode()).hexdigest()
         return {**info, "path": str(path.resolve()), "key": key}
 

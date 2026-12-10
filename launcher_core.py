@@ -47,7 +47,6 @@ from cubeon.mod_loaders import (
     SUPPORTED_LOADERS, MOD_CAPABLE_LOADERS,
     is_loader_supported, is_fabric_supported, get_loader_minecraft_versions,
     find_installed_loader_version, install_mod_loader, install_fabric,
-    get_fabric_loader_versions, get_installed_fabric_loader_version, change_fabric_loader_version,
 )
 
 # --- launch ---
@@ -175,7 +174,7 @@ from cubeon.csl import (
 from cubeon.server import (
     DEFAULT_SERVER_PROPERTIES, get_server_dir, is_server_installed,
     eula_accepted, set_eula_accepted, install_server, find_local_paper_jar,
-    get_server_properties, save_server_properties, is_server_running,
+    get_server_properties, save_server_properties, is_server_running, server_process_usage, server_player_count,
     # remove a version's whole server folder (jars, world, properties, plugins)
     delete_server,
     # a server left running by a previous Cubeon process (detached, so it

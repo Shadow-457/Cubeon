@@ -13,9 +13,10 @@ from cubeon import thread_safe_ui, scrolling
 from cubeon.config import LAUNCHER_EDGES, launcher_layout
 from cubeon.theme import (
     hover_hint,
-    BORDER, RADIUS, RADIUS_LG, ROW_HOVER, ACCENT_TINT, TEXT_FAINT, keyboard_target,
+    BORDER, FONT_BODY, RADIUS, RADIUS_LG, ROW_HOVER, ACCENT_TINT, TEXT_FAINT, keyboard_target,
 )
 from ui.about_settings import build_about_section
+from ui.chrome import TabLayer
 from ui.color_studio import ColorStudio
 
 # Labels stay short; keys also serve existing links from the launcher.
@@ -588,7 +589,8 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
         return ft.Column([section_label(i18n.t(label)), content], spacing=8)
 
     def heading(title):
-        return ft.Text(i18n.t(title), size=22, color=TEXT, font_family=FONT_DISPLAY)
+        return ft.Text(i18n.t(title), size=23, color=TEXT, font_family=FONT_BODY,
+                       weight=ft.FontWeight.W_600)
 
     def pane(title, *children):
         return ft.Column(
@@ -995,8 +997,9 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
                'launcher': 'account', 'system': 'account',
                'game': 'versions', 'performance': 'versions', 'memory': 'versions',
                'files': 'versions'}
+    layers = {key: TabLayer(pane, fill=SURFACE, slide=False) for key, pane in panes.items()}
     for key, p in panes.items():
-        p.visible = (key == active_section["value"])
+        layers[key].select(key == active_section["value"], animate=False)
         p.data = 'settings-pane-' + key
 
     # --- section rail ---------------------------------------------------------
@@ -1016,9 +1019,8 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
                 return
             if key != active_section["value"]:
                 active_section["value"] = key
-                for k, p in panes.items():
-                    p.opacity = 1.0
-                    p.visible = k == key
+                for k, layer in layers.items():
+                    layer.select(k == key, animate=False)
                 _rebuild_rail()
                 thread_safe_ui.refresh(compact_rail if layout["compact"] else rail)
                 thread_safe_ui.refresh(pane_host)
@@ -1048,15 +1050,22 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
     # another section's scroll offset or clips the full-height gallery.
     pane_host = ft.Container(
         content=ft.Stack(
-            [panes[k] for k, _, _ in sections],
+            [layers[k].control for k, _, _ in sections],
             expand=True, fit=ft.StackFit.EXPAND,
         ),
         expand=True,
         padding=ft.padding.Padding.only(right=8),
     )
 
-    rail_host = ft.Container(content=ft.Column([rail], scroll=ft.ScrollMode.AUTO,
-                                              expand=True), width=168)
+    rail_host = ft.Container(
+        content=ft.Column([
+            ft.Container(ft.Text(i18n.t("Settings"), font_family=FONT_BODY,
+                                 color=TEXT, size=15, weight=ft.FontWeight.W_600),
+                         padding=ft.Padding(12, 4, 0, 8)),
+            rail,
+        ], spacing=8, scroll=ft.ScrollMode.AUTO, expand=True),
+        width=168,
+    )
     divider = ft.Container(width=1, bgcolor=BORDER)
     settings_tab = ft.Row(
         [

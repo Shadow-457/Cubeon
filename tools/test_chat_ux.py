@@ -20,9 +20,10 @@ from cubeon.theme import hint_message
 from cubeon import thread_safe_ui
 from cubeon import emoji
 from cubeon._emoji_data import UNICODE_SHORTCODES
-from cubeon.theme import THEME, section_label
+from cubeon.theme import FONT_DISPLAY, THEME, section_label
 from test_chat_optimistic import FakePage, FakeService, walk
 from ui import chat_tab as chat
+from ui.content_tiles import GLASS_FIELD
 
 
 def scope(function):
@@ -60,13 +61,15 @@ class ChatUXTests(unittest.TestCase):
                                       'minecraft_username': 'Bob', 'online': False})
         self.service.roster_payload = lambda: deepcopy(self.roster)
         self.service.peer_metadata = lambda name: next(f for f in self.roster['friends'] if f['name'] == name)
+        self.notice = Mock()
         self.repaint = patch.object(thread_safe_ui, 'refresh')
         self.repaint.start()
         self.addCleanup(self.repaint.stop)
         with (patch.object(chat.threading.Thread, 'start'),
               patch.object(chat._faces, 'get_face_b64', return_value=None)):
             self.root, self.refresh = chat.build_chat_tab(self.page, {}, {}, self.service,
-                                                        section_label=section_label, **THEME)
+                                                        section_label=section_label,
+                                                        show_notice=self.notice, **THEME)
         self.render = scope(scope(scope(self.refresh)['_tick'])['_tick_locked'])['_render_roster']
         self.friends = scope(scope(self.render)['_rebuild_friends'])
         self.select = scope(self.friends['_friend_rows']['alice']['row'].on_click)['_select']
@@ -164,7 +167,7 @@ class ChatUXTests(unittest.TestCase):
                 self.type(text)
                 self.assertEqual(buttons[:len(suggestions.controls)], suggestions.controls)
                 self.assertEqual(glyphs[:len(suggestions.controls)], [button.content for button in suggestions.controls])
-                self.assertIs(editor_row.controls[0], self.composer)
+                self.assertIs(editor_row.content.controls[0], self.composer)
                 self.assertTrue(host.visible)
                 self.assertEqual(self.page.focus_calls, before)
             self.assertEqual(disable.call_count, 8)
@@ -260,11 +263,42 @@ class ChatUXTests(unittest.TestCase):
 
     def test_composer_has_no_manual_emoji_button(self):
         self.select('alice')
-        self.assertIs(self.controls['composer_row'].controls[0], self.composer)
-        self.assertEqual(len(self.controls['composer_row'].controls), 2)
+        composer_bar = self.controls['composer_row']
+        self.assertIs(composer_bar.content.controls[0], self.composer)
+        self.assertEqual(len(composer_bar.content.controls), 2)
+        self.assertEqual(composer_bar.bgcolor, GLASS_FIELD)
         self.composer.on_focus(None)
         self.assertTrue(scope(scope(self.composer.on_focus)['_composer_focus'])['state']['chat_composing'])
         self.composer.on_blur(None)
+
+    def test_chat_has_flat_panes_a_lazy_roster_and_minecraftia_title(self):
+        for pane in self.root.controls[::2]:
+            self.assertIsNone(pane.bgcolor)
+            self.assertIsNone(pane.border_radius)
+        self.assertFalse(any(getattr(control, 'blur', None) for control in walk(self.root)))
+        title = next(control for control in walk(self.root)
+                     if isinstance(control, ft.Text) and control.value == 'Chat')
+        self.assertEqual(title.font_family, FONT_DISPLAY)
+        roster = self.friends['friends_col']
+        self.assertIsInstance(roster, ft.ListView)
+        self.assertTrue(roster.build_controls_on_demand)
+        self.assertIsNone(roster.on_scroll)
+
+    def test_accept_friend_only_reports_failures(self):
+        self.roster['requests_in'] = ['carol']
+        self.refresh()
+        requests = scope(scope(self.render)['_rebuild_requests'])['requests_col']
+        accept = requests.controls[0].content.controls[2].on_click
+        self.service.accept = Mock(side_effect=[{'ok': True}, {'ok': False, 'error': 'Try again'}])
+        jobs = []
+        with patch.object(chat.threading.Thread, 'start', lambda thread: jobs.append(thread)):
+            accept(None)
+            jobs.pop().run()
+            self.notice.assert_not_called()
+            accept(None)
+            jobs.pop().run()
+        self.service.accept.assert_called_with('carol')
+        self.notice.assert_called_once_with('Try again', True)
 
     def test_supported_links_render_bounded_media_embeds(self):
         self.service.echo('gif https://media.tenor.com/example/cube.gif?width=640!')
@@ -407,11 +441,14 @@ class ChatUXTests(unittest.TestCase):
         self.assertIsNone(transcript.on_scroll)
         self.assertFalse(any(getattr(control, 'content', None) == 'Jump to latest'
                              for control in walk(self.root)))
-        body = transcript.controls[1].content.controls[0].content.controls[0]
-        previous_width = body.width
+        row = transcript.controls[1].content
+        body = row.controls[0].content.controls[0]
+        self.assertTrue(row.wrap)
+        self.assertIsNone(body.width)
+        previous_width = row.width
         self.root.controls[-1].on_size_change(SimpleNamespace(width=260))
-        self.assertLess(body.width, previous_width)
-        self.assertLessEqual(body.width, 260)
+        self.assertLess(row.width, previous_width)
+        self.assertLessEqual(row.width, 260)
 
     def test_tab_return_keeps_messages_and_refresh_only_wakes_worker(self):
         for i in range(60):
@@ -504,6 +541,29 @@ class ChatUXTests(unittest.TestCase):
         jump(force=True)
         with self.assertRaisesRegex(RuntimeError, 'Unexpected renderer error'):
             asyncio.run(page.scroll_tasks.pop(0)())
+
+    def test_restored_history_keeps_a_new_send_with_the_same_text_pending(self):
+        self.service.echo('Received line')
+        received = self.service.ring[0]
+        received['dir'] = 'in'
+        self.select('alice')
+        self.type('Same text')
+        with patch.object(chat.threading.Thread, 'start'):
+            self.composer.on_submit(None)
+        restored = dict(received, seq=1, dir='out', text='Same text',
+                        ts=received['ts'] - 1000, restored=True)
+        self.service.chat_payload = lambda name, after: (
+            {'messages': [restored, received], 'history_cursor': 1} if after < 1 else {'messages': []})
+
+        self.refresh()
+        self.refresh()
+        transcript = self.controls['transcript']
+        rows = [row.content.controls[0].content.controls for row in transcript.controls
+                if isinstance(row.content, ft.Row)]
+        self.assertEqual([row[0].value for row in rows],
+                         ['Same text', 'Received line', 'Same text'])
+        self.assertIn('Sending…', rows[0][1].value)
+        self.assertTrue(all('Sending…' not in line.value for line in rows[-1][1:]))
 
     def test_reversed_transcript_trims_oldest(self):
         self.service.echo('seed')

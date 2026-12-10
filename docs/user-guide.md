@@ -335,13 +335,14 @@ You can cancel the copy from the same Settings page.
   Pulse are animated. They are also available in launcher **Wardrobe → My items → Cape**
   without downloads or uploads. Built-in capes cannot be deleted.
   Import or drop a cape image, rotate the player to preview it, then choose
-  **CONFIRM** to save and update it immediately. Animated GIFs keep their frames,
-  timing, transparency and loop count, including when Minecraft starts. Uploads
-  fit any image shape onto the cape; files must be at most 8 MB, with up to 500
-  GIF frames and 64 million decoded pixels. Animated sheets are limited to
-  128×64; still HD capes retain their original resolution in game. Animation
-  requires the updated Fabric Cubeon Client; clients without it show the first
-  frame through CustomSkinLoader. Keep Cubeon open while playing.
+  **CONFIRM** to save and update it immediately. GIF, APNG and animated WebP
+  imports keep their frames, transparency, timing and loops in-game. Still and
+  animated cape sheets keep their resolution up to **1024×512** using the
+  2:1 Minecraft layout with a power-of-two width. Other artwork fits the cape
+  panel automatically. Uploads accept up to 8 MB and 500 frames, with up to 32
+  frames at 1024×512. Animation requires the updated Fabric Cubeon Client.
+  Older clients display the first frame through CustomSkinLoader. Keep Cubeon
+  open while playing.
   Cape pages stay loaded when switching tabs. Built-in and custom cape
   choices and No Cape affect your own screen; friends still see the shared
   Cubeon cape, as with the launcher's Cape pane.
@@ -436,7 +437,9 @@ Installed packs use their included `pack.png` or saved project artwork. If no
 image is available, Cubeon shows its logo.
 
 **Check compatibility** in **Mods → Installed** performs a quick local check in
-the background. Resource packs and shaders have the same action. Mod checks read
+the background. Enabling, disabling, or removing an installed Java mod runs a
+fresh check for that instance and shows the result in Installed. Resource packs
+and shaders have the same manual action. Mod checks read
 the actual installed JARs, including bundled modules, required dependencies,
 duplicate copies and declared loader/version conflicts; they make no network requests.
 
@@ -583,6 +586,13 @@ Minecraft's regular chat automatically stacks consecutive identical styled
 messages as **hello ×4** within ten seconds. Different senders, intervening
 messages and server changes start a new stack. This is always enabled and
 changes only the displayed lines; original message history and signatures remain.
+
+**Servers → Overview** shows the selected server’s status, addresses and recent
+RAM usage. Use **Start**, **Restart**, and **Stop** here. The chart measures the
+running Java process. **Configured heap** shows the memory setting for the next
+start. **Players** shows the online count and configured player limit. The live
+count uses the local server’s status response. Use either copy button to copy
+the corresponding address.
 
 Installing a Paper server also prepares its Connect plugin: when no verified
 local copy exists, Cubeon downloads it from the plugin developer's GitHub release,

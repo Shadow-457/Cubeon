@@ -89,6 +89,24 @@ class CosmeticsPicker(unittest.TestCase):
         next(c for c in self.picker_controls() if isinstance(c, ft.Container)
              and hint_message(c.tooltip) == tooltip).cubeon_keyboard_button.on_click(None)
 
+    def test_switching_instances_retains_the_wardrobe_and_updates_guidance(self):
+        self.tab('Back')
+        while self.jobs:
+            self.jobs.pop(0)()
+        wardrobe = self.root.wardrobe
+        pane = self.pane()
+        cards = self.cards()
+        self.preview.reset_mock()
+        thread_safe_ui.refresh.reset_mock()
+        wardrobe.set_instance('1.21.1', 'vanilla')
+        wardrobe.set_instance('1.21.1', 'vanilla')
+        self.assertIs(self.pane(), pane)
+        self.assertEqual(self.cards(), cards)
+        self.assertIn('Pick Fabric or Quilt', hint_message(pane.remove.tooltip))
+        self.assertEqual(pane.remove.cubeon_keyboard_button.tooltip, pane.remove.tooltip)
+        thread_safe_ui.refresh.assert_called_once_with(pane.header_action)
+        self.preview.assert_not_called()
+
     def test_one_click_retains_cards_images_and_skips_repeated_apply(self):
         self.tab('Back')
         for job in list(self.jobs):

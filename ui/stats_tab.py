@@ -1,4 +1,4 @@
-"""Playtime overview, day/week timeline, and server activity."""
+"""Playtime overview, day/week/month timeline, and server activity."""
 from collections import Counter
 from datetime import date, datetime, timedelta
 
@@ -8,39 +8,45 @@ from cubeon import activity, milestones, thread_safe_ui
 from cubeon.theme import FONT_BODY, hover_hint
 from cubeon.background_refresh import BackgroundRefresh
 from ui.content_states import skeleton_block
+from ui.content_tiles import GLASS_BLUR, GLASS_DARK, GLASS_EDGE
 from ui.stats_chart import PlaytimeChart
 
 DAYS = 30
+MONTHS = 12
+GROUPINGS = ("Day", "Week", "Month")
 
 
-def _chart_values(summary, weekly=False):
+def _chart_values(summary, grouping="Day"):
     dates = [date.fromisoformat(value) for value in summary["dates"]]
-    if weekly:
-        groups = {}
-        for day, hours in zip(dates, summary["hours"]):
-            monday = day - timedelta(days=day.weekday())
-            groups[monday] = groups.get(monday, 0) + hours
-        return list(groups.values()), [day.strftime("%d %b") for day in groups]
-    labels = [day.strftime("%d %b") if index in (0, 10, 20) else "" for index, day in enumerate(dates)]
-    labels[-1] = "Today"
-    return summary["hours"], labels
+    if grouping == "Day":
+        labels = [day.strftime("%d %b") for day in dates]
+        labels[-1] = "Today"
+        return summary["hours"], labels
+    if grouping == "Month":
+        format_date = "%b '%y"
+    else:
+        format_date = "%d %b"
+    groups = {}
+    for day, hours in zip(dates, summary["hours"]):
+        start = day.replace(day=1) if grouping == "Month" else day - timedelta(days=day.weekday())
+        groups[start] = groups.get(start, 0) + hours
+    return list(groups.values()), [day.strftime(format_date) for day in groups]
 
 
 def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
                     section_label, go_to_tab,
                     BG, SURFACE, SURFACE_HI, BORDER, ACCENT, ACCENT_DIM,
                     TEXT, TEXT_DIM, DANGER, FONT_DISPLAY, FONT_MONO):
-    selected = {"weekly": False}
     layout = {"viewport": None, "overview": None}
-    cached = {"stats": {}, "ready": False}
-    rim = ft.Colors.with_opacity(.65, BORDER)
+    cached_series = None
 
     def text(value, size=12, muted=False, **kwargs):
         return ft.Text(value, size=size, color=TEXT_DIM if muted else TEXT, font_family=FONT_BODY, **kwargs)
 
-    def panel(content, **kwargs):
-        return ft.Container(content=content, bgcolor=SURFACE, border=ft.border.Border.all(1, rim),
-                            border_radius=12, padding=16, **kwargs)
+    def panel(content, *, padding=16, **kwargs):
+        return ft.Container(content=content, bgcolor=GLASS_DARK,
+                            border=ft.Border.all(1, GLASS_EDGE), blur=GLASS_BLUR,
+                            border_radius=12, padding=padding, **kwargs)
 
     metric_values, metric_details, metrics, metric_skeletons = [], [], [], []
     for index, label in enumerate(("Total playtime", "Last 7 days", "Longest session", "Current streak")):
@@ -56,24 +62,27 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         metrics.append(ft.Container(
             content=ft.Column([text(label, size=11, muted=True), value_slot, detail_slot], spacing=5),
             padding=ft.padding.Padding.symmetric(horizontal=18, vertical=16), col={"xs": 6, "md": 3},
-            border=ft.border.Border(left=ft.border.BorderSide(1, rim)) if index else None))
-    overview = ft.Container(content=ft.ResponsiveRow(metrics, spacing=0, run_spacing=0), bgcolor=SURFACE,
-                            border=ft.border.Border.all(1, rim), border_radius=12, data="stats-overview")
-    chart = PlaytimeChart(ACCENT, rim, TEXT_DIM)
+            border=ft.Border(left=ft.BorderSide(1, GLASS_EDGE)) if index else None))
+    overview = panel(ft.ResponsiveRow(metrics, spacing=0, run_spacing=0), padding=0, data="stats-overview")
+    chart = PlaytimeChart(ACCENT, GLASS_EDGE, TEXT_DIM)
+    range_label = text("Last 30 days", size=11, muted=True, data="stats-chart-range")
 
     def draw_chart():
-        summary = activity.range_summary(cached["stats"], DAYS)
-        chart.set_values(*_chart_values(summary, selected["weekly"]))
+        index = grouping.selected_index
+        range_label.value = "Last 12 months" if GROUPINGS[index] == "Month" else "Last 30 days"
+        thread_safe_ui.refresh(range_label)
+        if cached_series is not None:
+            chart.set_values(*cached_series[index])
 
     def change_group(event):
+        ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
-            selected["weekly"] = event.control.selected_index == 1
             draw_chart()
 
     grouping = ft.CupertinoSlidingSegmentedButton(
         selected_index=0, thumb_color=SURFACE_HI, bgcolor=BG, padding=2,
         controls=[ft.Container(text(label, size=11), padding=ft.padding.Padding.symmetric(horizontal=10, vertical=4))
-                  for label in ("Day", "Week")], on_change=change_group, data="stats-chart-grouping")
+                  for label in GROUPINGS], on_change=change_group, data="stats-chart-grouping")
     chart_loading = ft.Container(
         content=ft.Column([
             skeleton_block(height=1, fill=BORDER),
@@ -88,9 +97,9 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
     timeline = panel(ft.Column([
         ft.ResponsiveRow([
             ft.Container(ft.Row([text("Hours played", weight=ft.FontWeight.W_600),
-                                 text("Last 30 days", size=11, muted=True)], spacing=8), col={"xs": 12, "sm": 6}),
+                                 range_label], spacing=8), col={"xs": 12, "sm": 6}),
             ft.Container(ft.Row([grouping], alignment=ft.MainAxisAlignment.END), col={"xs": 12, "sm": 6}),
-        ], spacing=0, run_spacing=6), chart_host,
+        ], spacing=0, run_spacing=6), chart_host, ft.Container(chart.readout, height=16),
     ], spacing=8), data="stats-timeline")
     servers = ft.Column([], spacing=14, visible=False, data="stats-servers")
     server_loading = ft.Row([skeleton_block(height=12, fill=BORDER, expand=True),
@@ -126,7 +135,7 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         server_panel.width = width if stacked else (width - 14) * .25
         timeline.height = timeline_height
         server_panel.height = 196 if stacked else timeline_height
-        chart.set_height(timeline_height - 32 - toolbar_height - 8)
+        chart.set_height(timeline_height - 32 - toolbar_height - 32)
         chart_host.height = chart.height
         body.opacity = 1
         thread_safe_ui.refresh(body)
@@ -153,10 +162,16 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
     def read_stats():
         # Disk reads and all summary preparation stay outside the control lock.
         stats = milestones.snapshot()
+        today = date.today()
+        daily = activity.range_summary(stats, DAYS, today=today)
+        year, month = divmod(today.year * 12 + today.month - MONTHS, 12)
+        year_days = (today - date(year, month + 1, 1)).days + 1
+        monthly = activity.range_summary(stats, year_days, today=today)
+        series = (_chart_values(daily), _chart_values(daily, "Week"), _chart_values(monthly, "Month"))
         records = activity.clean_sessions(stats.get("session_history"))
-        recent = activity.period_summary(stats, "recent_week")
-        prior = activity.period_summary(stats, "previous_week")["seconds_played"]
-        current, best = activity.streaks(stats)
+        recent = activity.period_summary(stats, "recent_week", today=today)
+        prior = activity.period_summary(stats, "previous_week", today=today)["seconds_played"]
+        current, best = activity.streaks(stats, today=today)
         longest = max(activity.nonnegative(stats.get("longest_session_seconds")),
                       max((row["seconds"] for row in records), default=0))
         values = [activity.duration_label(stats.get("seconds_played")),
@@ -171,16 +186,16 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         comparison = (f"{abs(change):.0f}% {'more' if change >= 0 else 'less'} than the week before" if change else
                       "Same as the week before" if recent["seconds_played"] == prior else "No playtime the week before")
         details = [since, comparison, "Across recorded sessions", f"Best: {best} day{'s' if best != 1 else ''}"]
-        cutoff = date.today() - timedelta(days=DAYS-1)
+        cutoff = today - timedelta(days=DAYS-1)
         counts = Counter()
         for row in records:
             try:
                 day = datetime.fromtimestamp(row["started"] + row["seconds"]).date()
             except (ValueError, OverflowError, OSError):
                 continue
-            if cutoff <= day <= date.today():
+            if cutoff <= day <= today:
                 counts.update(row["servers"])
-        return stats, values, details, counts
+        return series, values, details, counts
 
     def finish_loading():
         for skeleton in metric_skeletons:
@@ -191,8 +206,8 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         chart.control.visible = servers.visible = True
 
     def apply_stats(result):
-        stats, values, details, counts = result
-        cached.update(stats=stats, ready=True)
+        nonlocal cached_series
+        cached_series, values, details, counts = result
         for control, value, detail, caption in zip(metric_values, values, metric_details, details):
             control.value, detail.value = value, caption
         servers.controls[:] = [text("No servers in this range.", size=11, muted=True)] if not counts else [
@@ -207,7 +222,7 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         thread_safe_ui.refresh(server_host)
 
     def failed_stats(error):
-        if cached["ready"]:
+        if cached_series is not None:
             return  # A refresh failure keeps the last complete dashboard.
         finish_loading()
         metric_details[0].value = "Couldn't load stats. Reopen Stats to retry."

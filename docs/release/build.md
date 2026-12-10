@@ -19,16 +19,21 @@ network access to obtain the desktop client and build tools. Linux builds
 need the system libraries required by Flet; running an AppImage may also
 require FUSE support.
 
-The companion mod jars in `assets/jars/` are bundled runtime assets. The platform
-scripts stage assets through `packaging/runtime_assets.py`, which excludes only
-`connect-spigot.jar`, which is also ignored by Git: Paper setup downloads that plugin from its developer's
-GitHub release and caches a verified copy for later servers. Keep the desktop
-client, companion jars and other launcher assets bundled. If you change the
-mod, rebuild its jars before packaging:
+The platform scripts stage runtime assets through `packaging/runtime_assets.py`.
+The staging copy omits test fixtures, local caches, and `connect-spigot.jar`.
+Paper setup downloads that plugin from its developer's GitHub release and caches
+a verified copy. Keep companion jars, asset manifests, and artwork attribution
+in the regular bundle. If you change the mod, rebuild its jars before packaging:
 
 ```bash
 python tools/build_mod_jars.py
 ```
+
+The scripts pass shared PyInstaller exclusions for development-only Python
+modules and bundle the selected Flet desktop client explicitly. A custom build
+with Friends can include voice audio by installing both `sounddevice` and
+`numpy` in its build environment. Standard release jobs install the runtime
+requirements and PyInstaller.
 
 Current jar assembly needs Gradle and JDK 25 or newer. The script reads
 `mod/brackets.json` and verifies the bracket-specific contents. A Java stub
@@ -64,6 +69,10 @@ before launcher code runs. `tools/check_linux_runtime.py` exercises the frozen
 runtime and its native libraries before packing. CI installs `qemu-user` and
 sets `CUBEON_REQUIRE_CPU_CHECK=1`, requiring the probe to pass with a Nehalem CPU
 (no AVX). Local builds without QEMU check the host CPU only.
+
+Both Linux AppImage builds require a C compiler, `pkg-config`, and GTK 3
+development headers. They install the wheel helper under `_internal/native/`.
+Flet loads the helper with the host's GTK libraries.
 
 ```bash
 bash packaging/build_appimage.sh

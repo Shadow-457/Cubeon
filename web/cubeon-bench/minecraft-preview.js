@@ -11,6 +11,7 @@
     this.host = document.getElementById('edPv');
     this.title = document.getElementById('pvT');
     this.materials = [];
+    this.sky = {canvas: document.getElementById('pvSky'), assetId: null, generation: 0, raf: 0};
     this.rx = -22; this.ry = -35; this.zoom = 1; this.auto = true;
     this.width = 240; this.height = 240; this.token = 0; this.raf = 0; this.pointer = null;
     var self = this;
@@ -74,6 +75,47 @@
     var fit = Math.max(.1, Math.min(1, (this.stage.clientWidth - 56) / this.width, (this.stage.clientHeight - 164) / this.height));
     this.world.style.transform = 'scale(' + (fit * this.zoom) + ') rotateX(' + this.rx + 'deg) rotateY(' + this.ry + 'deg)';
     document.getElementById('pvShadow').style.top = 'calc(50% + ' + (this.height * fit * this.zoom * .42) + 'px)';
+    this.queueSky();
+  };
+  Preview.prototype.setSky = async function (assetId) {
+    var sky = this.sky;
+    if (sky.assetId === assetId) { this.queueSky(); return; }
+    sky.assetId = assetId;
+    var generation = ++sky.generation;
+    cancelAnimationFrame(sky.raf); sky.raf = 0;
+    sky.image = null; sky.pose = null; sky.canvas.hidden = true;
+    this.host.classList.remove('sky-on');
+    if (!assetId) return;
+    try {
+      var image = await window.BenchSky.loadAtlas(assetId);
+      if (generation !== sky.generation) return;
+      sky.image = image;
+      this.queueSky();
+    } catch (error) {
+      if (generation === sky.generation) { sky.assetId = null; throw error; }
+    }
+  };
+  Preview.prototype.queueSky = function () {
+    var sky = this.sky, self = this;
+    if (!sky.image || sky.raf || !this.host.classList.contains('on')) return;
+    sky.raf = requestAnimationFrame(function () {
+      sky.raf = 0;
+      var w = self.stage.clientWidth, h = self.stage.clientHeight;
+      if (!w || !h) return;
+      var scale = Math.min(1, 400 / w, 260 / h);
+      var width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
+      var pose = [width, height, self.rx, self.ry].join('/');
+      if (pose === sky.pose) return;
+      if (!sky.frame || sky.frame.width !== width || sky.frame.height !== height) {
+        sky.canvas.width = width; sky.canvas.height = height;
+        sky.frame = new ImageData(width, height);
+      }
+      sky.context = sky.context || sky.canvas.getContext('2d', {alpha: false});
+      window.BenchSky.projectView(sky.image, sky.frame, self.rx, self.ry);
+      sky.context.putImageData(sky.frame, 0, 0);
+      sky.pose = pose; sky.canvas.hidden = false;
+      self.host.classList.add('sky-on');
+    });
   };
 
   function tint(canvas, color) {
@@ -160,11 +202,27 @@
         el.title = 'Click to edit ' + m.doc.e.n;
       }
       if(m.relief)el.dataset.reliefPixel='true';
-      // Slight overlap closes raster seams between independently projected faces.
-      var overlap = m.relief || w > 0 && h > 0 && depth > 0 ? 1 : 0;
+      // Keep the raster tolerance smaller than the thinnest raised wall.
+      var overlap = m.relief ? Math.min(1, s[0] / 10, s[1] / 10) : (w > 0 && h > 0 && depth > 0 ? 1 : 0);
       var faceWidth = s[0] + overlap, faceHeight = s[1] + overlap;
       el.style.width = faceWidth + 'px'; el.style.height = faceHeight + 'px';
       el.style.left = -faceWidth / 2 + 'px'; el.style.top = -faceHeight / 2 + 'px';
+      if (m.clipRects) {
+        // Transparent areas in the combined cap must let other faces receive clicks.
+        var path = m.clipRects.map(function (rect) {
+          var x = rect[0] * faceWidth, y = rect[1] * faceHeight;
+          return 'M' + x + ' ' + y + 'H' + rect[2] * faceWidth + 'V' + rect[3] * faceHeight + 'H' + x + 'Z';
+        }).join(' ');
+        // Clipping the painted 3D plane itself can cut away visible texels
+        // where the browser sorts it against a side wall.
+        var target = document.createElement('div');
+        el.style.pointerEvents = 'none';
+        target.style.position = 'absolute';
+        target.style.inset = '0';
+        target.style.pointerEvents = 'auto';
+        target.style.clipPath = 'path("' + path + '")';
+        el.appendChild(target);
+      }
       if (m.animated) {
         var canvas = document.createElement('canvas');
         canvas.className = 'pv-texture'; canvas.setAttribute('aria-hidden', 'true');
@@ -204,16 +262,19 @@
       return ctx.getImageData(0,0,16,16);
     });
   }
-  function reliefMaterial(doc,layer,rect,edge,surface,composite){
+  function reliefMaterial(doc,layer,rect,edge,surface,composite,alignWall,color){
     var blended=!edge&&composite,source=blended?composite.data:layer.data.data,opacity=blended?1:layer.opacity;
     if(edge){
       var xEdge=edge==='x-'||edge==='x+';
-      var horizontal=xEdge?(surface==='top'||surface==='bottom'):(surface!=='left'&&surface!=='right');
+      var rotation=MT.blockReliefEdges[surface][edge][1], quarterTurn=rotation%180!==0;
+      var horizontal=xEdge?quarterTurn:!quarterTurn;
+      var reversed=alignWall&&(xEdge?rotation===90:rotation>=180);
       var width=horizontal?(xEdge?rect.h:rect.w):1,height=horizontal?1:(xEdge?rect.h:rect.w);
       var canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
       var image=new ImageData(width,height);
       for(var y=0;y<height;y++)for(var x=0;x<width;x++){
         var index=horizontal?x:y;
+        if(reversed)index=(xEdge?rect.h:rect.w)-1-index;
         var px=xEdge?(edge==='x-'?rect.x:rect.x+rect.w-1):rect.x+index;
         var py=xEdge?rect.y+index:(edge==='y-'?rect.y:rect.y+rect.h-1);
         var from=(py*16+px)*4,to=(y*width+x)*4;
@@ -221,6 +282,7 @@
         image.data[to+3]=Math.round(source[from+3]*opacity);
       }
       canvas.getContext('2d').putImageData(image,0,0);
+      tint(canvas, color);
       return {doc:{id:doc.id,e:{src:doc.e.src,n:doc.e.n}},url:canvas.toDataURL(),elements:[],surfaces:[],relief:true};
     }
     var image=new ImageData(rect.w,rect.h);
@@ -231,6 +293,7 @@
     }
     var canvas=document.createElement('canvas');canvas.width=rect.w;canvas.height=rect.h;
     canvas.getContext('2d').putImageData(image,0,0);
+    tint(canvas, color);
     return {doc:{id:doc.id,e:{src:doc.e.src,n:doc.e.n}},url:canvas.toDataURL(),elements:[],surfaces:[],relief:true};
   }
   function drawBlockRelief(preview, model, face, rect, near, far, materials, only, innerFloor) {
@@ -243,32 +306,57 @@
       materials, {only: only, innerFloor: innerFloor});
   }
 
+  function drawRaisedBlockLayer(preview, doc, model, face, item, heights, rim) {
+    var spec = model.faces[face], caps = new Map();
+    var color = item.biomeTint && doc.viewTint !== false ? spec.tint : null;
+    var pixels = (item.composite || item.layer.data).data;
+    item.rects.forEach(function (source) {
+      var rect = MT.clipFaceRect(spec, source);
+      if (!rect) return;
+      var far = rect.base + rect.depth;
+      var cap = caps.get(far);
+      if (!cap) {
+        cap = {image: new ImageData(16, 16), rects: []};
+        caps.set(far, cap);
+      }
+      cap.rects.push(rect);
+      for (var y = rect.y; y < rect.y + rect.h; y++) {
+        var offset = (y * 16 + rect.x) * 4;
+        cap.image.data.set(pixels.subarray(offset, offset + rect.w * 4), offset);
+      }
+      Object.entries(MT.blockReliefEdges[face]).forEach(function ([edge, wallSpec]) {
+        MT.blockReliefWalls(spec, rect, edge, heights, rim).forEach(function (wall) {
+          var texture = reliefMaterial(doc, item.layer, wall.rect, edge, face, null, true, color);
+          drawBlockRelief(preview, model, face, MT.reliefWallPlane(wall.rect, edge), wall.near, far,
+            sameMaterial(texture), [wallSpec[0]]);
+        });
+      });
+      MT.blockReliefRimPieces(rect, rim).forEach(function (piece) {
+        var texture = reliefMaterial(doc, item.layer, piece.pixels, null, face, item.composite, false, color);
+        drawBlockRelief(preview, model, face, piece.bounds, rim, rim, sameMaterial(texture), [face]);
+      });
+    });
+    // Paint contiguous texels at one elevation together. A separately
+    // transformed rectangle for each run leaves hairlines through the art.
+    var uv = spec.uv || [0, 0, 16, 16], bounds = {x: uv[0], y: uv[1], w: uv[2], h: uv[3]};
+    caps.forEach(function (cap, far) {
+      var texture = reliefMaterial(doc, item.layer, bounds, null, face, cap.image, false, color);
+      texture.clipRects = cap.rects.map(function (rect) {
+        var x = rect.x - bounds.x, y = rect.y - bounds.y;
+        return [x / bounds.w, y / bounds.h, (x + rect.w) / bounds.w, (y + rect.h) / bounds.h];
+      });
+      drawBlockRelief(preview, model, face, bounds, far, far, sameMaterial(texture), [face]);
+    });
+  }
+
   function addSignedReliefPixels(preview,doc,model,depths){
     var faces=MT.blockReliefFaces(model,doc.id,false);
     if(doc.w!==16||doc.h!==16||doc.layout||!faces.length)throw new Error('Depth relief needs a supported static 16×16 block face texture.');
     var layer={data:doc.data,opacity:1},flat=new Float32Array(256),positive=MT.reliefRectangles(doc.data,1,flat,depths),negative=MT.reliefRectangles(doc.data,1,flat,depths,'negative');
     var count=(positive.length+negative.length)*faces.length;
     if(count>380)throw new Error('This relief has too many raised or recessed areas for a Minecraft block model. Reduce or merge the affected areas.');
-    var byPixel=Array.from({length:256},function(){return []});
-    for(var i=0;i<256;i++)if(depths[i]>0)byPixel[i].push({base:0,top:depths[i]});
-    function covered(index,from,to){
-      if(index<0||index>=256)return false;
-      var intervals=byPixel[index],height=from;
-      for(var i=0;i<intervals.length;i++){
-        if(intervals[i].base>height+.0001)continue;
-        if(intervals[i].top>height)height=intervals[i].top;
-        if(height>=to-.0001)return true;
-      }
-      return false;
-    }
-    var edgeNames={
-      top:{'x-':'left','x+':'right','y-':'back','y+':'front'},
-      bottom:{'x-':'left','x+':'right','y-':'front','y+':'back'},
-      front:{'x-':'left','x+':'right','y-':'top','y+':'bottom'},
-      back:{'x-':'right','x+':'left','y-':'top','y+':'bottom'},
-      left:{'x-':'back','x+':'front','y-':'top','y+':'bottom'},
-      right:{'x-':'front','x+':'back','y-':'top','y+':'bottom'}
-    },floorNames={top:'bottom',bottom:'top',front:'back',back:'front',left:'right',right:'left'};
+    var heights=depths.map(function(depth,index){return doc.data.data[index*4+3]?Math.max(0,depth):0});
+    var floorNames={top:'bottom',bottom:'top',front:'back',back:'front',left:'right',right:'left'};
     function edgeVisible(rect,edge,depth){
       var length=edge==='x-'||edge==='x+'?rect.h:rect.w;
       for(var i=0;i<length;i++){
@@ -278,34 +366,21 @@
       }
       return false;
     }
-    positive.forEach(function(source){
-      var material=reliefMaterial(doc,layer,source,null,'front');
-      faces.forEach(function(face){
-        var rect=MT.clipFaceRect(model.faces[face],source);
-        if(!rect)return;
-        var materials=sameMaterial(rect===source?material:reliefMaterial(doc,layer,rect,null,'front'));
-        var only=[face];
-        ['x-','x+','y-','y+'].forEach(function(edge){
-          var length=edge==='x-'||edge==='x+'?rect.h:rect.w,visible=false;
-          for(var i=0;i<length;i++){
-            var x=edge==='x-'?rect.x-1:edge==='x+'?rect.x+rect.w:rect.x+i;
-            var y=edge==='y-'?rect.y-1:edge==='y+'?rect.y+rect.h:rect.y+i;
-            if(x<0||x>15||y<0||y>15||!covered(y*16+x,0,rect.depth)){visible=true;break}
-          }
-          if(visible){var side=edgeNames[face][edge];only.push(side);materials[side]=reliefMaterial(doc,layer,rect,edge,face)}
-        });
-        drawBlockRelief(preview,model,face,rect,0,rect.depth,materials,only);
-      });
+    var biomeTint = MT.reliefUsesBiomeTint(doc.data, depths);
+    var item = {rects: positive, layer: layer, biomeTint: biomeTint};
+    faces.forEach(function(face){
+      drawRaisedBlockLayer(preview,doc,model,face,item,heights,0);
     });
     negative.forEach(function(source){
-      var depth=-source.depth,material=reliefMaterial(doc,layer,source,null,'front');
+      var depth=-source.depth;
       faces.forEach(function(face){
         var rect=MT.clipFaceRect(model.faces[face],source);
         if(!rect)return;
-        var materials=sameMaterial(rect===source?material:reliefMaterial(doc,layer,rect,null,'front'));
+        var color=biomeTint&&doc.viewTint!==false?model.faces[face].tint:null;
+        var materials=sameMaterial(reliefMaterial(doc,layer,rect,null,face,null,false,color));
         var only=[floorNames[face]];
         ['x-','x+','y-','y+'].forEach(function(edge){
-          if(edgeVisible(rect,edge,depth)){var side=edgeNames[face][edge];only.push(side);materials[side]=reliefMaterial(doc,layer,rect,edge,face)}
+          if(edgeVisible(rect,edge,depth)){var side=MT.blockReliefEdges[face][edge][0];only.push(side);materials[side]=reliefMaterial(doc,layer,rect,edge,face,null,false,color)}
         });
         drawBlockRelief(preview,model,face,rect,-depth,0,materials,only,floorNames[face]);
       });
@@ -319,58 +394,25 @@
     if(!faces.length)return;
     if(doc.w!==16||doc.h!==16||doc.layout)throw new Error('Raised pixels need a supported static 16×16 block face texture.');
     var surfaces=layerSurfaceImages(doc.layers);
-    var heights=new Float32Array(256),byPixel=Array.from({length:256},function(){return []}),rectangles=[],count=0;
+    var heights=new Float32Array(256),opaque=new Uint8Array(256),groups=[],count=0;
     layers.forEach(function(layer){
-      var depths=MT.layerDepths(layer),rects=MT.reliefRectangles(layer.data,layer.opacity,heights,depths);
+      var depths=MT.layerDepths(layer).map(function(depth,index){
+        return Math.round(layer.data.data[index*4+3]*layer.opacity)?depth:0;
+      });
+      var rects=MT.reliefRectangles(layer.data,layer.opacity,heights,depths);
       count+=rects.length*faces.length;
       if(count>380)throw new Error('This relief has too many raised areas for a Minecraft block model. Reduce or merge the raised areas.');
       var composite=surfaces[doc.layers.indexOf(layer)];
-      rects.forEach(function(rect){rectangles.push({layer:layer,rect:rect,depth:rect.depth,composite:composite,material:reliefMaterial(doc,layer,rect,null,'front',composite)});});
-      for(var i=0;i<256;i++)if(layer.data.data[i*4+3]&&layer.opacity>0&&depths[i]>0){
-        var voxel={base:heights[i],top:heights[i]+depths[i]};
-        byPixel[i].push(voxel);heights[i]+=depths[i];
+      groups.push({layer: layer, rects: rects, composite: composite, biomeTint: MT.reliefUsesBiomeTint(layer.data, depths)});
+      for(var i=0;i<256;i++)if(depths[i]>0){
+        heights[i]+=depths[i];
+        opaque[i]=Math.round(layer.data.data[i*4+3]*layer.opacity)===255;
       }
     });
-    function covered(index,from,to){
-      if(index<0||index>=256)return false;
-      var intervals=byPixel[index],height=from;
-      for(var i=0;i<intervals.length;i++){
-        if(intervals[i].base>height+.0001)continue;
-        if(intervals[i].top>height)height=intervals[i].top;
-        if(height>=to-.0001)return true;
-      }
-      return false;
-    }
-    function edgeCovered(rect,edge,base,top){
-      var length=edge==='x-'||edge==='x+'?rect.h:rect.w;
-      for(var i=0;i<length;i++){
-        var x=edge==='x-'?rect.x-1:edge==='x+'?rect.x+rect.w:rect.x+i;
-        var y=edge==='y-'?rect.y-1:edge==='y+'?rect.y+rect.h:rect.y+i;
-        if(x<0||x>15||y<0||y>15||!covered(y*16+x,base,top))return false;
-      }
-      return true;
-    }
-    var edgeNames={
-      top:{'x-':'left','x+':'right','y-':'back','y+':'front'},
-      bottom:{'x-':'left','x+':'right','y-':'front','y+':'back'},
-      front:{'x-':'left','x+':'right','y-':'top','y+':'bottom'},
-      back:{'x-':'right','x+':'left','y-':'top','y+':'bottom'},
-      left:{'x-':'back','x+':'front','y-':'top','y+':'bottom'},
-      right:{'x-':'front','x+':'back','y-':'top','y+':'bottom'}
-    };
-    rectangles.forEach(function(item){
-      var layer=item.layer;
+    var rim=MT.blockReliefRim(model,faces,heights,opaque);
+    groups.forEach(function(item){
       faces.forEach(function(face){
-        var r=MT.clipFaceRect(model.faces[face],item.rect);
-        if(!r)return;
-        var material=r===item.rect?item.material:reliefMaterial(doc,layer,r,null,'front',item.composite);
-        var only=[face],materials=sameMaterial(material);
-        ['x-','x+','y-','y+'].forEach(function(edge){
-          if(!edgeCovered(r,edge,r.base,r.base+item.depth)){
-            var side=edgeNames[face][edge];only.push(side);materials[side]=reliefMaterial(doc,layer,r,edge,face);
-          }
-        });
-        drawBlockRelief(preview,model,face,r,r.base,r.base+item.depth,materials,only);
+        drawRaisedBlockLayer(preview,doc,model,face,item,heights,rim);
       });
     });
   }

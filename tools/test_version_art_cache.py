@@ -179,8 +179,8 @@ def find_play_rows():
 check("the Play tab no longer mounts an instance list", not find_play_rows(),
       str(sorted(find_play_rows())))
 
-picker_btn = fz.clickable_with_subtext(page, "pick a minecraft version")
-check("the Game-version button exists", bool(picker_btn))
+picker_btn = fz.find(page, lambda c: getattr(c, "data", None) == "play-switch-instance")
+check("the instance switch exists", bool(picker_btn))
 picker_model = None
 if picker_btn:
     picker_model = inspect.getclosurevars(
@@ -188,11 +188,10 @@ if picker_btn:
     driver._fire_named(picker_btn[0], "on_click", "open version panel")
 panel = picker_model.panel if picker_model else None
 
-banner_host = backdrops[0]
-banner_image = banner_host.image
+banner_image = backdrops[0]
 banner_state = banner_image.src
 encode = configure_encode_object_for_msgpack(BaseControl)
-initial, _, _ = ObjectPatch.from_diff(None, banner_host, BaseControl)
+initial, _, _ = ObjectPatch.from_diff(None, banner_image, BaseControl)
 msgpack.packb(initial.to_message(), default=encode)
 painted, timers = [], []
 with patch.object(thread_safe_ui, 'refresh', side_effect=painted.append), patch.object(
@@ -202,13 +201,13 @@ with patch.object(thread_safe_ui, 'refresh', side_effect=painted.append), patch.
         picker_model.close()
         timers.pop()()
         picker_model.open()
-        changes, added, removed = ObjectPatch.from_diff(banner_host, banner_host, BaseControl)
+        changes, added, removed = ObjectPatch.from_diff(banner_image, banner_image, BaseControl)
         wire = msgpack.packb(changes.to_message(), default=encode)
-        check(f"sidebar cycle {cycle + 1} retains both background images and fade state",
-              banner_host.image is banner_image and banner_image.src == banner_state)
+        check(f"sidebar cycle {cycle + 1} retains the gapless backdrop",
+              banner_image.src == banner_state and banner_image.gapless_playback)
         check(f"sidebar cycle {cycle + 1} sends no background image/remount patch",
               not added and not removed and b'src' not in wire
-              and banner_host not in painted)
+              and banner_image not in painted)
 
 
 def find_panel_rows():
@@ -244,10 +243,30 @@ check("exactly one card starts selected", len(selected_before) == 1,
 target = next(vid for vid in rows if vid not in selected_before)
 
 driver._fire_named(rows[target], "on_click", "panel card select")
+current_backdrops = [c for c in every_control(page) if c.data == "window-backdrop"]
 check("changing the selected version retains the window backdrop",
-      banner_host.image is banner_image)
+      len(current_backdrops) == 1 and current_backdrops[0] is banner_image)
 check("changing the selected version updates its promotional artwork",
-      banner_host.image.src == version_art.key_art_src(target))
+      banner_image.src == version_art.key_art_src(target))
+chrome_images = [c for c in every_control(page) if getattr(c, "src", None)
+                 == version_art.key_art_blurred_src(target)]
+check("both chrome strips share one small decode",
+      len(chrome_images) == 2 and all(c.cache_width == 640 for c in chrome_images))
+
+page.width, page.height = 1008, 630
+page.media = SimpleNamespace(device_pixel_ratio=1)
+page.on_resize(None)
+check("the actual page resize sizes the retained cover for the viewport", banner_image.cache_width == 1280)
+with patch.object(thread_safe_ui, "refresh", side_effect=painted.append):
+    painted.clear()
+    page.width = 1200
+    page.on_resize(None)
+    check("a resize within the same bucket sends no backdrop patch", banner_image not in painted)
+    page.media.device_pixel_ratio = 2
+    page.on_media_change(None)
+    check("a change in pixel density restores the full resolution when needed",
+          banner_image.cache_width is None and banner_image in painted)
+
 check("selecting a card closes the panel",
       picker_model is not None and not picker_model.is_open())
 driver._fire_named(picker_btn[0], "on_click", "reopen version panel")

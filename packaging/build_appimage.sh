@@ -14,6 +14,8 @@ APP_VERSION="$(python tools/release_version.py current)"
 export PYINSTALLER_CONFIG_DIR="$BUILD_WORK/cache"
 RUNTIME_ASSETS="$(python packaging/runtime_assets.py)"
 trap 'rm -rf "$RUNTIME_ASSETS"' EXIT
+PYINSTALLER_EXCLUDE_ARGS="$(python packaging/runtime_assets.py --pyinstaller-excludes)"
+read -r -a PYINSTALLER_EXCLUDES <<< "$PYINSTALLER_EXCLUDE_ARGS"
 
 FLET_VERSION="$(python -c 'import flet_desktop.version; print(flet_desktop.version.version)')"
 CLIENT_TAR="$(python -c 'import flet_desktop; print(flet_desktop.get_artifact_filename())')"
@@ -26,20 +28,24 @@ if [ ! -s "$APP_DIR/$CLIENT_TAR" ]; then
 fi
 echo "+ bundled flet client: $APP_DIR/$CLIENT_TAR"
 
+# flet-desktop scans the top level of build/linux for a launchable client.
+WHEEL_LIBRARY="$BUILD_WORK/native/libcubeon-wheel.so"
+python -m cubeon.desktop_scroll "$WHEEL_LIBRARY"
+
 python -m PyInstaller --noconfirm --clean --onedir --name Cubeon \
   --distpath "$BUILD_DIST" --workpath "$BUILD_WORK/work" --specpath "$BUILD_WORK" \
   --add-data "$RUNTIME_ASSETS:assets" \
+  --add-data "$APP_DIR/$CLIENT_TAR:flet_desktop/app" \
   --add-data "$PWD/mod/brackets.json:mod" \
   --add-data "$PWD/packaging/install_linux.sh:setup" \
+  "${PYINSTALLER_EXCLUDES[@]}" \
   --collect-data flet \
   --collect-submodules flet \
   --collect-binaries flet \
   --collect-data minecraft_launcher_lib \
   --collect-submodules minecraft_launcher_lib \
   --collect-binaries minecraft_launcher_lib \
-  --collect-data flet_desktop \
   --collect-submodules flet_desktop \
-  --collect-binaries flet_desktop \
   --collect-submodules cubeon.lang \
   --collect-submodules templates \
   "$PWD/main.py"
@@ -51,6 +57,9 @@ rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 mv "$BUILD_DIST/Cubeon/"* "$APPDIR/usr/bin/"
 rmdir "$BUILD_DIST/Cubeon"
+# Install after freezing so only the helper ships, using the host GTK stack.
+mkdir -p "$APPDIR/usr/bin/_internal/native"
+cp "$WHEEL_LIBRARY" "$APPDIR/usr/bin/_internal/native/"
 cp assets/icon_256.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/cubeon.png"
 cp assets/icon_256.png "$APPDIR/cubeon.png"
 cat > "$APPDIR/cubeon.desktop" <<'EOF'

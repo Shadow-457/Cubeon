@@ -1,7 +1,7 @@
 # Launcher background artwork
 
 Title-free Minecraft wallpapers and official release screenshots, bundled for immediate offline display.
-All covers come from Minecraft's official Collectibles page or Minecraft.net release articles.
+All covers come from Mojang's Collectibles page or official release notes.
 Most covers are 2560 x 1440, without enlargement. Bats and Pots is 3840 x 2160;
 Bundles of Bravery is 1920 x 1080. Trails & Tales uses a 2058 x 1440 official wallpaper
 cropped to 2058 x 1020 to remove its logo and title.
@@ -35,6 +35,7 @@ The `blurred/` directory contains pre-blurred copies for fixed glass chrome and 
 | 26.1.x | Tiny Takeover | 2560 x 1440 | [Download](https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/software/wallpapers_tiny_takeover_drop.zip) |
 | 26.2.x | Chaos Cubed | 2560 x 1440 | [Download](https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/software/wallpapers_chaos_cubed_drop.zip) |
 | 26.3.x | Wilderness Bound | 2560 x 1440 | [Download](https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/software/wallpapers_wilderness_bound_drop.zip) |
+| 26.4.x | Deep Freeze | 1280 x 720 | [Mojang release artwork](https://launchercontent.mojang.com/v2/images/26.411280x720.jpg) |
 
 `sources.json` records original dimensions and exact archive members for wallpaper bundles.
 

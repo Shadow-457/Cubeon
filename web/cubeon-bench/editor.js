@@ -301,7 +301,7 @@
     d.selection=null;var changedView=d.frameView!==frameView;if(frame!=null)d.frame=Math.max(0,Math.min(d.layout.steps.length-1,frame));d.frameView=frameView;
     redraw();if(changedView)setZoom(fitZoom(d),true);else setZoom(E.zoom);sync();persist();
   }
-  function commit(d){
+  function commit(d,refreshLayers){
     var p=E.p,now=Date.now();
     var encoded=codec.encode(d.data),old=d.committed,animation=JSON.stringify(d.animationOverride);
     var changed=!old||old.w!==encoded.w||old.h!==encoded.h||old.pixels!==encoded.pixels||d.committedAnimation!==animation;
@@ -317,7 +317,7 @@
     p.thumb=t.toDataURL();
     p.thumbTexture=d.id;
     if(changed)CB.recordTextureEdit(p,d.id);
-    var saved=CB.save();sync();renderTabs();renderLeft();
+    var saved=CB.save();sync(refreshLayers);renderTabs();renderLeft();
     if(E.cur==='preview')buildPreview();
     return saved;
   }
@@ -539,6 +539,7 @@
     var pv=id==='preview';
     if(pv){ed.classList.remove('l-open','r-open');$('#pvW').innerHTML='';$('#pvT').textContent='Loading preview…'}
     $('#edPv').classList.toggle('on',pv);
+    syncPreviewSky();
     $('#edArea').style.display='none';$('#edHud').style.display='none';
     $('#edEmpty').style.display=pv?'none':'flex';
     $('#edEmpty b').textContent=id?'Loading texture…':'No texture open';
@@ -639,6 +640,16 @@
     if(E.doc.e.cat==='block'&&!E.faceModel)E.faceModel=MT.blockModel(E.doc.e,E.catalog);
     return preview.build(E.doc,E.p.type==='skin',Motion.reduced(),E.faceModel);
   }
+  function syncPreviewSky(){
+    var project=E.p,control=$('#pvSkyToggle');
+    var sky=E.cur==='preview'&&project&&project.type==='pack'&&project.sky;
+    var enabled=!!sky&&project.skyPreview!==false;
+    control.hidden=!sky;control.setAttribute('aria-pressed',String(enabled));
+    preview.setSky(enabled?sky.assetId:null).catch(function(error){
+      if(E.p!==project||E.cur!=='preview')return;
+      control.setAttribute('aria-pressed','false');CB.toast(error.message);
+    });
+  }
 
   /* ---------- search ---------- */
   function renderRes(){
@@ -686,6 +697,7 @@
     root.innerHTML=values.length?values.map(function(color){var hex='#'+hex2(color[0])+hex2(color[1])+hex2(color[2]),alpha=color[3]/255;return '<button class="texture-color" type="button" data-texture-color="'+hex+'" data-alpha="'+color[3]+'" aria-label="Use '+hex.toUpperCase()+' at '+Math.round(alpha*100)+'% opacity" title="'+hex.toUpperCase()+' · '+Math.round(alpha*100)+'%"><span style="background:rgba('+color.slice(0,3).join(',')+','+alpha+')"></span></button>'}).join(''):'<span class="mu" style="font-size:11px">No colors yet.</span>';
     var more=$('#texturePaletteMore');more.hidden=d.palette.length<=PALETTE_PAGE;more.textContent='More colors · '+(page+1)+' / '+Math.ceil(d.palette.length/PALETTE_PAGE);
   }
+  var depthScale=1000,depthStep=1/depthScale,depthInputs='[data-layer-depth],[data-layer-depth-value]';
   function renderLayers(){
     var root=$('#textureLayers'),d=E.doc;
     if(!d){root.innerHTML='';$('#layerAdd').disabled=$('#layerDuplicate').disabled=$('#layerMerge').disabled=true;return}
@@ -699,11 +711,26 @@
         '<button class="layer-icon" type="button" data-layer-delete="'+id+'" aria-label="Delete '+esc(layer.name)+'"'+(d.layers.length===1?' disabled':'')+'>×</button></div>'+
         '<input class="layer-name" data-layer-name="'+id+'" maxlength="40" aria-label="Layer name" value="'+esc(layer.name)+'">'+
         '<label class="layer-opacity">Opacity <input type="range" min="0" max="100" value="'+Math.round(layer.opacity*100)+'" data-layer-opacity="'+id+'" aria-label="'+esc(layer.name)+' opacity"><output>'+Math.round(layer.opacity*100)+'%</output></label>'+
-        (supportsLayerDepth(d)?'<label class="layer-opacity">3D depth <input type="range" min="0" max="4" step="0.25" value="'+(layer.depth||0)+'" data-layer-depth="'+id+'" aria-label="'+esc(layer.name)+' 3D depth"><output>'+(layer.depth||0)+' px</output></label><label class="layer-mirror"><input type="checkbox" data-layer-mirror="'+id+'"'+(layer.mirrorDepth?' checked':'')+' aria-label="'+esc(layer.name)+' mirror raised depth"> Mirror raised depth</label>':'')+'</div>';
+        (supportsLayerDepth(d)?'<div class="layer-opacity layer-depth"><label for="layer-depth-'+id+'">3D depth</label>'+
+          '<input id="layer-depth-'+id+'" type="range" min="0" max="4" step="'+depthStep+'" value="'+(layer.depth||0)+'" data-layer-depth="'+id+'" aria-label="'+esc(layer.name)+' 3D depth">'+
+          '<label class="layer-depth-number"><input class="pack-input" type="number" inputmode="decimal" min="0" max="4" step="'+depthStep+'" value="'+(layer.depth||0)+'" data-layer-depth-value="'+id+'" aria-label="'+esc(layer.name)+' exact 3D depth in pixels"><span aria-hidden="true">px</span></label></div>'+
+          '<label class="layer-mirror"><input type="checkbox" data-layer-mirror="'+id+'"'+(layer.mirrorDepth?' checked':'')+' aria-label="'+esc(layer.name)+' mirror raised depth"> Mirror raised depth</label>':'')+'</div>';
     }).join('');
     $('#layerAdd').disabled=d.layers.length>=24;
     $('#layerDuplicate').disabled=d.layers.length>=24;
     $('#layerMerge').disabled=d.layers.length<2;
+  }
+  function updateLayerDepth(d,target){
+    var id=target.dataset.layerDepth||target.dataset.layerDepthValue;
+    var layer=d.layers.find(function(item){return item.id===id});if(!layer)return false;
+    var current=layer.depth||0,value=target.valueAsNumber;
+    var next=Number.isFinite(value)?Math.max(0,Math.min(4,Math.round(value*depthScale)/depthScale)):current;
+    if(next!==current){
+      if(!target.dataset.undoCaptured){pushUndo(d,true);target.dataset.undoCaptured='true'}
+      layer.depth=next;
+    }
+    $$(depthInputs,target.closest('.layer-depth')).forEach(function(input){input.value=next});
+    return !!target.dataset.undoCaptured;
   }
   function finishLayerChange(d){redraw();sync();commit(d)}
   function changeLayer(action,id){
@@ -733,9 +760,9 @@
       pushUndo(d);d.layers.splice(index,1);d.layers.splice(target,0,layer);finishLayerChange(d);
     }
   }
-  function sync(){
+  function sync(refreshLayers){
     textureColors();
-    renderLayers();
+    if(refreshLayers!==false)renderLayers();
     $('#brushCustom').value=E.size;
     toolButtons.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.t===E.tool)});
     if(lastTool!==E.tool){var more=$('#morePaintTools');if(more)more.open=!!more.querySelector('[data-t="'+E.tool+'"]');lastTool=E.tool;}
@@ -762,6 +789,10 @@
     if(t.closest('#texturePaletteMore')&&E.doc){E.doc.palettePage=((E.doc.palettePage||0)+1)%Math.ceil(E.doc.palette.length/PALETTE_PAGE);textureColors();return}
     if(t.closest('#tintToggle')&&E.doc){var d=E.doc;d.viewTint=!d.viewTint;E.p.tintView=E.p.tintView||{};E.p.tintView[d.id]=d.viewTint;CB.save();redraw();sync();renderLeft();renderTabs();ovl();return}
     if(t.closest('#textureImport,#canvasImport')){importImage();return}
+    if(t.closest('#canvasSky')&&E.p&&E.p.type==='pack'){picker.close(false);window.BenchSky.open(E.p);return}
+    if((b=t.closest('#pvSkyToggle'))&&E.cur==='preview'&&E.p?.sky){
+      E.p.skyPreview=b.getAttribute('aria-pressed')!=='true';CB.save();syncPreviewSky();return;
+    }
     if(t.closest('#layerAdd')){if(E.doc)changeLayer('add',E.doc.activeLayerId);return}
     if(t.closest('#layerDuplicate')){if(E.doc)changeLayer('duplicate',E.doc.activeLayerId);return}
     if(t.closest('#layerMerge')){changeLayer('merge');return}
@@ -799,12 +830,13 @@
     if(t.closest('#edRedo')){redo();return}
   });
   ed.addEventListener('input',function(e){
-    var target=e.target,d=E.doc;if(!d||!target.matches('[data-layer-opacity],[data-layer-depth]'))return;
-    var isDepth=target.matches('[data-layer-depth]'),layer=d.layers.find(function(item){return item.id===(isDepth?target.dataset.layerDepth:target.dataset.layerOpacity)});if(!layer)return;
+    var target=e.target,d=E.doc;if(!d)return;
+    if(target.matches('[data-layer-depth]')){updateLayerDepth(d,target);return}
+    if(!target.matches('[data-layer-opacity]'))return;
+    var layer=d.layers.find(function(item){return item.id===target.dataset.layerOpacity});if(!layer)return;
     if(!target.dataset.undoCaptured){pushUndo(d,true);target.dataset.undoCaptured='true'}
-    if(isDepth)layer.depth=Math.max(0,Math.min(4,Number(target.value)));
-    else layer.opacity=Math.max(0,Math.min(1,Number(target.value)/100));
-    var output=target.parentNode.querySelector('output');if(output)output.value=target.value+(isDepth?' px':'%');
+    layer.opacity=Math.max(0,Math.min(1,Number(target.value)/100));
+    target.parentNode.querySelector('output').value=target.value+'%';
     redraw();
   });
   ed.addEventListener('change',function(e){
@@ -813,12 +845,17 @@
       var layer=d.layers.find(function(item){return item.id===target.dataset.layerName}),name=target.value.trim().slice(0,40);
       if(layer&&name&&layer.name!==name){pushUndo(d,true);layer.name=name;commit(d)}
       else if(layer)target.value=layer.name;
-    }else if(target.matches('[data-layer-opacity],[data-layer-depth]')){
+    }else if(target.matches(depthInputs)){
+      if(updateLayerDepth(d,target)){delete target.dataset.undoCaptured;commit(d,false)}
+    }else if(target.matches('[data-layer-opacity]')){
       delete target.dataset.undoCaptured;commit(d);
     }else if(target.matches('[data-layer-mirror]')){
       var mirrorLayer=d.layers.find(function(item){return item.id===target.dataset.layerMirror});if(!mirrorLayer)return;
       pushUndo(d,true);mirrorLayer.mirrorDepth=!!target.checked;redraw();commit(d);
     }
+  });
+  $('#textureLayers').addEventListener('keydown',function(e){
+    if(e.key==='Enter'&&e.target.matches('[data-layer-depth-value]')){e.preventDefault();e.target.blur()}
   });
   $('#edCat').innerHTML=MT.options();
   $('#edCat').addEventListener('change',function(){E.cat=this.value;E.page=0;renderLeft();persist()});
@@ -975,7 +1012,7 @@
   }
   function refreshDetails(){
     if(!E.p)return;
-    $('#edName').textContent=E.p.name;$('#edDetails').hidden=E.p.type==='skin';var pl=$('#edPackLabel');if(pl)pl.textContent=E.p.type==='skin'?'Skin':'Texture pack';
+    $('#edName').textContent=E.p.name;$('#edDetails').hidden=$('#canvasSky').hidden=E.p.type==='skin';var pl=$('#edPackLabel');if(pl)pl.textContent=E.p.type==='skin'?'Skin':'Texture pack';
     var ln=$('.local-note',ed);if(ln)ln.textContent=E.p.type==='skin'?'Autosaves on this device · export a PNG':'Autosaves on this device · export a ZIP to share';
     $('#edExport').setAttribute('aria-label',E.p.type==='skin'?'Export skin PNG':'Export Minecraft resource pack ZIP');$('#edExport').title=E.p.type==='skin'?'Export skin PNG':'Export resource pack ZIP';renderPal();
   }
@@ -984,7 +1021,7 @@
     endPan();E.hand=false;
     lastTool=null;$$('#edRight details').forEach(function(details){details.open=false});
     if(drag)end();
-    var token=++activeToken;preview.stop();picker.close(false);ImageImporter.close();animationControls.stop();
+    var token=++activeToken;preview.stop();preview.setSky(null);picker.close(false);ImageImporter.close();animationControls.stop();
     if(packSession){packSession.release();packSession=null;}
     E.loading=true;E.doc=null;E.catalog=MT;$('#edQ').disabled=true;
     E.p=p;p.edits=p.edits||{};E.docs={};E.pending={};BC={};E.faceModel=null;E.open=[];E.cur=null;E.last=null;E.q='';E.page=0;E.tool='pencil';E.size=1;E.mx=E.my=false;E.alpha=100;E.grid=D.set.grid!==false;hover=null;animationControls.refresh();
@@ -1019,7 +1056,7 @@
   }
   function close(){
     releaseSpaceHand();endPan();E.hand=false;
-    if(drag)end();activeToken++;preview.stop();picker.close(false);ImageImporter.close();animationControls.stop();
+    if(drag)end();activeToken++;preview.stop();preview.setSky(null);picker.close(false);ImageImporter.close();animationControls.stop();
     if(E.p&&!E.loading)persist();
     ed.classList.remove('show','l-open','r-open','frames-open');document.body.style.overflow='';
     $('#app>.main').inert=false;$('#app>.sb').inert=false;

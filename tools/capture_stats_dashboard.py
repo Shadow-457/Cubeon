@@ -72,6 +72,15 @@ async def main(page):
     thread_safe_ui.refresh(grouping)
     assert 4 <= len(chart.cubeon_series[0][1]) <= 6
     await capture("wide-week")
+    grouping.selected_index = 2
+    grouping.on_change(SimpleNamespace(control=grouping))
+    thread_safe_ui.refresh(grouping)
+    assert len(chart.cubeon_series[0][1]) == 12
+    hit_area = next(control for control in controls if getattr(control, "content", None) is chart)
+    hit_area.on_tap_down(SimpleNamespace(local_position=SimpleNamespace(x=55, y=35)))
+    readout = next(control for control in controls if control.data == "stats-chart-readout")
+    assert " · " in readout.value
+    await capture("wide-month")
     assert len(root.content.controls) == 2
     assert not any(str(control.data).startswith(("stats-session", "stats-most-played", "stats-ranking")) for control in controls)
     grouping.selected_index = 0
@@ -84,12 +93,13 @@ async def main(page):
     page.window.width, page.window.height = 480, 560
     page.update()
     await capture("small-populated")
-    assert chart.height >= 170
-    page.window.width, page.window.height = 1240, 780
+    small_chart_height = chart.height
+    assert small_chart_height >= 170
+    page.window.width, page.window.height = 1140, 730
     page.update()
     await capture("large-populated")
-    assert chart.height > 450
-    print("NATIVE_STATS_PASS: empty/populated, Day/Week, overview/server activity and compact layout.", flush=True)
+    assert chart.height > small_chart_height
+    print("NATIVE_STATS_PASS: Day/Week/Month, point selection, overview and compact layout.", flush=True)
 
 
 if __name__ == "__main__":

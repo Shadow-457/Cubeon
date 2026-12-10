@@ -27,10 +27,11 @@ import launcher_core as core
 from cubeon import thread_safe_ui  # Makes page.update() safe from background threads
 from cubeon.background_refresh import BackgroundRefresh
 from cubeon import eta as cubeon_eta  # measured "time left" for downloads
+from ui.server_overview import ServerOverview
 
 
 def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
-                      section_label, pixel_divider,
+                      section_label, pixel_divider, on_ready=None, on_open_settings=None,
                       BG, SURFACE, SURFACE_HI, BORDER, ACCENT, ACCENT_DIM,
                       TEXT, TEXT_DIM, DANGER, FONT_DISPLAY, FONT_MONO):
     """
@@ -50,10 +51,8 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         DANGER, FONT_DISPLAY, FONT_MONO: Shared design tokens from main.py.
 
     Returns:
-        (ft.Column, ft.Column, ft.Column, callable): the Console view, the
-        Settings view, and the Plugins view (each a separate sidebar
-        sub-item in main.py), plus refresh_server_tab() to reload all
-        three for the currently selected version.
+        The Overview, Console, Settings and Plugins columns plus the refresh
+        callback for the selected instance.
     """
 
     # Track which version's settings/console are currently loaded, so a
@@ -66,6 +65,9 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
                 and rust_engine.hosting_available(state.get("selected_version")))
 
     active_version = {"value": None}
+    pending_actions = {}
+    settings_version = None
+    settings_values = {}
 
     # --- Header -------------------------------------------------------
 
@@ -110,6 +112,8 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         install_progress.visible = busy
         thread_safe_ui.refresh(install_button)
         thread_safe_ui.refresh(install_progress)
+        refresh_controls_enabled()
+        thread_safe_ui.refresh(overview.view)
 
     def install_button_label():
         v = active_version["value"]
@@ -795,7 +799,7 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
 
     def on_save_settings(e=None):
         version_id = active_version["value"]
-        if not version_id:
+        if not version_id or version_id != settings_version:
             return
         props = core.get_server_properties(version_id)
         props["motd"] = motd_field.value or DEFAULT_MOTD
@@ -1113,38 +1117,45 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         spacing=8, wrap=True,
     )
 
-    def set_running_ui(running: bool, busy=False, busy_label="Starting...", snapshot=None):
-        if busy:
-            status_dot.bgcolor = ACCENT_DIM
-            status_text.value, status_text.color = busy_label, TEXT_DIM
-        elif running:
-            status_dot.bgcolor = ACCENT
-            status_text.value, status_text.color = "Running", ACCENT
-        else:
-            status_dot.bgcolor = TEXT_DIM
-            status_text.value, status_text.color = "Stopped", TEXT_DIM
-        start_stop_button.content.value = "Stop server" if running else "Start server"
-        start_stop_button.bgcolor = DANGER if running else ACCENT
-        start_stop_button.disabled = busy
-        restart_button.disabled = busy or not running
-        command_field.disabled = not running
-        send_command_button.disabled = not running
-        version_id = active_version["value"]
-        if running and version_id:
-            props = snapshot['props'] if snapshot is not None else core.get_server_properties(version_id)
-            port = props.get("server-port", "25565")
-            lan = snapshot['lan'] if snapshot is not None else core.get_local_lan_address()
-            address_text.value = f"LAN address: {lan}:{port}"
+    def set_running_ui(running: bool, snapshot=None):
+        with thread_safe_ui.TREE_LOCK:
+            version_id = active_version["value"]
+            phase = pending_actions.get(version_id)
+            if phase:
+                status_dot.bgcolor = ACCENT_DIM
+                status_text.value, status_text.color = phase, TEXT_DIM
+            elif running:
+                status_dot.bgcolor = ACCENT
+                status_text.value, status_text.color = "Running", ACCENT
+            else:
+                status_dot.bgcolor = TEXT_DIM
+                status_text.value, status_text.color = "Stopped", TEXT_DIM
+            overview.select(version_id)
+            if not running or overview.running != running:
+                overview.set_player_count(0 if not running and overview.player_capacity is not None else None)
+            else:
+                overview.set_player_count(overview.player_count)
+            overview.running = running
+            overview.status.value, overview.status.color = status_text.value, status_text.color
+            overview.set_limit(server_ram_slider.value if version_id else None)
+            start_stop_button.content.value = "Stop server" if running else "Start server"
+            start_stop_button.bgcolor = DANGER if running else ACCENT
+            command_field.disabled = not running or bool(phase)
+            send_command_button.disabled = command_field.disabled
+            address = None
+            if running and version_id:
+                props = snapshot['props'] if snapshot is not None else core.get_server_properties(version_id)
+                lan = snapshot['lan'] if snapshot is not None else core.get_local_lan_address()
+                if lan:
+                    address = f"{lan}:{props.get('server-port', '25565')}"
+            else:
+                overview.sample(None)
+            address_text.value = f"LAN address: {address}" if address else ""
+            overview.set_lan(address)
             _refresh_public_address_line(snapshot)
-        else:
-            address_text.value = ""
-            _refresh_public_address_line(snapshot)
-        refresh_controls_enabled(snapshot)
-        # Everything above lives in these two columns: the status/start/stop bar
-        # and console feed in console_view, the settings fields it enables or
-        # disables in settings_view. Refreshing them beats a full-tree diff.
-        thread_safe_ui.refresh(console_view)
-        thread_safe_ui.refresh(settings_view)
+            refresh_controls_enabled(snapshot, running=running)
+            for view in (console_view, settings_view, overview.view):
+                thread_safe_ui.refresh(view)
 
     def _show_snack(text: str):
         """Shows a snackbar via the shared cross-Flet plumbing; falls back to
@@ -1172,13 +1183,16 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             return "Accept the Minecraft EULA in Servers > Settings first."
         return None
 
-    def refresh_controls_enabled(snapshot=None):
+    def refresh_controls_enabled(snapshot=None, *, running=None):
         """Settings/install/eula/start controls are only meaningful once a
         version is selected, and starting needs the jar + EULA in place."""
         version_id = active_version["value"]
         has_version = bool(version_id) and _hosting_allowed(version_id)
         installed = has_version and (snapshot['installed'] if snapshot is not None else core.is_server_installed(version_id))
-        running = has_version and (snapshot['running'] if snapshot is not None else core.is_server_running(version_id))
+        if running is None:
+            running = has_version and (snapshot['running'] if snapshot is not None else core.is_server_running(version_id))
+        busy = version_id in pending_actions
+        orphan = running and (snapshot.get('orphan') if snapshot is not None else core.is_server_orphaned(version_id))
 
         install_button.disabled = (not has_version) or install_in_progress["value"]
         eula_checkbox.disabled = not has_version
@@ -1190,18 +1204,29 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
                      gamemode_dropdown, difficulty_dropdown, save_settings_button,
                      pvp_switch, whitelist_switch, online_mode_switch, allow_flight_switch,
                      high_ping_switch):
-            ctrl.disabled = not has_version
+            ctrl.disabled = not has_version or settings_version != version_id
         open_folder_button.disabled = not has_version
         # Start stays CLICKABLE unless there's genuinely nothing to act on -
         # a disabled Flet Container keeps its bright styling, so users tap it
         # and nothing happens with no explanation. A blocked-but-clickable
         # button answers with a snackbar instead (see on_start_stop_click).
-        start_stop_button.disabled = (not has_version) or install_in_progress["value"]
-        restart_button.disabled = (not has_version) or (not installed) or (not running)
+        start_stop_button.disabled = busy or not has_version or (not running and install_in_progress["value"])
+        restart_button.disabled = busy or not installed or not running or bool(orphan)
         # Dim whichever buttons are actually dead, so "disabled" is visible
         # and not just silently eating clicks.
         start_stop_button.opacity = 0.45 if start_stop_button.disabled else 1.0
         restart_button.opacity = 0.45 if restart_button.disabled else 1.0
+        setup_needed = has_version and (not installed or not eula_checkbox.value)
+        can_start = installed and eula_checkbox.value and not install_in_progress["value"]
+        overview.start.disabled = busy or running or not can_start
+        overview.restart.disabled = restart_button.disabled or not can_start
+        overview.stop.disabled = busy or not running
+        overview.setup.visible = bool(setup_needed and on_open_settings is not None)
+        overview.start.visible = not overview.setup.visible
+        if orphan and not busy:
+            overview.status.value = "Running from an earlier session"
+        elif has_version and not running and not busy:
+            overview.status.value = "Not installed" if not installed else "Stopped"
 
     def _start_worker(version_id, on_started=None):
         try:
@@ -1222,23 +1247,25 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             if on_started:
                 on_started()
             return
-        if not _hosting_allowed(version_id):
+        if not rust_engine.hosting_available(version_id):
             if on_started:
                 on_started()
             return
         with thread_safe_ui.TREE_LOCK:
-            console_log.controls.clear()
-            console_line_count.value = "0 lines"
-            pending_flush.clear()
+            if active_version["value"] == version_id:
+                console_log.controls.clear()
+                console_line_count.value = "0 lines"
+                pending_flush.clear()
 
         def on_output(line):
             if active_version["value"] == version_id:
                 append_console(line)
 
         def on_exit(code):
-            if active_version["value"] == version_id:
-                append_console(f"[server exited, code {code}]")
-                set_running_ui(False)
+            with thread_safe_ui.TREE_LOCK:
+                if active_version["value"] == version_id:
+                    append_console(f"[server exited, code {code}]")
+                    set_running_ui(core.is_server_running(version_id))
             # Hosting a server for friends counts once per start->exit cycle.
             # Clean exit or crash both count - the world WAS hosted either way.
             try:
@@ -1247,16 +1274,18 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
                 pass  # cosmetic; the console must never die on this
 
         try:
-            _ensure_minekube_ready(version_id, append_console)
+            _ensure_minekube_ready(version_id, on_output)
             java_path = cfg.get("java_path") or None
             ram = cfg.get("server_ram_mb", 2048)
             core.start_server(version_id, ram, java_path, on_output=on_output, on_exit=on_exit)
-            if active_version["value"] == version_id:
-                set_running_ui(True)
+            with thread_safe_ui.TREE_LOCK:
+                if active_version["value"] == version_id:
+                    set_running_ui(core.is_server_running(version_id))
         except Exception as ex:
-            append_console(f"[failed to start: {ex}]")
             if active_version["value"] == version_id:
+                append_console(f"[failed to start: {ex}]")
                 set_running_ui(False)
+                _show_snack("Couldn't start the server. See Console for details.")
                 # A leftover server is the most likely cause of a start failure,
                 # and the Stop button for it has to appear now - not on the next
                 # tab switch, which is when the user has already given up.
@@ -1265,56 +1294,95 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             if on_started:
                 on_started()
 
-    def on_start_stop_click(e=None):
-        version_id = active_version["value"]
-        # A blocked-but-clickable Start explains itself instead of doing nothing.
-        reason = _start_blocked_reason(version_id)
-        if reason is not None:
-            _show_snack(reason)
-            return
-
-        if core.is_server_running(version_id):
-            set_running_ui(True, busy=True, busy_label="Stopping...")
-
-            def status_cb(text):
-                if active_version["value"] == version_id:
-                    status_text.value = text
-                    page.update()
-
-            def stop_worker():
-                core.stop_server(version_id, status_cb=status_cb)
-                if active_version["value"] == version_id:
-                    set_running_ui(False)
-
-            threading.Thread(target=stop_worker, daemon=True).start()
-            return
-
-        set_running_ui(False, busy=True, busy_label="Starting...")
-        threading.Thread(target=_start_worker, args=(version_id,), daemon=True).start()
-
-    def on_restart_click(e=None):
-        version_id = active_version["value"]
-        if not _hosting_allowed(version_id):
-            _show_snack("Servers unavailable for Rust beta")
-            return
-        if not version_id or not core.is_server_installed(version_id):
-            return
+    def run_server_action(version_id, label, running, action):
+        with thread_safe_ui.TREE_LOCK:
+            if version_id != active_version["value"] or version_id in pending_actions:
+                return
+            pending_actions[version_id] = label
+            server_refresh.invalidate()
+            set_running_ui(running)
 
         def status_cb(text):
-            if active_version["value"] == version_id:
-                status_text.value = text
-                page.update()
+            with thread_safe_ui.TREE_LOCK:
+                pending_actions[version_id] = text
+                if active_version["value"] == version_id:
+                    status_text.value = overview.status.value = text
+                    thread_safe_ui.refresh(status_text)
+                    thread_safe_ui.refresh(overview.status)
 
-        def restart_worker():
+        def finish(still_running):
+            with thread_safe_ui.TREE_LOCK:
+                pending_actions.pop(version_id, None)
+                if active_version["value"] == version_id:
+                    server_refresh.invalidate()
+                    set_running_ui(still_running)
+                    refresh_orphan_notice()
+
+        def worker():
+            try:
+                action(status_cb)
+            except Exception as ex:
+                if active_version["value"] == version_id:
+                    append_console(f"[server action failed: {ex}]")
+                    _show_snack("Couldn't complete the server action. See Console for details.")
+            finally:
+                try:
+                    still_running = core.is_server_running(version_id)
+                except Exception:
+                    still_running = running
+                finish(still_running)
+
+        try:
+            threading.Thread(target=worker, daemon=True, name="server-action").start()
+        except RuntimeError:
+            finish(running)
+            _show_snack("Couldn't run the server action. Try again.")
+
+    def on_start_click(e=None):
+        ft.context.disable_auto_update()
+        version_id = active_version["value"]
+        reason = _start_blocked_reason(version_id)
+        if reason:
+            _show_snack(reason)
+        elif not core.is_server_running(version_id):
+            run_server_action(version_id, "Starting server…", False, lambda status: _start_worker(version_id))
+
+    def on_stop_click(e=None):
+        ft.context.disable_auto_update()
+        version_id = active_version["value"]
+        if not version_id or not core.is_server_running(version_id):
+            return
+        if core.is_server_orphaned(version_id):
+            on_stop_orphan_click(e)
+        else:
+            run_server_action(version_id, "Stopping server…", True,
+                              lambda status: core.stop_server(version_id, status_cb=status))
+
+    def on_start_stop_click(e=None):
+        version_id = active_version["value"]
+        if version_id and core.is_server_running(version_id):
+            on_stop_click(e)
+        else:
+            on_start_click(e)
+
+    def on_restart_click(e=None):
+        ft.context.disable_auto_update()
+        version_id = active_version["value"]
+        reason = _start_blocked_reason(version_id)
+        if reason:
+            _show_snack(reason)
+            return
+        if not core.is_server_running(version_id) or core.is_server_orphaned(version_id):
+            return
+
+        def restart(status):
+            core.stop_server(version_id, status_cb=status)
             if core.is_server_running(version_id):
-                set_running_ui(True, busy=True, busy_label="Restarting (stopping)...")
-                core.stop_server(version_id, status_cb=status_cb)
-            if active_version["value"] != version_id:
-                return
-            set_running_ui(False, busy=True, busy_label="Restarting (starting)...")
+                raise RuntimeError("The server is still running.")
+            status("Restarting server…")
             _start_worker(version_id)
 
-        threading.Thread(target=restart_worker, daemon=True).start()
+        run_server_action(version_id, "Restarting server…", True, restart)
 
     start_stop_button = ft.Container(
         content=ft.Text("Start server", color=BG, weight=ft.FontWeight.W_700, size=14),
@@ -1347,21 +1415,15 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             refresh_orphan_notice()
             return
 
-        stop_orphan_button.disabled = True
-        append_console(f"[stopping leftover server, process {pid}...]")
-        page.update()
+        ft.context.disable_auto_update()
 
-        def worker():
-            ok = core.stop_orphaned_server(version_id)
-            if active_version["value"] != version_id:
-                return
-            append_console("[leftover server stopped, you can start now]" if ok
-                           else "[couldn't stop it; try closing it yourself]")
-            stop_orphan_button.disabled = False
-            refresh_orphan_notice()
-            set_running_ui(core.is_server_running(version_id))
+        def worker(status):
+            if not core.stop_orphaned_server(version_id):
+                raise RuntimeError(f"Couldn't stop the earlier server process {pid}.")
+            if active_version["value"] == version_id:
+                append_console("[leftover server stopped, you can start now]")
 
-        threading.Thread(target=worker, daemon=True).start()
+        run_server_action(version_id, "Stopping earlier server…", True, worker)
 
     stop_orphan_button = ft.Container(
         content=ft.Row(
@@ -1385,6 +1447,7 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         pid = (snapshot['orphan'] if snapshot is not None else
                core.is_server_orphaned(version_id)) if version_id else None
         stop_orphan_button.visible = bool(pid)
+        stop_orphan_button.disabled = version_id in pending_actions
         orphan_notice.visible = bool(pid)
         if pid:
             orphan_notice.value = (
@@ -1540,7 +1603,7 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             plugins_content,
         ],
         spacing=0,
-        expand=True, opacity=0,
+        expand=True, visible=False,
     )
     plugins_view.close_detail = plugins_content.close_detail
 
@@ -1566,6 +1629,7 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             public_text.value = ""
             public_text.tooltip = None
             public_hint_text.value = ""
+            overview.set_public(None)
             return
         endpoint = snapshot['endpoint'] if snapshot is not None else core.minekube.get_endpoint(version_id)
         named = core.minekube.public_address(endpoint)
@@ -1583,6 +1647,7 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         else:
             public_text.value = ""
             public_hint_text.value = ""
+        overview.set_public(addr if running and addr else named, pending=running)
         public_text.tooltip = hover_hint(public_text.value or None)
 
     def _public_watcher():
@@ -1595,38 +1660,43 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             _time.sleep(2.0)
             try:
                 version_id = active_version["value"]
-                if not version_id or not core.is_server_running(version_id):
+                if not version_id:
+                    continue
+                running = core.is_server_running(version_id)
+                if state.get("active_tab") == "server_overview":
+                    usage = core.server_process_usage(version_id) if running else None
+                    players = core.server_player_count(version_id) if running else None
+                    with thread_safe_ui.TREE_LOCK:
+                        if (version_id == active_version["value"] == overview.version
+                                and version_id == state.get("selected_version")
+                                and state.get("active_tab") == "server_overview"):
+                            overview.sample(usage)
+                            if running and overview.running and version_id not in pending_actions:
+                                overview.set_player_count(players)
+                if not running:
                     continue
                 addr = core.minekube.read_public_address(version_id)
-                if addr and f"Public address: {addr}" != public_text.value:
+                with thread_safe_ui.TREE_LOCK:
+                    if (version_id != active_version["value"] or version_id != state.get("selected_version")
+                            or not addr or f"Public address: {addr}" == public_text.value):
+                        continue
                     public_text.value = f"Public address: {addr}"
                     public_text.tooltip = hover_hint(public_text.value)
                     public_hint_text.value = ("Share this with friends. "
                                               "No port forwarding needed.")
-                    # The address belongs in the player's Minecraft chat too:
-                    # a host in-game learns it where they can copy it, instead
-                    # of hunting for the Server tab. One line per resolved
-                    # address, not per poll.
-                    if addr != _last_notified:
-                        _last_notified = addr
-                        try:
-                            from cubeon.friends_service import FriendsService
-                            FriendsService.notify_active(
-                                f"Your Cubeon server is public at {addr} - "
-                                f"share it with friends.")
-                        except Exception:
-                            pass
-                    # Feed the Tab-list branding in CubeonGate so the
-                    # player list shows the live endpoint.
+                    overview.set_public(addr)
+                    for control in (public_address_slot, overview.public, overview.copy_public):
+                        thread_safe_ui.refresh(control)
+                if addr != _last_notified:
+                    _last_notified = addr
                     try:
-                        core.gate.set_display_address(version_id, addr)
+                        from cubeon.friends_service import FriendsService
+                        FriendsService.notify_active(f"Your Cubeon server is public at {addr} - share it with friends.")
                     except Exception:
                         pass
-                    page.update()
+                core.gate.set_display_address(version_id, addr)
             except Exception:
                 continue
-
-    threading.Thread(target=_public_watcher, daemon=True).start()
 
     def _ensure_minekube_ready(version_id, console_line):
         """Start-server step zero: the managed plugins (Minekube Connect
@@ -1702,7 +1772,7 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         ],
         spacing=8,
         scroll=ft.ScrollMode.AUTO,
-        expand=True, opacity=0,
+        expand=True, visible=False,
     )
 
     # --- Settings view (the "Servers > Settings" sidebar sub-item) --------
@@ -1733,18 +1803,27 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         ],
         spacing=4,
         scroll=ft.ScrollMode.AUTO,
-        opacity=0,
+        visible=False,
         data="server-settings-view",
     )
 
-    def _read_server_snapshot(version_id, fields):
+    settings_fields = (
+        motd_field, port_field, max_players_field, seed_field, view_distance_dropdown,
+        sim_distance_dropdown, gamemode_dropdown, difficulty_dropdown, pvp_switch,
+        whitelist_switch, online_mode_switch, allow_flight_switch, high_ping_switch,
+        endpoint_field,
+    )
+
+    overview = ServerOverview(on_start_click, on_restart_click, on_stop_click, on_open_settings)
+
+    def _read_server_snapshot(version_id):
         if not version_id:
-            return {'version': None, 'fields': fields}
+            return {'version': None}
         installed = core.is_server_installed(version_id)
         running = core.is_server_running(version_id)
         server_type = core.get_server_type(version_id)
         return {
-            'version': version_id, 'fields': fields,
+            'version': version_id,
             'installed': installed, 'running': running, 'type': server_type,
             'props': core.get_server_properties(version_id),
             'high_ping': core.high_ping_optimization_enabled(version_id),
@@ -1759,18 +1838,24 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         }
 
     def _reveal_server_views():
-        for view in (console_view, settings_view, plugins_view):
-            if view.opacity == 0:
-                view.opacity = 1
-                thread_safe_ui.refresh(view)
+        if settings_view.visible:
+            return
+        for view in (overview.view, console_view, settings_view, plugins_view):
+            view.visible = True
+            thread_safe_ui.refresh(view)
+        if on_ready is not None:
+            on_ready()
 
     def _apply_server_snapshot(snapshot):
+        nonlocal settings_version, settings_values
         version_id = snapshot['version']
         if version_id != state.get('selected_version'):
             return
         active_version["value"] = version_id
+        overview.select(version_id)
 
         if not version_id:
+            settings_version, settings_values = None, {}
             version_text.value = ""
             version_text_settings.value = ""
             no_version_notice.visible = True
@@ -1781,10 +1866,17 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             public_text.value = ""
             public_text.tooltip = None
             public_hint_text.value = ""
+            overview.title.value = i18n.t("Minecraft server")
+            overview.detail.value = "Choose a Minecraft instance on Play to manage its server."
+            overview.status.value = "No version selected"
+            overview.status.color = TEXT_DIM
+            overview.set_limit(None)
+            overview.set_lan(None)
+            overview.set_public(None)
             refresh_plugins_visibility()
             refresh_controls_enabled()
-            thread_safe_ui.refresh(console_view)
-            thread_safe_ui.refresh(settings_view)
+            for view in (overview.view, console_view, settings_view):
+                thread_safe_ui.refresh(view)
             _reveal_server_views()
             return
 
@@ -1793,32 +1885,39 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         version_text.value = f"Hosting version: {version_id}"
         version_text_settings.value = f"Hosting version: {version_id}"
 
-        # Preserve edits made while the read was in flight.
-        changed = [(control, control.value) for control, old in snapshot['fields']
-                   if control.value != old]
         props = snapshot['props']
-        motd_field.value = props.get("motd", "")
-        port_field.value = props.get("server-port", "25565")
-        max_players_field.value = props.get("max-players", "20")
-        seed_field.value = props.get("level-seed", "")
-        view_distance_dropdown.value = str(core.clamp_distance(
-            props.get("view-distance", "10"), core.VIEW_DISTANCE_RANGE, 10))
-        view_distance_dropdown._sync_color()
-        sim_distance_dropdown.value = str(core.clamp_distance(
-            props.get("simulation-distance", "10"), core.SIMULATION_DISTANCE_RANGE, 10))
-        sim_distance_dropdown._sync_color()
-        gamemode_dropdown.value = props.get("gamemode", "survival")
-        gamemode_dropdown._sync_color()
-        difficulty_dropdown.value = props.get("difficulty", "normal")
-        difficulty_dropdown._sync_color()
-        pvp_switch.value = props.get("pvp", "true") == "true"
-        whitelist_switch.value = props.get("white-list", "false") == "true"
-        online_mode_switch.value = props.get("online-mode", "false") == "true"
-        allow_flight_switch.value = props.get("allow-flight", "false") == "true"
-        high_ping_switch.value = snapshot['high_ping']
-        endpoint_field.value = snapshot['endpoint']
-        for control, value in changed:
-            control.value = value
+        overview.set_player_capacity(props.get('max-players', '20') if snapshot['installed'] else None)
+        mc_version = core.resolve_mc_version(version_id) or version_id
+        overview.title.value = props.get('motd') or i18n.t("Minecraft server")
+        overview.detail.value = f"{snapshot['type'].title()} {mc_version}"
+        values = {
+            motd_field: props.get("motd", ""),
+            port_field: props.get("server-port", "25565"),
+            max_players_field: props.get("max-players", "20"),
+            seed_field: props.get("level-seed", ""),
+            view_distance_dropdown: str(core.clamp_distance(
+                props.get("view-distance", "10"), core.VIEW_DISTANCE_RANGE, 10)),
+            sim_distance_dropdown: str(core.clamp_distance(
+                props.get("simulation-distance", "10"), core.SIMULATION_DISTANCE_RANGE, 10)),
+            gamemode_dropdown: props.get("gamemode", "survival"),
+            difficulty_dropdown: props.get("difficulty", "normal"),
+            pvp_switch: props.get("pvp", "true") == "true",
+            whitelist_switch: props.get("white-list", "false") == "true",
+            online_mode_switch: props.get("online-mode", "false") == "true",
+            allow_flight_switch: props.get("allow-flight", "false") == "true",
+            high_ping_switch: snapshot['high_ping'],
+            endpoint_field: snapshot['endpoint'],
+        }
+        # Refresh clean fields, while preserving drafts and in-flight edits to
+        # this server. A different instance always gets its own values.
+        for control, value in values.items():
+            if settings_version == version_id and control.value != settings_values[control]:
+                continue
+            if control.value != value:
+                control.value = value
+                if isinstance(control, ft.Dropdown):
+                    control._sync_color()
+        settings_version, settings_values = version_id, values
         update_gate_status(snapshot['password'])
         refresh_whitelist_list(snapshot['whitelist'])
 
@@ -1839,11 +1938,18 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             run_plugin_search()
 
     def _server_read_failed(error):
+        overview.select(None)
+        overview.title.value = i18n.t("Minecraft server")
+        overview.detail.value = "Open Servers again to retry."
+        overview.set_limit(None)
+        overview.set_lan(None)
+        overview.set_public(None)
         refresh_controls_enabled({'installed': False, 'running': False})
+        overview.status.value, overview.status.color = "Server details unavailable", DANGER
         install_status.value = "Couldn't load this server. Open Servers again to retry."
         install_status.color = DANGER
-        thread_safe_ui.refresh(console_view)
-        thread_safe_ui.refresh(settings_view)
+        for view in (overview.view, console_view, settings_view):
+            thread_safe_ui.refresh(view)
         _reveal_server_views()
 
     server_refresh = BackgroundRefresh(_read_server_snapshot, _apply_server_snapshot,
@@ -1853,25 +1959,31 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         with thread_safe_ui.TREE_LOCK:
             version_id = state.get('selected_version')
             active_version['value'] = version_id
-            fields = [(control, control.value) for control in (
-                motd_field, port_field, max_players_field, seed_field,
-                view_distance_dropdown, sim_distance_dropdown, gamemode_dropdown,
-                difficulty_dropdown, pvp_switch, whitelist_switch, online_mode_switch,
-                allow_flight_switch, high_ping_switch, endpoint_field)]
-        if background:
-            with thread_safe_ui.TREE_LOCK:
-                for control, _ in fields:
+            if background and settings_version != version_id:
+                for control in settings_fields:
                     control.disabled = True
                 save_settings_button.disabled = True
                 start_stop_button.disabled = install_button.disabled = True
                 restart_button.disabled = eula_checkbox.disabled = True
-                thread_safe_ui.refresh(console_view)
-                thread_safe_ui.refresh(settings_view)
-            server_refresh.request(version_id, fields)
-            return
-        server_refresh.invalidate()
-        snapshot = _read_server_snapshot(version_id, fields)
+                overview.select(version_id)
+                overview.title.value = i18n.t("Minecraft server")
+                overview.detail.value = ""
+                overview.status.value, overview.status.color = "Loading server…", TEXT_DIM
+                overview.set_lan(None)
+                overview.set_public(None)
+                overview.set_limit(None)
+                overview.start.disabled = overview.restart.disabled = overview.stop.disabled = True
+                overview.start.visible = True
+                overview.setup.visible = False
+                for view in (overview.view, console_view, settings_view):
+                    thread_safe_ui.refresh(view)
+            if background:
+                server_refresh.request(version_id)
+                return
+            server_refresh.invalidate()
+        snapshot = _read_server_snapshot(version_id)
         with thread_safe_ui.TREE_LOCK:
             _apply_server_snapshot(snapshot)
 
-    return console_view, settings_view, plugins_view, refresh_server_tab
+    threading.Thread(target=_public_watcher, daemon=True, name="server-status").start()
+    return overview.view, console_view, settings_view, plugins_view, refresh_server_tab

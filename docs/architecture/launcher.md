@@ -297,7 +297,10 @@ The publish state is tracked in `skin_net.json` (separate from config to avoid r
 **Why CSL is needed:** Vanilla Minecraft with offline/cracked auth has no session server to fetch skins from. You always see Steve/Alex. CSL replaces that lookup with a configurable list of skin sources.
 
 **What this module does:**
-1. Downloads the CSL jar into the active mod profile (via Modrinth)
+1. Downloads the matching CSL release into the active mod profile via Modrinth.
+   Fabric 26.4 can use the bundled Universal 15.1 compatibility build when
+   Modrinth has no matching release. Managed profiles preserve the original
+   Universal 15.1 JAR as a disabled backup if they need the replacement.
 2. Bootstraps **CubeonLocalSkin** alone through CSL's ExtraList so the first
    launch cannot depend on filesystem enumeration or network timing.
 3. Once CSL has initialized its config, atomically adds **Cubeon** (the network
@@ -342,6 +345,14 @@ Hats are no longer composited into the skin; that feature was removed on
 ## server.py
 
 **Purpose:** Manages a local Paper server for the selected version.
+
+Servers opens to Overview for the selected Play instance. Start, Restart and
+Stop use the same per-instance action guard as Console. The RAM chart samples
+the tracked Java process's resident memory every two seconds while Overview is
+open. It plots up to a minute of readings. The overview also gives uptime,
+configured heap, and copyable LAN and public addresses. The same worker reads
+the local Java server-list status for the online player count with a bounded
+socket timeout. It displays a dash when the server withholds the count.
 
 **Key capabilities:**
 - Install Paper server jar (from papermc.io or a local file)

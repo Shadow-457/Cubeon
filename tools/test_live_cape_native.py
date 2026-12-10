@@ -127,12 +127,24 @@ public class CapeProbe implements ClientModInitializer {
             // the gamma option override remains scoped to lightmap work.
             if(!Boolean.getBoolean("cubeon.probe.skinsOnly")) {
             Object renderer=field(client,"gameRenderer");
-            Object lightmap=call(renderer,"getLightmap");
+            boolean newExtractor=names.containsKey("lightmapState");
+            Object lightmap;
+            if(newExtractor) {
+                Field extractor=renderer.getClass().getDeclaredField(name("getLightmap"));
+                extractor.setAccessible(true);
+                lightmap=extractor.get(renderer);
+            } else lightmap=call(renderer,"getLightmap");
             Field enabled=lightmap.getClass().getDeclaredField("cubeon$fullBright"); enabled.setAccessible(true);
-            Method update=lightmap.getClass().getMethod(name("update"),float.class);
-            CubeonHudConfig.get().fullBright=false; update.invoke(lightmap,0f);
+            Class<?> lightmapState=newExtractor ? type("lightmapState") : null;
+            Method update=newExtractor
+                ? lightmap.getClass().getMethod(name("update"),lightmapState,float.class)
+                : lightmap.getClass().getMethod(name("update"),float.class);
+            Object[] frame=newExtractor
+                ? new Object[]{ lightmapState.getConstructor().newInstance(), 0f }
+                : new Object[]{ 0f };
+            CubeonHudConfig.get().fullBright=false; update.invoke(lightmap,frame);
             check(!enabled.getBoolean(lightmap),"Full Bright disable edge reaches the real lightmap");
-            CubeonHudConfig.get().fullBright=true; update.invoke(lightmap,0f);
+            CubeonHudConfig.get().fullBright=true; update.invoke(lightmap,frame);
             check(enabled.getBoolean(lightmap),"Full Bright enable edge forces the real lightmap rebuild");
             Object gamma=call(options,"getGamma");
             FullBright.beginLightmap(); Object boosted=call(gamma,"getValue"); FullBright.endLightmap();
@@ -152,7 +164,7 @@ public class CapeProbe implements ClientModInitializer {
 
 def names_for(version):
     if version.startswith('26.'):
-        return dict(part='net.minecraft.world.entity.player.PlayerModelPart', capePart='CAPE',
+        names = dict(part='net.minecraft.world.entity.player.PlayerModelPart', capePart='CAPE',
                     player='player', options='options', gameRenderer='gameRenderer',
                     setPart='setModelPart', getSkin='getSkin', getLightmap='getLightmapTextureManager',
                     getGamma='getGamma', getValue='get', update='extractRenderState',
@@ -161,6 +173,10 @@ def names_for(version):
                     skinTextures='skin', capeVisible='showCape',
                     wingsLayer='net.minecraft.client.renderer.entity.layers.WingsLayer',
                     getTexture='getPlayerElytraTexture', stop='stop')
+        if version == '26.4':
+            names.update(getLightmap='lightmapRenderStateExtractor', update='extract', getGamma='gamma',
+                         lightmapState='net.minecraft.client.renderer.state.LightmapRenderState')
+        return names
     mapping = next((Path.home() / '.gradle/caches/fabric-loom' / version).glob('net.fabricmc.yarn*/mappings.tiny'))
     classes, members = {}, {}
     for line in mapping.read_text().splitlines():
@@ -206,7 +222,8 @@ def verify(version, *, skins_only=False):
     loader = next((RUNTIME / 'versions').glob(f'fabric-loader-*-{version}')).name
     client = ROOT / 'assets/jars' / f'cubeon-client-1.0.0+mc{version}.jar'
     api = next((game / 'mods').glob('fabric-api-*.jar'))
-    csl = next((game / 'mods').glob('CustomSkinLoader*.jar'))
+    csl = (ROOT / 'assets/jars/CustomSkinLoader_Universal-15.1+cubeon.26.4.jar'
+           if version == '26.4' else next((game / 'mods').glob('CustomSkinLoader*.jar')))
     with tempfile.TemporaryDirectory(prefix=f'cubeon-cape-native-{version}-') as temporary:
         work = Path(temporary)
         mods = work / 'mods'; mods.mkdir()

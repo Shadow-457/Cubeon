@@ -23,6 +23,7 @@ from cubeon import cubeonfriends, dialogs, i18n, mod_catalogue, net, rust_engine
 from cubeon import eta as cubeon_eta
 from cubeon import icons as _icons
 from cubeon import instances as instance_info
+from cubeon import motion
 from cubeon.background_refresh import BackgroundRefresh
 from cubeon.content import content_mc_versions
 from cubeon.content_checks import check_content
@@ -36,17 +37,29 @@ from cubeon.theme import (
     RADIUS, ROW_HOVER, TEXT_FAINT, animated_switch, attach_hover,
     pixel_divider, quiet_chip,
 )
+from ui.chrome import PaneFade, SNAP, position_pane
 from ui.content_checks import show_content_issues
 from ui.content_states import empty_state
 from ui.content_tiles import (
-    catalogue_views, downloads_label, layout_tiles, loading_tiles, style_tile,
+    catalogue_views, downloads_label, layout_tiles, loading_tiles,
     tile_grid, update_view_action,
 )
+from ui.content_tiles import style_tile as _style_tile
+
+
+def style_tile(tile, surface, border, hover, **kw):
+    """Mods tiles are frosted glass over the blurred artwork."""
+    return _style_tile(tile, surface, border, hover, glass=True, **kw)
+
 from ui.image_memory import preview_image
 from ui.install_feedback import (
     InstallFeedback, InstallRegistry, action_text, compact_status, progress_text,
 )
 from ui.project_readme import readme_markdown
+
+
+CATEGORY_ICON_REST = ft.Offset(0, 0, transform_hit_tests=False)
+CATEGORY_ICON_SELECTED = ft.Offset(0, -0.14, transform_hit_tests=False)
 
 
 @dataclass(frozen=True)
@@ -134,7 +147,7 @@ class ModsView:
 
     def _build_installed_controls(self):
         """Create installed cards, shared refresh service and local file picker."""
-        self.mods_list_view = tile_grid()
+        self.mods_list_view = tile_grid(glass=True)
         self.installed_count_text = ft.Text("", size=12, color=self.TEXT_DIM, font_family=self.FONT_MONO,
                                        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
         self.installed_show_all = {"value": False}
@@ -180,16 +193,16 @@ class ModsView:
 
         self.installed_filter_field = ft.TextField(
             hint_text="Search installed mods...",
-            border_color=CARD_BORDER,
+            border_color='transparent',
             focused_border_color=self.ACCENT_DIM,
             color=self.TEXT,
             hint_style=ft.TextStyle(color=self.TEXT_DIM, size=13),
             text_style=ft.TextStyle(size=13),
-            bgcolor=CARD_FILL,
+            bgcolor=ft.Colors.with_opacity(0.45, '#000000'),
             border_radius=RADIUS,
-            height=40,
+            height=36,
             dense=True,
-            content_padding=ft.padding.Padding.symmetric(horizontal=12, vertical=8),
+            content_padding=ft.padding.Padding.symmetric(horizontal=12, vertical=6),
             prefix_icon=ft.Icons.SEARCH_ROUNDED,
             on_change=self._schedule_mods_filter,  # Debounced - see above
             on_submit=self._filter_now,            # Enter = filter immediately
@@ -204,9 +217,10 @@ class ModsView:
         self.repair_details = ft.Text("", size=12, color=self.TEXT_DIM, visible=False,
                                  data="mods-check-details", selectable=True,
                                  max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-        self.repair_lock = threading.Lock()
         self.AUTO_CHECK_SECONDS = 15 * 60
-        self.auto_check_state = {"last": {}}
+        self._checking_target = None
+        self._check_results = {}
+        self._pending_mod_checks = {}
 
         self.check_repair_btn = attach_hover(ft.Container(
             content=ft.Row(
@@ -268,17 +282,17 @@ class ModsView:
         # "sodium" costs one request instead of six. That's what lets the big
         # green "Search" button disappear - there was nothing left for it to do.
         self.mod_search_field = ft.TextField(
-            hint_text=i18n.t("Search mods... e.g. sodium, iris, jei"),
-            border_color=CARD_BORDER,
+            hint_text=i18n.t("Search or paste a link..."),
+            border_color='transparent',
             focused_border_color=self.ACCENT_DIM,
             color=self.TEXT,
             hint_style=ft.TextStyle(color=self.TEXT_DIM, size=13),
             text_style=ft.TextStyle(size=13),
-            bgcolor=CARD_FILL,
+            bgcolor=ft.Colors.with_opacity(0.45, '#000000'),
             border_radius=RADIUS,
-            height=40,
+            height=36,
             dense=True,
-            content_padding=ft.padding.Padding.symmetric(horizontal=12, vertical=8),
+            content_padding=ft.padding.Padding.symmetric(horizontal=12, vertical=6),
             prefix_icon=ft.Icons.SEARCH_ROUNDED,
             on_submit=lambda e: self.run_mod_search(),  # Enter = search immediately
             expand=True,
@@ -287,7 +301,7 @@ class ModsView:
 
         self.mod_search_field.on_change = self._schedule_live_search
 
-        self.browse_results_view = tile_grid()
+        self.browse_results_view = tile_grid(glass=True)
         self.browse_results_view.scroll_interval = 100
         self.browse_status_text = ft.Text("", size=12, color=self.TEXT_DIM)
         self.browse_status_text.max_lines = 1
@@ -322,9 +336,14 @@ class ModsView:
         self.browse_pager_spacer = ft.Container(width=64)
         self.browse_load_more = ft.TextButton(i18n.t("Load more"), height=32, visible=False,
                                              on_click=self._load_more_browse)
-        self.browse_pager_row = ft.Row(
+        self.browse_pager_inner = ft.Row(
             [self.browse_pager_spacer, self.browse_pager_prev, self.browse_pager_caption,
              self.browse_pager_next, self.browse_load_more, self.browse_retry],
+            alignment=ft.MainAxisAlignment.CENTER, spacing=4, tight=True,
+        )
+        self.browse_pager_row = ft.Row(
+            [ft.Container(self.browse_status_text, expand=True, alignment=ft.Alignment.CENTER_LEFT),
+             self.browse_pager_inner, ft.Container(expand=True)],
             alignment=ft.MainAxisAlignment.CENTER, spacing=4, height=40,
         )
         self.browse_title_text = ft.Text(i18n.t("Popular"), size=12, max_lines=1,
@@ -337,14 +356,14 @@ class ModsView:
             source: ft.TextButton(
                 content=ft.Row(
                     [
-                        ft.Image(src=f"icons/{source}.svg", width=15, height=15),
+                        ft.Image(src=f"icons/{source}.svg", width=14, height=14),
                         ft.Text(mod_catalogue.LABELS[source]),
                     ],
                     spacing=6,
                     tight=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                height=32,
+                height=34,
                 style=self.selector_style(source == self.browse_source),
                 data=f"mods-provider-{source}",
                 on_click=lambda event, value=source: self._choose_browse_source(value),
@@ -453,12 +472,6 @@ class ModsView:
 
         self.browse_pane = ft.Column(
             [
-                self.provider_tabs,
-                ft.Row([ft.Container(ft.Row([self.browse_title_text,
-                                            ft.Text('·', color=TEXT_FAINT),
-                                            ft.Container(self.header_subtitle, expand=True)], spacing=8), expand=3),
-                        ft.Container(self.browse_status_text, expand=True, alignment=ft.Alignment.CENTER_RIGHT)],
-                       height=32, alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 self.browse_results_view,
                 self.browse_pager_row,
             ],
@@ -491,13 +504,6 @@ class ModsView:
                 # Match Browse's metadata / grid / fixed-footer rhythm.
                 # The row uses an expanding spacer, so it must not set wrap=True
                 # (Flutter's wrapped layout cannot host flex children).
-                ft.Row(
-                    [ft.Container(ft.Row([self.section_label(i18n.t("Installed")),
-                                          ft.Text('·', color=TEXT_FAINT),
-                                          ft.Container(self.installed_context, expand=True)], spacing=8), expand=3),
-                     self.check_repair_btn, ft.Container(self.installed_count_text, expand=True,
-                                                    alignment=ft.Alignment.CENTER_RIGHT)],
-                    height=32, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 self.mods_list_view,
                 ft.Container(ft.Column([
                     ft.Row([ft.Container(self.installed_status, expand=True),
@@ -511,7 +517,7 @@ class ModsView:
             expand=True,
         )
 
-        view_port, browse_host, installed_host, self.select_view = catalogue_views(self.page, self.browse_pane, self.installed_pane)
+        view_port, _, _, self.select_view = catalogue_views(self.browse_pane, self.installed_pane, fill=ft.Colors.TRANSPARENT)
 
         self.view_segment_row = ft.Row(spacing=8)
 
@@ -524,23 +530,22 @@ class ModsView:
             kinds.append(('modpack', 'Modpacks', 'icons/modpacks.svg'))
         kinds.extend([('resourcepack', 'Resource Packs', 'icons/resource-packs.svg'),
                       ('shader', 'Shaders', 'icons/shaders.svg')])
+        initial_icon_offset = CATEGORY_ICON_REST  # no hop: the selected tab keeps its size and position
         self.content_buttons = {
             kind: ft.TextButton(
-                content=ft.Row([ft.Image(src=icon, width=18, height=18, fit=ft.BoxFit.CONTAIN,
-                                        exclude_from_semantics=True), ft.Text(i18n.t(label), size=12,
+                content=ft.Row([ft.Image(src=icon, width=16, height=16, fit=ft.BoxFit.CONTAIN,
+                                        offset=initial_icon_offset if kind == 'mod' else CATEGORY_ICON_REST,
+                                        animate_offset=SNAP, exclude_from_semantics=True), ft.Text(i18n.t(label), size=12,
                                                               weight=ft.FontWeight.W_600)], spacing=8, tight=True),
-                height=32, style=self.selector_style(kind == 'mod'),
+                height=34, style=self.selector_style(kind == 'mod'),
                 on_click=lambda e, t=kind: self.on_content_type_change(t),
                 data='content-' + kind,
             ) for kind, label, icon in kinds
         }
         selector_group = ft.Container(
             ft.Row(list(self.content_buttons.values()), spacing=2, tight=True),
-            bgcolor=CARD_FILL, border=ft.border.Border.all(1, CARD_BORDER),
-            border_radius=RADIUS, padding=4,
         )
-        self.content_selector = ft.Row([selector_group], alignment=ft.MainAxisAlignment.CENTER,
-                                  scroll=ft.ScrollMode.AUTO, height=42, data='mods-content-selector')
+        self.content_selector = ft.Row([selector_group], spacing=0, tight=True, data='mods-content-selector')
 
         # Now assemble the Mods tab.
         #
@@ -556,10 +561,9 @@ class ModsView:
                  self.local_install_label],
                 spacing=4, tight=True,
             ),
-            border=ft.border.Border.all(1, CARD_BORDER),
             border_radius=RADIUS,
             height=36, alignment=ft.Alignment.CENTER,
-            padding=ft.padding.Padding.symmetric(horizontal=10, vertical=6),
+            padding=ft.padding.Padding.symmetric(horizontal=12, vertical=6),
             tooltip=hover_hint("Install from a file on your computer"),
             ink=False, on_click=self.open_local_mod_picker,
         ), "transparent", ROW_HOVER)
@@ -570,18 +574,28 @@ class ModsView:
         self.installed_search_host = ft.Container(self.installed_filter_field, expand=True,
                                              visible=False, disabled=True)
         self.search_port = ft.Stack([self.browse_search_host, self.installed_search_host],
-                               height=40, fit=ft.StackFit.EXPAND, data='mods-search-port')
-        search_toolbar = ft.ResponsiveRow([
-            ft.Container(self.search_port, col={'xs': 12, 'sm': 8, 'md': 9}),
-            ft.Container(ft.Row([self.view_segment_row, self.local_install_btn], spacing=8,
-                                alignment=ft.MainAxisAlignment.END),
-                         col={'xs': 12, 'sm': 4, 'md': 3}),
-        ], breakpoints={'xs': 0, 'sm': 760, 'md': 1050}, spacing=10, run_spacing=6,
-           vertical_alignment=ft.CrossAxisAlignment.CENTER, data='mods-search-toolbar')
+                               width=320, height=36, fit=ft.StackFit.EXPAND, data='mods-search-port')
+        # Toolbar under the tabs: search + provider on the left, actions on the right.
+        # The same controls serve Browse and Installed (providers swap for the
+        # compatibility check), so switching views never moves anything.
+        self.check_host = ft.Container(self.check_repair_btn, visible=False)
+        self.top_tools = ft.Row(
+            [ft.Row([self.search_port, self.provider_tabs, self.check_host], spacing=10, tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
+             ft.Row([self.view_segment_row, self.local_install_btn], spacing=8, tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER)],
+            wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=16, run_spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER, data='mods-search-toolbar')
+        self.top_bar = self.content_selector
+        # Context labels stay mounted (their refreshes keep working) but are not shown.
+        self._hidden_labels = ft.Container(ft.Column([self.browse_title_text, self.header_subtitle,
+                                                      self.installed_context, self.installed_count_text]),
+                                           visible=False)
 
         self.mods_body = ft.Column(
             [
-                search_toolbar,
+                self.top_tools,
+                self._hidden_labels,
                 # Contextual notices disappear without leaving another toolbar.
                 ft.Column(
                     [
@@ -593,17 +607,32 @@ class ModsView:
                 ),
                 view_port,
             ],
-            spacing=8,
+            spacing=10,
             expand=True,
         )
 
+        self.category_fades = {kind: PaneFade(ft.Colors.TRANSPARENT) for kind in self.content_buttons}
+        self.mods_viewport = self.mods_body
+        self.packs_viewport = None
         if self.modpacks_content is not None:
             self.modpacks_content.visible = False
-        self.catalogue_host = ft.Column([self.content_selector, self.mods_body,
-                                   *([self.modpacks_content] if self.modpacks_content is not None else [])],
-                                  spacing=10, expand=True, data="mods-catalogue")
+            self.mods_viewport = ft.Stack([self.mods_body], fit=ft.StackFit.EXPAND)
+            self.packs_viewport = ft.Stack([self.modpacks_content], fit=ft.StackFit.EXPAND)
+            position_pane(self.mods_viewport, True, animate=False)
+            position_pane(self.packs_viewport, False, animate=False)
+        content_panes = [self.mods_viewport]
+        if self.packs_viewport is not None:
+            content_panes.append(self.packs_viewport)
+        category_viewport = ft.Stack(
+            [*content_panes, *(fade.control for fade in self.category_fades.values())],
+            fit=ft.StackFit.EXPAND, expand=True,
+        )
+        self.category_viewport = category_viewport
+        self.catalogue_host = ft.Column([self.top_bar, category_viewport],
+                                       spacing=12, expand=True, data="mods-catalogue")
         self.mods_tab = ft.Column([self.catalogue_host, self.detail_host], spacing=0, expand=True)
         self.mods_tab.select_content_type = self.on_content_type_change
+        self.mods_tab.pack_detail_changed = self.pack_detail_changed
         self.mods_tab.close_detail = self.close_mod_detail
         pack_tab = getattr(self.modpacks_content, "content", None) or self.modpacks_content
         if getattr(pack_tab, "close_detail", None):
@@ -1039,6 +1068,8 @@ class ModsView:
             # Cached rows can paint immediately; filesystem/archive reads stay
             # on the worker even when this callback holds the UI tree lock.
             with thread_safe_ui.TREE_LOCK:
+                if self.active_view['value'] == 'installed' and self._tab_visible():
+                    self._paint_check_status(self._check_target())
                 if (self.active_view['value'] == 'installed' and (not navigation or force or
                         self._rendered_installed_context != self._installed_render_context())):
                     self._render_installed_snapshot(self._cached_installed(), loading=target not in self.installed_snapshots)
@@ -1189,7 +1220,10 @@ class ModsView:
 
     def _set_repair_status(self, text, detail=None):
         with thread_safe_ui.TREE_LOCK:
-            self.repair_status.value = i18n.t(text)
+            message = i18n.t(text)
+            if self.repair_status.value == message and self.repair_details.value == (detail or ""):
+                return
+            self.repair_status.value = message
             self.repair_status.visible = bool(text)
             self.repair_status.tooltip = hover_hint(detail)
             self.repair_details.value = detail or ""
@@ -1200,6 +1234,48 @@ class ModsView:
 
     def _repair_sections(self):
         return ["mods"] if self._is_mod() else ["shaders" if self._ct() == "shader" else "resourcepacks"]
+
+    def _check_target(self):
+        kind, mc, loader, version = self._installed_target()
+        return kind, mc, loader or "vanilla", version
+
+    def _check_is_visible(self, target):
+        return self._tab_visible() and self._check_target() == target
+
+    def _paint_check_status(self, target):
+        self._set_check_button_busy(self._checking_target is not None)
+        if target == self._checking_target or target in self._pending_mod_checks:
+            self._set_repair_status("Checking compatibility…")
+        else:
+            _checked_at, status = self._check_results.get(target, (None, ("",)))
+            self._set_repair_status(*status)
+
+    def _remember_check_status(self, target, status, *, checked=True):
+        self._check_results.pop(target, None)
+        self._check_results[target] = (time.monotonic() if checked else None, status)
+        while len(self._check_results) > 12:
+            self._check_results.pop(next(iter(self._check_results)))
+        if self._check_is_visible(target) and self.active_view['value'] == 'installed':
+            self._set_repair_status(*status)
+
+    def _mod_rows_changing(self, target):
+        return target[0] == 'mod' and any(row_target == target for row_target, _ in self.row_actions)
+
+    def _start_pending_mod_check(self):
+        if self._checking_target is not None:
+            return
+        for target in tuple(self._pending_mod_checks):
+            if self._mod_rows_changing(target):
+                continue
+            del self._pending_mod_checks[target]
+            if self._start_repair(*target[1:], ["mods"], after_change=True):
+                return
+
+    def _set_check_button_busy(self, busy):
+        if (self._tab_visible() and self.active_view['value'] == 'installed'
+                and self.check_repair_btn.disabled != busy):
+            self.check_repair_btn.disabled = busy
+            thread_safe_ui.refresh(self.check_repair_btn)
 
     def _check_install_issues(self, target, report=None):
         if rust_engine.is_instance(target[3]):
@@ -1213,61 +1289,76 @@ class ModsView:
             dialogs.show_snack(self.page, f"Installed, but the compatibility check could not finish: {error}",
                                bgcolor=self.SURFACE_HI, text_color=self.TEXT)
 
-    def _start_repair(self, mc, loader, version_id, sections, *, explicit=False):
+    def _start_repair(self, mc, loader, version_id, sections, *, explicit=False, after_change=False):
         if rust_engine.is_instance(version_id):
             return False
-        if (self.state.get("running_version") or self.state.get("installing_version")
-                or self.state.get("launching_version") or self.state.get("fixing_mods")):
-            if explicit:
-                self._set_repair_status("Close the game and finish installs before checking")
-            return False
-        if not self.repair_lock.acquire(blocking=False):
-            return False
-        with thread_safe_ui.TREE_LOCK:
-            self.check_repair_btn.disabled = True
-            thread_safe_ui.refresh(self.check_repair_btn)
-        self._set_repair_status("Checking compatibility…")
         target = ("mod" if sections == ["mods"] else "shader" if sections == ["shaders"] else "resourcepack",
                   mc, loader, version_id)
+        with thread_safe_ui.TREE_LOCK:
+            if not after_change and any(self.state.get(key) for key in (
+                    "running_version", "installing_version", "launching_version", "fixing_mods")):
+                if explicit:
+                    self._set_repair_status("Close the game and finish installs before checking")
+                return False
+            if self._checking_target is not None or self._mod_rows_changing(target):
+                return False
+            self._checking_target = target
+            self._set_check_button_busy(True)
+            if self._check_is_visible(target) and self.active_view['value'] == 'installed':
+                self._paint_check_status(target)
 
         def done(report):
-            if self.version_dropdown.value == version_id and self._repair_sections() == sections:
-                self.refresh_mods_list(background=True)
+            with thread_safe_ui.TREE_LOCK:
                 unresolved = report.get("unfixed") or []
-                self._set_repair_status(f"{len(unresolved)} issues need attention" if unresolved else
-                    "Mod files checked · loader checks on Play" if report.get("loader_managed") else "Everything is compatible")
+                self._remember_check_status(target, (f"{len(unresolved)} issues need attention" if unresolved else
+                    "Mod files checked · loader checks on Play" if report.get("loader_managed") else "Everything is compatible",))
+                if self._check_is_visible(target):
+                    self.refresh_mods_list(background=True)
+
+        def show_status(text):
+            with thread_safe_ui.TREE_LOCK:
+                if self._check_is_visible(target):
+                    self._set_repair_status(text)
 
         def worker():
             try:
                 report = check_content(target)
-                unresolved = (report or {}).get("unfixed") or []
-                detail = "\n".join(p.get("detail") or p.get("mod") or p.get("item") or "Unknown issue"
-                                   for p in unresolved[:10])
-                if self.version_dropdown.value == version_id and self._repair_sections() == sections:
+                unresolved = report.get("unfixed") or []
+                with thread_safe_ui.TREE_LOCK:
+                    if target in self._pending_mod_checks or self._mod_rows_changing(target):
+                        return
                     if unresolved:
-                        self._set_repair_status(f"{len(unresolved)} issues need attention", detail)
-                        show_content_issues(self.page, self.state, target, report, on_done=done,
-                                            on_status=self._set_repair_status)
+                        detail = "\n".join(p.get("detail") or p.get("mod") or p.get("item") or "Unknown issue"
+                                           for p in unresolved[:10])
+                        self._remember_check_status(target, (f"{len(unresolved)} issues need attention", detail))
+                        if not after_change and self._check_is_visible(target):
+                            show_content_issues(self.page, self.state, target, report, on_done=done,
+                                                on_status=show_status)
                     else:
                         label = ("Mod files checked · loader checks on Play" if report.get("loader_managed") else
                                  "Mods checked · runtime checked on Play" if report.get("runtime_unverified") else "Compatible")
-                        self._set_repair_status(f"{label} · {report.get('elapsed', 0) * 1000:.0f} ms")
+                        self._remember_check_status(target, (f"{label} · {report.get('elapsed', 0) * 1000:.0f} ms",))
             except Exception as error:
                 logging.getLogger(__name__).warning("background content check failed", exc_info=True)
-                self._set_repair_status(f"Could not complete this check: {error}")
+                with thread_safe_ui.TREE_LOCK:
+                    if target not in self._pending_mod_checks and not self._mod_rows_changing(target):
+                        self._remember_check_status(target, (f"Could not complete this check: {error}",), checked=False)
             finally:
                 with thread_safe_ui.TREE_LOCK:
-                    self.check_repair_btn.disabled = False
-                    thread_safe_ui.refresh(self.check_repair_btn)
-                self.repair_lock.release()
+                    self._checking_target = None
+                    self._start_pending_mod_check()
+                    self._set_check_button_busy(self._checking_target is not None)
 
         try:
             threading.Thread(target=worker, daemon=True, name="cubeon-content-check").start()
-        except Exception:
-            self.check_repair_btn.disabled = False
-            thread_safe_ui.refresh(self.check_repair_btn)
-            self.repair_lock.release()
-            raise
+        except Exception as error:
+            with thread_safe_ui.TREE_LOCK:
+                self._checking_target = None
+                self._set_check_button_busy(False)
+                self._remember_check_status(target, (f"Could not start this check: {error}",), checked=False)
+                if not after_change:
+                    self._start_pending_mod_check()
+            return False
         return True
 
     def run_mod_repair(self, e=None):
@@ -1285,19 +1376,16 @@ class ModsView:
         self._start_repair(mc, loader, version_id, self._repair_sections(), explicit=True)
 
     def auto_check(self, force=False):
-        if self._is_rust():
-            return
-        mc = self.state.get("selected_mc_version")
-        loader = self.state.get("mod_loader") or "vanilla"
-        version_id = self.version_dropdown.value
-        if not mc or not version_id:
-            return
-        key = (version_id, loader, self._ct())
-        last = self.auto_check_state["last"].get(key)
-        if not force and last and time.monotonic() - last < self.AUTO_CHECK_SECONDS:
-            return
-        if self._start_repair(mc, loader, version_id, self._repair_sections()):
-            self.auto_check_state["last"][key] = time.monotonic()
+        with thread_safe_ui.TREE_LOCK:
+            target = self._check_target()
+            self._paint_check_status(target)
+            _kind, mc, loader, version_id = target
+            if self._is_rust() or not mc or not version_id or target in self._pending_mod_checks:
+                return
+            last, _status = self._check_results.get(target, (None, ()))
+            if not force and last is not None and time.monotonic() - last < self.AUTO_CHECK_SECONDS:
+                return
+            self._start_repair(mc, loader, version_id, self._repair_sections())
 
     def _compat_lines(self, m):
         """The one-line compatibility verdict for an installed pack/shader.
@@ -1349,6 +1437,11 @@ class ModsView:
             except Exception as error:
                 action_error = error
                 message = str(error)
+            if (action_error is None and target[0] == 'mod' and target[2] in MOD_CAPABLE_LOADERS
+                    and target[1] and target[3] and not rust_engine.is_instance(target[3])):
+                with thread_safe_ui.TREE_LOCK:
+                    self._check_results.pop(target, None)
+                    self._pending_mod_checks[target] = None
             try:
                 snapshot = self._read_installed_snapshot(target)
             except Exception as error:
@@ -1362,6 +1455,7 @@ class ModsView:
                 if action_error is not None and enabled_before is not None:
                     row.content.controls[2].value = enabled_before
                 feedback.finish(error=action_error)
+                self._start_pending_mod_check()
                 if snapshot is not None:
                     if target == self._installed_target():
                         self.installed_refresh.invalidate()
@@ -1901,21 +1995,35 @@ class ModsView:
         self.header_title.value = dict(self.CONTENT_TABS)[self._ct()]
         if self._is_mod():
             self.header_subtitle.value = "Choose a mod loader on Play to install mods." if not self._can_install(verify=False) else ''
-            self.mod_search_field.hint_text = ("Search Horizon content mods or paste a Horizon link..." if self._is_rust()
-                                               else "Search mods or paste a Modrinth / CurseForge link...")
+            self.mod_search_field.hint_text = ("Search Horizon mods..." if self._is_rust()
+                                               else "Search or paste a link...")
         elif self._ct() == "resourcepack":
             self.header_subtitle.value = "Texture packs work in vanilla and modded Minecraft."
-            self.mod_search_field.hint_text = "Search resource packs... e.g. faithful, stay true"
+            self.mod_search_field.hint_text = "Search resource packs..."
         else:
             self.header_subtitle.value = "Shaders need Iris, Oculus, or OptiFine."
-            self.mod_search_field.hint_text = "Search shaders... e.g. complementary, BSL, sildurs"
+            self.mod_search_field.hint_text = "Search shaders..."
         self.local_install_label.value = i18n.t('Import mods' if self._is_mod() else 'Import packs' if self._ct() == 'resourcepack' else 'Import shaders')
         self._refresh_browse_scope()
+
+    def _fade_content_in(self):
+        """Second half of the tab transition; runs a beat after the dip so the
+        client sees 0 -> 1 as two separate frames and actually animates."""
+        try:
+            with thread_safe_ui.TREE_LOCK:
+                self.category_viewport.animate_opacity = motion.BASE
+                self.category_viewport.opacity = 1
+                thread_safe_ui.refresh(self.category_viewport)
+        except Exception:
+            logging.getLogger(__name__).debug("content fade-in failed", exc_info=True)
+            self.category_viewport.animate_opacity = SNAP
+            self.category_viewport.opacity = 1
 
     def on_content_type_change(self, new_type):
         ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
-            if self.selected_content['value'] == new_type:
+            previous_type = self.selected_content['value']
+            if previous_type == new_type:
                 return
             self.close_mod_detail()
             self._cancel_search_timer()
@@ -1926,23 +2034,37 @@ class ModsView:
                                        self.installed_filter_field.value, self.active_view['value'],
                                        self.installed_limit['value'])
             self.selected_content['value'] = new_type
-            for kind, button in self.content_buttons.items():
+            animate = thread_safe_ui.has_ui_loop(self.page)
+            full_motion = motion.transforms()
+            # One quiet transition: the content dips out and fades back in. The
+            # tab buttons only change colour - no hop, no resize, no dark flash.
+            if animate and full_motion:
+                self.category_viewport.animate_opacity = SNAP
+                self.category_viewport.opacity = 0
+                thread_safe_ui.refresh(self.category_viewport)
+                threading.Timer(0.05, self._fade_content_in).start()
+            for kind in (previous_type, new_type):
+                button = self.content_buttons[kind]
                 button.style = self.selector_style(kind == new_type)
                 thread_safe_ui.refresh(button)
-            self.mods_body.visible = new_type != 'modpack'
-            if self.modpacks_content is not None:
-                self.modpacks_content.visible = new_type == 'modpack'
-            if new_type == 'modpack':
-                thread_safe_ui.refresh(self.mods_body)
+            show_packs = new_type == 'modpack'
+            change_pane = (previous_type == 'modpack') != show_packs
+            if self.packs_viewport is not None and change_pane:
+                self.mods_body.visible = not show_packs
+                self.modpacks_content.visible = show_packs
+                position_pane(self.mods_viewport, not show_packs, animate=False)
+                position_pane(self.packs_viewport, show_packs, animate=False)
+            if show_packs:
+                thread_safe_ui.refresh(self.mods_viewport)
                 if self.on_modpacks_open:
                     self.on_modpacks_open()
                 pack_tab = getattr(self.modpacks_content, 'content', None)
                 if getattr(pack_tab, 'close_detail', None):
                     pack_tab.on_detail_change = self.pack_detail_changed
-                thread_safe_ui.refresh(self.modpacks_content)
+                thread_safe_ui.refresh(self.packs_viewport)
                 return
-            if self.modpacks_content is not None:
-                thread_safe_ui.refresh(self.modpacks_content)
+            if self.packs_viewport is not None and change_pane:
+                thread_safe_ui.refresh(self.packs_viewport)
             self.active_content['type'] = new_type
             query, category, installed_query, view, limit = self.type_preferences.get(
                 new_type, ('', '', '', 'browse', 50))
@@ -1952,15 +2074,13 @@ class ModsView:
             self.installed_limit['value'] = limit
             self.installed_show_all['value'] = False
             self.active_view['value'] = view
-            self.browse_pane.visible = view == 'browse'
-            self.installed_pane.visible = view == 'installed'
             self._sync_view_hosts()
             self._apply_type_labels()
             self._build_view_segment()
             # Never display the previous type's cards while the new type loads.
             self.browse_results_view.controls.clear()
             self._load_visible_content()
-            thread_safe_ui.refresh(self.mods_body)
+            thread_safe_ui.refresh(self.mods_viewport)
 
     def current_mc_version_for_search(self) -> str | None:
         """
@@ -1987,7 +2107,8 @@ class ModsView:
         self.run_mod_search() if self.mod_search_field.value.strip() else self.load_recommended_mods()
 
     def _refresh_browse_scope(self):
-        show_providers = self._is_mod() and not self._is_rust()
+        show_providers = (self._is_mod() and not self._is_rust()
+                          and self.active_view['value'] == 'browse')
         if self.provider_tabs.visible != show_providers:
             self.provider_tabs.visible = show_providers
             thread_safe_ui.refresh(self.provider_tabs)
@@ -2505,8 +2626,7 @@ class ModsView:
         layout_tiles(self.browse_results_view, bool(displayed_results))
         self.browse_results_view.disabled = False
 
-        self.browse_status_text.value = (
-            i18n.t("{count} result(s)", count=len(displayed_results)) if displayed_results else "")
+        self.browse_status_text.value = ""
         self.browse_status_text.tooltip = hover_hint(self.browse_status_text.value)
         self.browse_pager_row.visible = True
         self.browse_load_more.visible = infinite and self.browse_state.get("has_more", False)
@@ -3376,19 +3496,19 @@ class ModsView:
         download_btn_text = ft.Text(
             i18n.t("Installed") if is_installed else "Incompatible" if not compatible else "Install",
             size=12.5, weight=ft.FontWeight.W_700,
-            color=ON_ACCENT if available else self.TEXT_DIM,
+            color=self.ACCENT if available else TEXT_FAINT,
             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True,
         )
         download_btn = ft.Container(
             content=ft.Row(
                 [
                     ft.Icon(ft.Icons.CHECK_ROUNDED if is_installed else ft.Icons.DOWNLOAD_ROUNDED,
-                            color=ON_ACCENT if available else self.TEXT_DIM, size=15),
+                            color=self.ACCENT if available else TEXT_FAINT, size=15),
                     download_btn_text,
                 ],
                 spacing=6,
             ),
-            bgcolor=self.ACCENT if available else None,
+            bgcolor=ACCENT_TINT if available else None,
             width=104, height=30, alignment=ft.Alignment.CENTER,
             border_radius=RADIUS,
             padding=ft.padding.Padding.symmetric(horizontal=8),
@@ -3572,10 +3692,9 @@ class ModsView:
         # Compact horizontal tiles keep artwork, identity and the action in
         # fixed slots. Descriptions stay in the tooltip and project details.
         download_btn.width, download_btn.height = 96, 30
-        metadata = [ft.Icon(ft.Icons.DOWNLOAD_OUTLINED, size=12, color=TEXT_FAINT),
-                    ft.Text("Bundled" if builtin else downloads_label(mod.get('downloads')),
-                            size=10.5, color=self.TEXT_DIM)]
-        if not builtin:
+        metadata = [ft.Text("Bundled" if builtin else downloads_label(mod.get('downloads')),
+                            size=11, color=TEXT_FAINT)]
+        if not builtin and row_source != self.browse_source:
             metadata.append(self._provider_icon(row_source))
         icon = ft.Container(
             ft.Image(src="icon_64.png", width=44, height=44, fit=ft.BoxFit.CONTAIN)
@@ -3588,7 +3707,7 @@ class ModsView:
                 icon,
                 ft.Column([
                     ft.Text(mod["title"], size=13.5, color=self.TEXT,
-                            weight=ft.FontWeight.W_700, max_lines=1,
+                            weight=ft.FontWeight.W_600, max_lines=1,
                             overflow=ft.TextOverflow.ELLIPSIS),
                     ft.Text(mod.get('author') or mod.get('author_name') or 'Community project',
                             size=11, color=self.TEXT_DIM, max_lines=1,
@@ -3619,10 +3738,10 @@ class ModsView:
                 "Reinstall" if builtin and installed else i18n.t("Installed") if installed else "Try again" if job.result == "error"
                 else "Incompatible" if not compatible else "Install")
             can_install = (builtin or not installed) and compatible and self._can_install(row_content_type, verify=False)
-            download_btn_text.color = (self.TEXT_DIM if job.busy or not can_install else
-                                       self.DANGER if job.result == 'error' else ON_ACCENT)
+            download_btn_text.color = (self.TEXT_DIM if job.busy else TEXT_FAINT if not can_install else
+                                       self.DANGER if job.result == 'error' else self.ACCENT)
             icon.color = download_btn_text.color
-            download_btn.bgcolor = self.SURFACE_HI if job.busy else self.ACCENT if can_install and job.result != 'error' else None
+            download_btn.bgcolor = self.SURFACE_HI if job.busy else ACCENT_TINT if can_install and job.result != 'error' else None
             download_btn.disabled = job.cancelling if job.busy and job.cancellable else job.busy or (installed and not builtin) or not compatible or not self._can_install(row_content_type, verify=False)
             download_btn.tooltip = hover_hint((f"Cancel download · {job.text}" if job.busy and job.cancellable and not job.cancelling
                                     else job.text) if job.busy or job.result == "error" else (
@@ -3727,10 +3846,21 @@ class ModsView:
 
     def _sync_view_hosts(self, animate=False):
         self.select_view(self.active_view['value'], animate=animate)
+        changed = False
         for host, view in ((self.browse_search_host, 'browse'), (self.installed_search_host, 'installed')):
-            host.visible = self.active_view['value'] == view
-            host.disabled = not host.visible
-        thread_safe_ui.refresh(self.search_port)
+            visible = self.active_view['value'] == view
+            if host.visible != visible:
+                host.visible = visible
+                host.disabled = not visible
+                changed = True
+        if changed:
+            thread_safe_ui.refresh(self.search_port)
+        browsing = self.active_view['value'] == 'browse'
+        for control, wanted in ((self.provider_tabs, browsing and self._is_mod() and not self._is_rust()),
+                                (self.check_host, not browsing)):
+            if control.visible != wanted:
+                control.visible = wanted
+                thread_safe_ui.refresh(control)
 
     def _build_view_segment(self):
         update_view_action(self.view_segment_row, self.active_view['value'], self._installed_display_count(),
@@ -3743,15 +3873,11 @@ class ModsView:
             if self.active_view["value"] == new_view:
                 return
             self.active_view["value"] = new_view
-            self.browse_pane.visible = (new_view == "browse")
-            self.installed_pane.visible = (new_view == "installed")
             self._sync_view_hosts(animate=True)
             self.browse_scope_text.visible = (new_view == "browse")
             thread_safe_ui.refresh(self.browse_scope_text)
             self._build_view_segment()
             self._load_visible_content()
-            thread_safe_ui.refresh(self.browse_pane)
-            thread_safe_ui.refresh(self.installed_pane)
 
     def refresh_browse_for_new_profile(self):
         """
@@ -3774,15 +3900,17 @@ class ModsView:
 
     def selector_style(self, selected):
         return ft.ButtonStyle(
-            color=self.TEXT if selected else self.TEXT_DIM, bgcolor=self.SURFACE_HI if selected else 'transparent',
-            shape=ft.RoundedRectangleBorder(radius=6),
-            side=ft.BorderSide(1, self.BORDER if selected else 'transparent'),
-            padding=ft.padding.Padding.symmetric(horizontal=12, vertical=6),
+            color=self.TEXT if selected else self.TEXT_DIM,
+            bgcolor=ft.Colors.with_opacity(0.10, '#ffffff') if selected else 'transparent',
+            overlay_color=ft.Colors.with_opacity(0.06, '#ffffff'),
+            shape=ft.RoundedRectangleBorder(radius=8),
+            side=ft.BorderSide(1, 'transparent'),
+            padding=ft.padding.Padding.symmetric(horizontal=14, vertical=6),
         )
 
     def pack_detail_changed(self, visible):
-        self.content_selector.visible = not visible
-        thread_safe_ui.refresh(self.content_selector)
+        self.top_bar.visible = not visible
+        thread_safe_ui.refresh(self.top_bar)
 
     def refresh_client_preference(self):
         with thread_safe_ui.TREE_LOCK:
@@ -3830,8 +3958,11 @@ def build_mods_tab(page: ft.Page, cfg: dict, state: dict, version_dropdown: ft.D
                     BG, SURFACE, SURFACE_HI, BORDER, ACCENT, ACCENT_DIM,
                     TEXT, TEXT_DIM, DANGER, FONT_DISPLAY, FONT_MONO,
                     switch_loader=None, modpacks_content=None, on_modpacks_open=None,
-                    on_client_mod_change=None):
-    """Build one ModsView and retain the launcher's four-value callback API."""
+                    on_client_mod_change=None, backdrop=None):
+    """Build one ModsView and retain the launcher's four-value callback API.
+
+    `backdrop(content)` optionally wraps the tab in the blurred key-art panel;
+    the wrapper then owns the tab padding and re-exposes the tab's hooks."""
     view = ModsView(
         page, cfg, state, version_dropdown,
         section_label=section_label,
@@ -3841,4 +3972,10 @@ def build_mods_tab(page: ft.Page, cfg: dict, state: dict, version_dropdown: ft.D
         switch_loader=switch_loader, modpacks_content=modpacks_content,
         on_modpacks_open=on_modpacks_open, on_client_mod_change=on_client_mod_change,
     )
-    return view.mods_tab, view.refresh_mods_list, view.open_hook, view.refresh_browse_for_new_profile
+    root = view.mods_tab
+    if backdrop is not None:
+        root = backdrop(ft.Container(view.mods_tab, expand=True, padding=ft.padding.Padding.only(
+            left=28, right=28, top=16, bottom=20)))
+        for hook in ('select_content_type', 'pack_detail_changed', 'close_detail', 'refresh_client_preference'):
+            setattr(root, hook, getattr(view.mods_tab, hook))
+    return root, view.refresh_mods_list, view.open_hook, view.refresh_browse_for_new_profile

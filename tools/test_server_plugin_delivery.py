@@ -119,18 +119,32 @@ class ServerPluginDeliveryTests(unittest.TestCase):
         self.assertFalse(Path(minekube.plugin_cache_path()).exists())
         self.assertFalse(list(Path(server.get_plugins_dir("1.21.1")).glob(".connect-*")))
 
-    def test_packaging_omits_only_connect_and_keeps_source_assets(self):
+    def test_packaging_keeps_runtime_assets_and_filters_staging_copies(self):
         assets = self.root / "assets"
         (assets / "jars").mkdir(parents=True)
         (assets / "jars/connect-spigot.jar").write_bytes(self.plugin)
         (assets / "jars/cubeon-client-test.jar").write_bytes(b"client")
         (assets / "icon.png").write_bytes(b"icon")
+        for relative in ("version-art/sources.json", "loader-icons/README.md", "icons/README.md",
+                         "version-art/Thumbs.db", "notes.pyc", ".pytest_cache/cache", "tests/fixture.png"):
+            path = assets / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
         staged = runtime_assets.make_runtime_assets(self.root)
         self.addCleanup(shutil.rmtree, staged)
         self.assertFalse((staged / "jars/connect-spigot.jar").exists())
         self.assertEqual((staged / "jars/cubeon-client-test.jar").read_bytes(), b"client")
         self.assertEqual((staged / "icon.png").read_bytes(), b"icon")
         self.assertTrue((assets / "jars/connect-spigot.jar").exists())
+        self.assertEqual((staged / "version-art/sources.json").read_bytes(), b"fixture")
+        self.assertEqual((staged / "loader-icons/README.md").read_bytes(), b"fixture")
+        for relative in ("icons/README.md", "version-art/Thumbs.db", "notes.pyc", ".pytest_cache", "tests"):
+            self.assertTrue((assets / relative).exists())
+            self.assertFalse((staged / relative).exists())
+        public = runtime_assets.make_runtime_assets(self.root, public=True)
+        self.addCleanup(shutil.rmtree, public)
+        self.assertTrue((public / "cubeon_no_friends").is_file())
+        self.assertFalse((public / "jars").exists())
         for name in ("build_appimage.sh", "build_macos.sh"):
             recipe = (ROOT / "packaging" / name).read_text()
             self.assertIn("python packaging/runtime_assets.py", recipe)
@@ -138,6 +152,17 @@ class ServerPluginDeliveryTests(unittest.TestCase):
         recipe = (ROOT / "packaging/build_windows.py").read_text()
         self.assertIn("make_runtime_assets(ROOT)", recipe)
         self.assertIn('f"--add-data={assets}{SEP}assets"', recipe)
+
+    def test_packaging_keeps_voice_dependencies_when_both_are_available(self):
+        with patch.object(runtime_assets, "find_spec", side_effect=lambda name: name == "numpy"):
+            self.assertIn("--exclude-module=numpy", runtime_assets.pyinstaller_exclusions())
+        with patch.object(runtime_assets, "find_spec", return_value=True):
+            custom = runtime_assets.pyinstaller_exclusions()
+            self.assertNotIn("--exclude-module=numpy", custom)
+            self.assertNotIn("--exclude-module=sounddevice", custom)
+            self.assertIn("--exclude-module=pytest", custom)
+            self.assertIn("--exclude-module=pandas", custom)
+            self.assertIn("--exclude-module=numpy", runtime_assets.pyinstaller_exclusions(public=True))
 
 
 if __name__ == "__main__":

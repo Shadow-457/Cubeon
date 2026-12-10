@@ -43,6 +43,7 @@ catalog; the scripts in `tools/` are the current inventory.
 | Navigation and input | `test_tab_navigation.py`, `test_keyboard_shortcuts.py` |
 | Motion and scrolling | `test_motion.py`, `test_scrolling.py` |
 | Artwork and avatars | `test_mod_ui_stability.py`, `test_chat_avatar_stability.py`, `test_faces.py` |
+| Screenshot previews and retention | `test_screenshot_gallery.py`, `test_ui_image_memory.py` |
 | Cosmetics | `test_appearance_preview.py`, `test_cosmetic_preview.py`, `test_cosmetic_packages.py`, `test_capes.py`, `test_skins_net.py`, `test_cosmetics_store.py`; installed-game probe: `test_cosmetic_store_native.py` |
 | Mods and packs | `test_modpacks.py`, `test_mod_store.py`, `test_loader_content_rules.py`, `test_perf_mod_removal.py` |
 | Automatic modpack preservation | `test_modpack_integrity.py`, `test_perf_loader_support.py`, `test_game_feature_switches.py`, `test_modpack_client_mods_errors.py` |
@@ -74,7 +75,12 @@ when startup fails.
 `python tools/test_live_cape_native.py --skins-only` checks real peer texture
 upload and skin/cape/elytra selection with CSL in isolated copies of cached
 Minecraft 1.21.11 and 26.3 worlds. It requires their installed runtimes, Fabric
-API, CSL and a graphical desktop. Lighting checks are separate from this mode.
+API, CSL and a graphical desktop. Pass `26.4` to exercise the bundled
+compatibility JAR on a cached Deep Freeze world. Lighting checks are separate
+from `--skins-only`.
+
+`python tools/test_gif_capes_native.py 26.3 26.4` checks 1024×512 animation,
+texture reuse, dimension switches, and release on hide in cached Fabric games.
 
 Keep declared client mixins in `tools/build_mod_jars.py`'s `REQUIRED_ENTRIES`.
 `test_mod_compile.py` checks this contract, and `test_mod_matrix.py` audits the
@@ -85,6 +91,12 @@ the renderer choice from the restored release while allowing client fixes to
 be rebuilt normally. Experimental LOD sources remain available separately.
 Fresh JARs use strict overlay verification, including rejection of LOD classes
 when the bracket does not select that overlay.
+The Fabric 26.4 bracket uses Gradle 9.9.1 and Loom 1.19.7 to read Mojang's LWJGL
+library versions. Java sources in `mod/src/main/java-overrides-26.4/` replace only
+matching files from the selected overlays. Build the optional CSL fallback
+with `tools/build_csl_264.py`, using the official Universal 15.1 JAR, its
+`v15.1` source checkout, and Fabric's ASM and ASM Tree JARs. The compatibility
+JAR contains GPL-3.0 licensing and the modified upstream source archive.
 
 The compatibility suites exercise the real guarded launch block: default
 checks block before staging, while **Run anyway** consumes one in-memory
@@ -143,6 +155,13 @@ The retained `_Composer` uses Flet's native `focus` property through
 `request_focus()`: 0.86.5's imperative `focus()` targets the normal FocusNode
 even when `shift_enter=True` selects a different node. Preserve that workaround
 until native click, Enter, newline and send-focus checks pass without it.
+
+`xvfb-run -a env GDK_BACKEND=x11 python tools/test_scrolling.py --native`
+checks real mouse-wheel input in Flet 0.86's GTK client. It needs `xdotool`
+and the wheel helper build tools from [Development setup](setup.md). The probe
+checks intermediate positions, capped steps during ordinary bursts, full
+travel during faster bursts, direction changes, and missed frames in native
+scrolling controls.
 
 `cubeon/emoji.py` shares the complete offline catalog with Chat. Regenerate
 `cubeon/_emoji_data.py` with `python tools/gen_emoji.py`; the generator pins

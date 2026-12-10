@@ -119,11 +119,8 @@ def test_table():
     gaps = [(a[2], c[2]) for a, c in zip(spans, spans[1:]) if c[0] > a[1]]
     ok(not gaps, f"the brackets are contiguous, no version falls between ({gaps})")
 
-    # One open-ended bracket at the top, so a Minecraft released after this
-    # launcher still gets the newest jar instead of nothing.
-    ok(sum(1 for b in brackets if b["below"] is None) == 1,
-       "exactly one bracket is open-ended")
-    ok(brackets[-1]["below"] is None, "and it is the last one in the table")
+    ok(all(b["below"] is not None for b in brackets),
+       "each bracket ends at a declared version boundary")
 
     ok(all(int(b["jdk"]) >= 17 for b in brackets),
        "every bracket builds on JDK 17 or newer")
@@ -177,9 +174,8 @@ def test_selection(matrix):
                               ("26.1", "26.1"),
                               ("26.1.2", "26.1.2"),
                               ("26.3", "26.3"),
-                              # Unobfuscated era, released after this launcher.
-                              ("26.4", "26.3"),
-                              ("27.0.1", "26.3"),
+                              ("26.4", "26.4"),
+                              ("26.4.1", "26.4"),
                               # A patch that does not exist yet rides on the
                               # newest jar of its own minor rather than falling
                               # into the next era.
@@ -194,6 +190,8 @@ def test_selection(matrix):
     for version in ("1.19.4", "1.16.5", "1.12.2", "1.7.10"):
         ok(pick(version) is None, f"{version} has no bracket (pre-StringWidget)")
     ok(pick("25w06a") is None, "snapshots have no bracket")
+    for version in ("26.5", "27.0.1"):
+        ok(pick(version) is None, f"{version} has no tested bracket")
 
     # The eras must not be confused for one another. A jar whose references are
     # in the wrong namespace resolves to nothing at runtime.
@@ -208,7 +206,7 @@ def test_selection(matrix):
     for release in ("1.20", "1.20.1", "1.20.2", "1.20.3", "1.20.4", "1.20.5", "1.20.6",
                     "1.21", "1.21.1", "1.21.2", "1.21.3", "1.21.4", "1.21.5", "1.21.6",
                     "1.21.7", "1.21.8", "1.21.9", "1.21.10", "1.21.11",
-                    "26.1", "26.1.1", "26.1.2", "26.2", "26.3"):
+                    "26.1", "26.1.1", "26.1.2", "26.2", "26.3", "26.4"):
         ok(release in listed, f"{release} has its own bracket")
 
     keys = {b["key"] for b in matrix["brackets"]}
@@ -783,8 +781,8 @@ def test_zoom():
     mojang = [b for b in matrix["brackets"] if b["mappings"] != "yarn"]
     ok(all(len(buckets[b["key"]]) == 1 for b in yarn),
        "every Yarn bracket carries exactly one zoom overlay")
-    ok(all(buckets[b["key"]] == (["zoom-26.3"] if b["key"] == "26.3" else []) for b in mojang),
-       "26.3 zoom uses Camera.calculateFov; older Mojang brackets remain separate")
+    ok(all(buckets[b["key"]] == (["zoom-26.3"] if b["key"] in ("26.3", "26.4") else []) for b in mojang),
+       "26.3 and 26.4 zoom use Camera.calculateFov")
 
     # GameRenderer.getFov returns a double up to 1.21.1 and a float from
     # 1.21.2. A jar with the wrong copy compiles (the names match) and then

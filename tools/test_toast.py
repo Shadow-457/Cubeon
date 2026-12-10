@@ -16,7 +16,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import flet as ft
-from cubeon import dialogs, thread_safe_ui
+from cubeon import dialogs, motion, thread_safe_ui
 from ui import toast
 
 
@@ -34,9 +34,13 @@ class Page:
         self.overlay = []
         self._overlay = object()
         self.updates = 0
+        self.tasks = []
 
     def update(self):
         self.updates += 1
+
+    def run_task(self, handler, *args):
+        self.tasks.append((handler, args))
 
 
 class ToastTests(unittest.TestCase):
@@ -93,7 +97,7 @@ class ToastTests(unittest.TestCase):
         self.assertEqual(self.cards(page), [])
         toast.show(page, 'Copied', duration=0)
         wait_for(lambda: bool(self.cards(page)))
-        close = self.cards(page)[0].content.content.controls[1].content.controls[2]
+        close = self.cards(page)[0].content.content.controls[-1]
         close.on_click(None)
         wait_for(lambda: self.cards(page) == [])
 
@@ -103,11 +107,20 @@ class ToastTests(unittest.TestCase):
         toast.show(page, 'Update ready', duration=0, action=clicks.append,
                    action_label='Open')
         wait_for(lambda: bool(self.cards(page)))
-        body = self.cards(page)[0].content.content.controls[1].content.controls[1]
         event = object()
-        body.controls[1].on_click(event)
+        self.cards(page)[0]._toast.action.on_click(event)
         self.assertEqual(clicks, [event])
         wait_for(lambda: self.cards(page) == [])
+
+    def test_titled_success_shows_a_heading_and_detail(self):
+        page = self.page()
+        toast.show(page, 'Fabric 1.21.11', title='Minecraft started', kind='ok', duration=0)
+        wait_for(lambda: bool(self.cards(page)))
+        icon, body, close = self.cards(page)[0].content.content.controls
+        self.assertEqual(icon.content.icon, ft.Icons.CHECK_CIRCLE_OUTLINE_ROUNDED)
+        self.assertEqual([body.controls[0].controls[0].value, body.controls[1].value],
+                         ['Minecraft started', 'Fabric 1.21.11'])
+        self.assertIsInstance(close, ft.IconButton)
 
     def test_eviction_releases_persistent_notice_and_daemon(self):
         page = self.page()
@@ -139,6 +152,58 @@ class ToastTests(unittest.TestCase):
         self.assertNotIn((id(page), 'Notice'), toast._active)
         toast.install(page)
         self.assertEqual(self.cards(page), [])
+
+    def test_install_progress_stays_live_in_the_bell_after_closing_popup(self):
+        page = self.page()
+        bell = toast.history_button(page)
+        self.assertFalse(toast.history_open(page))
+        toast.show(page, "Downloading game files", title="Minecraft 26.4",
+                   replace_key="launch", busy=True, begin=True, progress=.32, duration=0)
+        wait_for(lambda: bool(self.cards(page)))
+        popup = self.cards(page)[0]._toast
+        popup.close()
+        wait_for(lambda: self.cards(page) == [])
+        toast.show(page, "Downloading libraries", replace_key="launch", busy=True,
+                   progress=.44, duration=0)
+        self.assertFalse(self.cards(page))
+        for number in range(4):
+            toast.show(page, f"Notice {number}")
+        bell.on_click(None)
+        history = toast._history[id(page)]
+        self.assertEqual(len(history.records), 3)
+        row = history.listing.controls[0]._notice_row
+        self.assertIsNot(row.bar, popup.row.bar)
+        self.assertEqual(row.percent.value, "44%")
+        toast.update_progress(page, "launch", .72)
+        self.assertEqual(row.percent.value, "72%")
+        toast.show(page, "Minecraft started", kind="ok", replace_key="launch")
+        self.assertFalse(row.bar.visible)
+        self.assertTrue(toast.close_history(page))
+
+    def test_history_enters_from_its_chrome_edge_once_per_open(self):
+        page = self.page()
+        bell = toast.history_button(page)
+        self.addCleanup(motion.set_level, motion.level())
+        motion.set_level("full")
+        toast.place_history(page, "bottom")
+        bell.on_click(None)
+        history = toast._history[id(page)]
+        panel = history.panel
+        self.assertEqual((panel.opacity, panel.offset.x, panel.offset.y), (0, 0, .045))
+        stale, args = page.tasks.pop()
+        toast.close_history(page)
+        bell.on_click(None)
+        asyncio.run(stale(*args))
+        self.assertEqual(panel.opacity, 0)
+        reveal, args = page.tasks.pop()
+        asyncio.run(reveal(*args))
+        self.assertEqual((panel.opacity, panel.offset.x, panel.offset.y), (1, 0, 0))
+        self.assertIs(panel, history.panel)
+        toast.close_history(page)
+        self.assertNotIn(history.layer, page.overlay)
+        motion.set_level("reduced")
+        bell.on_click(None)
+        self.assertEqual((panel.opacity, panel.offset.x, panel.offset.y), (0, 0, 0))
 
 
 def native_child():

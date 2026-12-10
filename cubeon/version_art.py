@@ -66,7 +66,16 @@ _DROP_COVERS = {
          (4, "the-garden-awakens"), (5, "spring-to-life"),
          (6, "chase-the-skies"), (9, "the-copper-age"), (11, "mounts-of-mayhem")),
 }
-_YEAR_COVERS = {1: "tiny-takeover", 2: "chaos-cubed", 3: "wilderness-bound"}
+_YEAR_COVERS = {1: "tiny-takeover", 2: "chaos-cubed", 3: "wilderness-bound", 4: "deep-freeze"}
+
+
+def frost_cover(artwork):
+    """Keep the same crop as the sharp artwork when Flet uses BoxFit.COVER."""
+    from PIL import Image, ImageFilter
+
+    height = max(1, round(artwork.height * 480 / artwork.width))
+    frost = artwork.convert("RGB").resize((480, height), Image.Resampling.LANCZOS)
+    return frost.filter(ImageFilter.GaussianBlur(height * .05))
 
 
 def key_art_blurred_src(version: str | None) -> str:
@@ -93,6 +102,24 @@ def key_art_src(version: str | None) -> str:
         elif major == 26:
             cover = _YEAR_COVERS.get(minor, cover)
     return f"version-art/{cover}.webp"
+
+
+def key_art_sizes(assets_dir) -> dict[str, tuple[int, int]]:
+    """Read the shipped dimensions used to size native cover decodes."""
+    try:
+        with open(os.path.join(assets_dir, "version-art", "sources.json"), encoding="utf-8") as file:
+            sources = json.load(file)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(sources, dict):
+        return {}
+
+    sizes = {}
+    for name, source in sources.items():
+        size = source.get("size") if isinstance(source, dict) else None
+        if isinstance(size, list) and len(size) == 2 and all(type(value) is int and value > 0 for value in size):
+            sizes[f"version-art/{name}.webp"] = (size[0], size[1])
+    return sizes
 
 
 def _enc(version: str) -> str:

@@ -224,28 +224,17 @@ from cubeon import eta as cubeon_eta  # Measured "time left" for downloads
 from cubeon import status_text as cubeon_status  # strips "<... at 0x...>" from labels
 from cubeon import version_art  # Bundled promotional covers for the Play tab
 from cubeon import dialogs as cubeon_dialogs  # Cross-Flet open/close/snackbar plumbing
-from ui.skin_tab import build_skin_section  # Imports the skin section builder, now embedded in the Profile dialog
-from ui.mods_tab import build_mods_tab  # Imports the mods_tab builder function
 from ui import toast as cubeon_toast  # Top-right slide-in notifications (replaces bottom snackbars)
-from ui.modpacks_tab import build_modpacks_tab  # Imports the modpacks_tab builder function
-from ui.server_tab import build_server_tab  # Imports the server_tab builder function
-from ui.stats_tab import build_stats_tab  # Stats tab: playtime overview and server activity
 from ui.play_home import PlayHome
 from ui.chrome import (
-    BAR_HEIGHT, SIDEBAR_WIDTH, ChromeBackdrop, LauncherLayout, NavSlider, TabPane, TabEntryQueue,
+    BAR_HEIGHT, SIDEBAR_WIDTH, ChromeBackdrop, LauncherLayout, NavSlider,
+    TabEntryQueue, TabLayer, TabPane, TabReveal,
 )
 from ui.content_states import loading_rows
+from ui.image_memory import cover_cache_width
 from ui.activity_widgets import build_badges
-from ui.settings_tab import build_settings_tab  # Settings tab: two-pane section rail + content
-from ui.java_runtime import build_java_runtime_pane
-from ui.import_section import build_import_section  # Settings -> Import: copy a local FastClient instance
-from ui.onboarding import build_onboarding  # First-run full-screen welcome/tour
-from ui.crash_report import show_crash_dialog  # Game-crash report + log copy
 from cubeon import friends  # Realtime social client (identity, presence, chat, calls)
-from cubeon.friends_service import FriendsService  # Headless owner of friends/P2P (launcher Chat tab + in-game mod)
 from cubeon.features import friends_enabled  # Development vs. public (no-Friends) builds
-from ui.chat_tab import build_chat_tab  # Chat tab: friends list, requests, encrypted chat
-from ui.screenshot_gallery import build_screenshot_gallery_tab
 from ui.versions import (  # Play tab version management: picker + side panel
     VersionBanner, VersionPicker, ClientSupportBadge,
 )
@@ -272,7 +261,7 @@ from cubeon.controller import ControllerWatcher  # Gamepad detection + menu driv
 # ---------------------------------------------------------------------------
 from cubeon.theme import (  # noqa: E402  (kept with the other token setup)
     BG, BG_GLASS, SURFACE, SURFACE_HI, SURFACE_MAX, BORDER, BORDER_HI,
-    ACCENT, ACCENT_HI, ACCENT_DIM, ON_ACCENT,
+    ACCENT, ACCENT_DIM, ON_ACCENT,
     TEXT, TEXT_DIM, TEXT_FAINT, DANGER, ON_DANGER, INFO, WARNING,
     FONT_DISPLAY, FONT_BODY, FONT_MONO,
     FONT_URLS, THEME, RADIUS, RADIUS_LG,
@@ -1092,37 +1081,15 @@ async def main(page: ft.Page):
 
     _apply_real_geometry()
 
-    # The "Shadow mark": the Cubeon logo sits on a rounded tile that casts a
-    # soft accent shadow, so the splash reads as a branded card rather than a
-    # bare icon on a flat panel. The progress ring is drawn client-side, so it
-    # keeps spinning smoothly even while the synchronous build below blocks
-    # Python's event loop - the splash never freezes or flickers.
+    def _startup_logo():
+        return ft.Image(src="cube.svg", width=76, height=76, fit=ft.BoxFit.CONTAIN,
+                        semantics_label="Cubeon")
+
     _splash = ft.Container(
         expand=True,
         bgcolor=BG,
         alignment=ft.Alignment.CENTER,
-        content=ft.Column(
-            [
-                ft.Container(
-                    content=ft.Image(
-                        src="icon_256.png",
-                        width=72, height=72, fit=ft.BoxFit.CONTAIN),
-                    border_radius=RADIUS_LG,
-                    shadow=ft.BoxShadow(
-                        blur_radius=30, spread_radius=1,
-                        color=ft.Colors.with_opacity(0.45, ACCENT),
-                        offset=ft.Offset(0, 7),
-                    ),
-                ),
-                ft.Text("Cubeon", size=22, color=TEXT, font_family=FONT_DISPLAY),
-                ft.Text("Loading…", size=12, color=TEXT_DIM),
-                ft.ProgressRing(width=18, height=18, stroke_width=2,
-                                color=ACCENT),
-            ],
-            spacing=12, tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            alignment=ft.MainAxisAlignment.CENTER,
-        ),
+        content=_startup_logo(),
     )
     page.add(_splash)
 
@@ -1452,26 +1419,23 @@ async def main(page: ft.Page):
         top_nav_items.insert(2, ("chat", ft.Icons.CHAT_BUBBLE_ROUNDED,
                                  i18n.t("Chat")))
     server_group_items = [
+        ("server_overview", ft.Icons.DASHBOARD_ROUNDED, i18n.t("Overview")),
         ("server_settings", ft.Icons.TUNE_ROUNDED, i18n.t("Settings")),
         ("server_plugins", ft.Icons.EXTENSION_ROUNDED, i18n.t("Plugins")),
         ("server_console", ft.Icons.TERMINAL_ROUNDED, i18n.t("Console")),
     ]
     SERVER_TOP_KEY = "server"
+    SERVER_GROUP_KEYS = {key for key, _, _ in server_group_items}
 
     active_tab = {"value": "play"}  # We use a dict so we can mutate it inside nested functions
-    # Mirrored into the SHARED state so a lazily-built tab can tell whether it
-    # is the pane on screen. switch_tab toggles the WRAPPER pane's `visible`,
-    # not the control a builder returned, so a tab cannot answer that question
-    # by looking at itself - and ui/chat_tab.py needs the answer to decide
-    # whether an incoming message deserves a desktop toast.
+    # The shared state names the interactive tab during navigation.
+    # Chat uses it to decide whether a message should produce a toast.
     state["active_tab"] = active_tab["value"]
     nav_buttons = {}  # Will hold references to each navigation button container
 
     # Icon color changes keep the rail geometry fixed.
     # Native first visits paint a loading pane before preparing its content.
     NAV_ANIM = ft.Animation(180, ft.AnimationCurve.EASE_OUT_CUBIC)
-    tab_switcher = ft.Stack(expand=True, fit=ft.StackFit.EXPAND)
-    content_area = ft.Container(content=tab_switcher, expand=True)
 
     def _style_nav_button(btn, is_active):
         """Style icon-only rail buttons and labeled Server sub-tab chips."""
@@ -1577,8 +1541,9 @@ async def main(page: ft.Page):
         nav_buttons[key] = btn
         return btn
 
-    # The server sub-tab chips. switch_tab shows/hides the whole row
-    # depending on whether a server tab is active.
+    # Reserve this header only within Server panes. Its layer stays at a fixed
+    # position over the viewport when entering or leaving Servers.
+    SERVER_SUBNAV_HEIGHT = 58
     server_subnav = ft.Row(
         [build_nav_button(key, icon, label) for key, icon, label in server_group_items],
         spacing=8,
@@ -1587,8 +1552,6 @@ async def main(page: ft.Page):
         content=ft.Row([ft.Container(width=16), server_subnav], spacing=0),
         visible=False,
         padding=ft.padding.Padding.only(left=12, top=12, bottom=4),
-        bgcolor=ft.Colors.with_opacity(0.9, SURFACE),
-        blur=16,
     )
 
 
@@ -1824,14 +1787,14 @@ async def main(page: ft.Page):
 
     def _sync_engine_navigation():
         native = rust_engine.is_instance(version_dropdown.value)
-        for key in ("server", "server_console", "server_plugins", "server_settings"):
+        for key in (SERVER_TOP_KEY, *SERVER_GROUP_KEYS):
             control = nav_buttons.get(key)
             if control is not None:
                 control.disabled = native
                 control.opacity = 0.4 if native else 1.0
                 control.tooltip = theme.hover_hint(i18n.t("Servers unavailable for Rust beta") if native else None)
                 thread_safe_ui.refresh(control)
-        if native and active_tab["value"] in {"server_console", "server_plugins", "server_settings"}:
+        if native and active_tab["value"] in SERVER_GROUP_KEYS:
             switch_tab("play")
 
     def _on_nav_scroll(e):
@@ -1919,7 +1882,7 @@ async def main(page: ft.Page):
             style=ft.ButtonStyle(color={ft.ControlState.HOVERED: TEXT}),
         )
         account_target = theme.keyboard_target(account_chip, i18n.t("Account"))
-        items = [screenshots_button, account_target]
+        items = [screenshots_button, cubeon_toast.history_button(page), account_target]
         if chrome_row is not None:
             items.append(chrome_row)
         action_row = ft.Row(items, spacing=4, run_spacing=4, tight=True,
@@ -1986,11 +1949,6 @@ async def main(page: ft.Page):
         color=TEXT, font_family=FONT_MONO,
         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
     )
-    play_account_name = ft.Text(
-        cfg["username"], size=14, color=TEXT, font_family=FONT_BODY,
-        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True,
-        data="play-account-name",
-    )
 
     # --- Account popup: compact avatar, upload/remove picture, username ---
     # Ultra-compact on purpose (2026-10-26 user ask): the popup's top section
@@ -2021,16 +1979,7 @@ async def main(page: ft.Page):
         cfg["username"], size=16, color=TEXT, font_family=FONT_BODY,
         weight=ft.FontWeight.W_600, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
     )
-    profile_pfp_status = ft.Text("", size=12, color=TEXT_DIM)
-
-    screenshots_return_tab = {"value": "play"}
-    screenshot_gallery_tab, refresh_screenshot_gallery = \
-        build_screenshot_gallery_tab(page,
-            on_back=lambda e: switch_tab(screenshots_return_tab["value"]))
-    screenshots_tab = ft.Column(
-        [screenshot_gallery_tab], spacing=0, expand=True, data="screenshots-page",
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-    )
+    profile_pfp_status = ft.Text("", size=12, color=TEXT_DIM, visible=False)
 
     def refresh_avatars():
         """Called after upload/remove/username-change so the account dialog's
@@ -2040,14 +1989,14 @@ async def main(page: ft.Page):
         profile_dialog_avatar.foreground_image_src = src
         sidebar_username_text.value = cfg["username"]
         profile_dialog_username.value = cfg["username"]
-        play_account_name.value = cfg["username"]
         for control in (sidebar_avatar, profile_dialog_avatar,
-                        sidebar_username_text, profile_dialog_username, play_account_name):
+                        sidebar_username_text, profile_dialog_username):
             thread_safe_ui.refresh(control)
 
     _pfp_busy = {"value": False}
 
     def _refresh_account_picture():
+        profile_pfp_status.visible = bool(profile_pfp_status.value)
         for control in (profile_pfp_upload_btn, profile_pfp_remove_btn):
             target = getattr(control, "cubeon_keyboard_button", None)
             if target is not None:
@@ -2356,29 +2305,21 @@ async def main(page: ft.Page):
     profile_username_field.on_blur = _fire_pending_name
     profile_username_field.on_submit = _fire_pending_name
 
-    # --- Skin section container. The section used to be rebuilt from
-    # scratch on EVERY visit to the Cosmetics tab (~150 ms of control
-    # construction plus a full subtree re-serialization to the client =
-    # the "freeze for a moment when I open Cosmetics" bug). The rebuild
-    # existed so the CustomSkinLoader-installed notice reflects whatever
-    # version/mod loader is currently selected on the Play tab - so it is
-    # now cached keyed on those two inputs and rebuilt only when they
-    # change. The section's own handlers (upload/use/delete/refresh)
-    # repaint their lists in place, so nothing on it goes stale in
-    # between visits. ---
+    # Keep the same Wardrobe previews, grids and selection across instances.
+    # Only the companion-mod guidance depends on the Play selection.
 
     skin_section_container = ft.Container()
     profile_viewport = {"height": None}
 
-    _skin_section_key = {"built": False, "version": None, "loader": None}
-
     def rebuild_skin_section():
         mc_version = version_dropdown.value or cfg.get("last_version")
         mc_loader = state.get("mod_loader")
-        if (_skin_section_key["built"]
-                and _skin_section_key["version"] == mc_version
-                and _skin_section_key["loader"] == mc_loader):
+        section = skin_section_container.content
+        if section is not None:
+            section.wardrobe.set_instance(mc_version, mc_loader)
             return
+        from ui.skin_tab import build_skin_section
+
         section = build_skin_section(
             page, cfg,
             section_label=section_label, pixel_divider=pixel_divider,
@@ -2391,15 +2332,15 @@ async def main(page: ft.Page):
             measure_viewport=thread_safe_ui.has_ui_loop(page),
         )
         with thread_safe_ui.TREE_LOCK:
-            if (mc_version != (version_dropdown.value or cfg.get('last_version'))
-                    or mc_loader != state.get('mod_loader')):
+            if skin_section_container.content is not None:
                 return
             skin_section_container._pending_mount = True
             resize = getattr(section, 'set_viewport_height', None)
             if resize is not None:
                 resize(profile_viewport["height"])
             skin_section_container.content = section
-            _skin_section_key.update(built=True, version=mc_version, loader=mc_loader)
+        section.wardrobe.set_instance(version_dropdown.value or cfg.get("last_version"),
+                                     state.get("mod_loader"))
         return True
 
     # Profile tab content - a plain scrollable column like every other tab,
@@ -2412,21 +2353,22 @@ async def main(page: ft.Page):
     profile_pfp_upload_btn = ft.Container(
         content=ft.Row(
             [
-                ft.Icon(ft.Icons.UPLOAD_ROUNDED, color=ON_ACCENT, size=14),
-                ft.Text(i18n.t("Upload profile picture"), color=ON_ACCENT, weight=ft.FontWeight.W_700, size=12),
+                ft.Icon(ft.Icons.UPLOAD_ROUNDED, color=TEXT_DIM, size=15),
+                ft.Text(i18n.t("Upload profile picture"), color=TEXT, weight=ft.FontWeight.W_600, size=12),
             ],
-            alignment=ft.MainAxisAlignment.CENTER, spacing=4,
+            alignment=ft.MainAxisAlignment.CENTER, spacing=6, tight=True,
         ),
-        bgcolor=ACCENT, border_radius=RADIUS,
-        padding=ft.padding.Padding.symmetric(vertical=8, horizontal=12),
+        bgcolor=SURFACE_HI, border_radius=RADIUS,
+        height=36, padding=ft.Padding.symmetric(horizontal=12),
         ink=False, on_click=open_pfp_picker,
         tooltip=theme.hover_hint("Choose a profile picture for your Cubeon account"),
     )
     profile_pfp_remove_btn = ft.Container(
-        content=ft.Text(i18n.t("Remove profile picture"), color=DANGER, weight=ft.FontWeight.W_700, size=12),
-        border=ft.border.Border.all(1, DANGER), border_radius=RADIUS,
-        padding=ft.padding.Padding.symmetric(vertical=8, horizontal=12),
-        ink=False, on_click=on_remove_pfp, alignment=ft.Alignment.CENTER,
+        content=ft.Row([ft.Text(i18n.t("Remove picture"), color=TEXT_DIM,
+                                weight=ft.FontWeight.W_500, size=12)], tight=True),
+        border_radius=RADIUS,
+        height=36, padding=ft.Padding.symmetric(horizontal=12),
+        ink=False, on_click=on_remove_pfp,
         tooltip=theme.hover_hint("Remove your Cubeon profile picture"),
     )
 
@@ -2654,15 +2596,14 @@ async def main(page: ft.Page):
         account_badges.controls[:] = build_badges(cubeon_milestones.load_state(), account_badge_state["counts"])
         account_badges.visible = bool(account_badges.controls)
         account_badge_state["generation"] += 1
-        # The account fields are shared with the old panel; sync them so a
-        # rename done on the Play tab shows up here too.
+        # Sync the account form with the saved name before navigating.
         profile_dialog_username.value = cfg["username"]
         profile_username_field.value = cfg["username"]
         profile_username_field.error = None
         sidebar_username_text.value = cfg["username"]
         profile_pfp_status.value = ""
-        switch_tab("settings")
-        settings_tab.select_section("account")
+        profile_pfp_status.visible = False
+        switch_tab("settings", settings_section="account")
         thread_safe_ui.refresh(account_pane)
         threading.Thread(target=_scan_account_badges,
                          args=(account_badge_state["generation"],), daemon=True,
@@ -2678,10 +2619,21 @@ async def main(page: ft.Page):
         ft.context.disable_auto_update()
         try:
             chrome_backdrop.resize(float(page.width), float(page.height))
+            _update_backdrop()
             with thread_safe_ui.TREE_LOCK:
+                previous_size = launcher_layout.content_size()
                 if launcher_layout.resize(float(page.width), float(page.height)):
                     thread_safe_ui.refresh(nav_slider.layer)
-                _fit_play(*launcher_layout.content_size())
+                cubeon_toast.place_history(page, launcher_layout.bar_edge, rtl=bool(getattr(page, "rtl", False)))
+                size = launcher_layout.content_size()
+                if size != previous_size:
+                    finished = tab_reveal.finish()
+                    tab_layers[active_tab['value']].viewport.open(size)
+                    if finished:
+                        _on_tab_reveal_finished()
+                    else:
+                        thread_safe_ui.refresh(tab_switcher)
+                _fit_play(launcher_layout)
         except (NameError, TypeError, AttributeError):
             pass  # Play is built later; native viewport updates also fit it.
         for preview in tuple(getattr(page, "_cubeon_appearance_previews", ())):
@@ -2702,13 +2654,7 @@ async def main(page: ft.Page):
         pass  # a driver/stub page without the event still works
 
     def refresh_profile_tab():
-        """Called whenever the Profile tab becomes active, so its fields
-        and the embedded skin section reflect current state (username,
-        selected version/loader) rather than whatever was last built."""
-        with thread_safe_ui.TREE_LOCK:
-            profile_pfp_status.value = ""
-            profile_username_field.value = cfg["username"]
-            profile_username_field.error = None
+        """Prepare the retained Wardrobe for the current Play instance."""
         rebuild_skin_section()
         with thread_safe_ui.TREE_LOCK:
             if (state.get('active_tab') == 'profile'
@@ -3523,135 +3469,12 @@ async def main(page: ft.Page):
         except Exception as error:
             failed(error)
 
-    def _change_fabric_loader(vid, mc_version):
-        try:
-            current_ver = core.get_installed_fabric_loader_version(vid)
-        except ValueError as err:
-            _show_snack(str(err))
-            return
-        if not current_ver:
-            _show_snack("Couldn't read the installed Fabric loader version.")
-            return
-        status_text = ft.Text(
-            f"Loading compatible Fabric versions for {mc_version}…",
-            size=12, color=theme.TEXT_DIM,
-        )
-        list_col = ft.ListView(spacing=6, height=300)
-
-        def _apply(ver):
-            with thread_safe_ui.TREE_LOCK, _launch_state_lock:
-                if list_col.disabled or state.get("switching_fabric_loader"):
-                    return
-                if (instance_storage.blocked() or _deleting_versions
-                        or state.get("installing_version") or state.get("launching_version")
-                        or state.get("fixing_mods") or _delete_blocker(vid)):
-                    status_text.value = "Wait for this instance to finish running or updating."
-                    thread_safe_ui.refresh(status_text)
-                    return
-                state["switching_fabric_loader"] = vid
-                status_text.value = f"Installing Fabric {ver}…"
-                list_col.disabled = True
-                close_button.disabled = True
-            thread_safe_ui.refresh(status_text)
-            thread_safe_ui.refresh(list_col)
-            thread_safe_ui.refresh(close_button)
-
-            def _status(message):
-                with thread_safe_ui.TREE_LOCK:
-                    status_text.value = message
-                thread_safe_ui.refresh(status_text)
-
-            def _install():
-                error = None
-                try:
-                    core.change_fabric_loader_version(vid, mc_version, ver, status_cb=_status)
-                except Exception as err:
-                    error = err
-                finally:
-                    with thread_safe_ui.TREE_LOCK, _launch_state_lock:
-                        state["switching_fabric_loader"] = None
-                        if error is not None:
-                            list_col.disabled = False
-                            close_button.disabled = False
-                if error is None:
-                    cubeon_dialogs.close_dialog(page, dlg)
-                    _show_snack(f"Fabric loader updated to {ver}.")
-                else:
-                    _status(f"Failed to change Fabric loader: {error}")
-                    thread_safe_ui.refresh(list_col)
-                    thread_safe_ui.refresh(close_button)
-
-            try:
-                threading.Thread(target=_install, daemon=True, name="cubeon-fabric-loader").start()
-            except RuntimeError as err:
-                with thread_safe_ui.TREE_LOCK, _launch_state_lock:
-                    state["switching_fabric_loader"] = None
-                    list_col.disabled = False
-                    close_button.disabled = False
-                _status(f"Couldn't start the Fabric download: {err}")
-                thread_safe_ui.refresh(list_col)
-                thread_safe_ui.refresh(close_button)
-
-        close_button = ft.TextButton("Close", on_click=lambda e: cubeon_dialogs.close_dialog(page, dlg))
-        dlg = ft.AlertDialog(
-            modal=True,
-            bgcolor=theme.SURFACE,
-            title=ft.Text("Fabric Mod Loader", size=16, weight=ft.FontWeight.W_700, color=theme.TEXT),
-            content=ft.Container(
-                width=360,
-                content=ft.Column([
-                    ft.Text(
-                        f"Minecraft {mc_version}  ·  Current: {current_ver}",
-                        size=12, color=theme.TEXT_DIM, font_family=theme.FONT_MONO,
-                    ),
-                    status_text,
-                    list_col,
-                ], spacing=10, tight=True),
-            ),
-            actions=[close_button],
-        )
-        cubeon_dialogs.open_dialog(page, dlg)
-
-        def _load():
-            try:
-                versions = core.get_fabric_loader_versions(mc_version)
-                rows = []
-                for entry in versions:
-                    ver = entry["version"]
-                    is_cur = ver == current_ver
-                    badge = "current" if is_cur else ("stable" if entry.get("stable") else "beta")
-                    badge_color = theme.ACCENT if is_cur else (theme.TEXT_DIM if entry.get("stable") else theme.TEXT_FAINT)
-                    rows.append(
-                        ft.TextButton(
-                            content=ft.Row([
-                                ft.Text(ver, size=13, color=theme.TEXT, font_family=theme.FONT_MONO,
-                                        weight=ft.FontWeight.W_700 if is_cur else ft.FontWeight.W_400, expand=True),
-                                ft.Text(badge, size=11, color=badge_color, font_family=theme.FONT_MONO),
-                            ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                            data=f"fabric-loader-{ver}",
-                            disabled=is_cur,
-                            on_click=lambda e, v=ver: _apply(v),
-                        )
-                    )
-                    with thread_safe_ui.TREE_LOCK:
-                        list_col.controls = rows
-                        status_text.value = f"{len(versions)} compatible versions"
-                    thread_safe_ui.refresh(list_col)
-                    thread_safe_ui.refresh(status_text)
-            except Exception as err:
-                with thread_safe_ui.TREE_LOCK:
-                    status_text.value = f"Couldn't load versions: {err}"
-                thread_safe_ui.refresh(status_text)
-
-        threading.Thread(target=_load, daemon=True, name="cubeon-fabric-versions").start()
-
     picker = VersionPicker(
         page,
         get_selected=lambda: version_dropdown.value,
         get_icon=_instance_icon,
         on_set_icon=_save_instance_icon,
         on_upload_icon=_upload_instance_icon,
-        on_change_fabric_loader=_change_fabric_loader,
         label_for=_dropdown_label,
         on_pick=_pick_version,
         on_create=_create_new_instance,
@@ -3680,11 +3503,22 @@ async def main(page: ft.Page):
         # Only one side sheet at a time: opening Versions folds Account away.
         on_open=lambda: _close_account_panel() if _account_panel_is_open() else None,
     )
-    version_dropdown_button = theme.keyboard_target(picker.button, "Choose a Minecraft version")
+    picker.button.content = ft.Icon(ft.Icons.SWAP_HORIZ_ROUNDED, size=22, color=TEXT)
+    picker.button.width, picker.button.height = 54, 52
+    picker.button.padding = 0
+    picker.button.alignment = ft.Alignment.CENTER
+    picker.button.bgcolor = "#141414"
+    picker.button.border = None
+    picker.button.border_radius = 0
+    picker.button.tooltip = theme.hover_hint(i18n.t("Switch instance"))
+    picker.button.data = "play-switch-instance"
+    theme.attach_hover(picker.button, "#141414", "#202020")
+    instance_switch = theme.keyboard_target(picker.button, i18n.t("Switch instance"))
 
-    # Progress bar and label shown during installation/launch
+    # Install state shared by the launch worker and the notification views.
     progress_bar = ft.ProgressBar(
-        value=0, bgcolor=SURFACE_HI, color=ACCENT, bar_height=8, border_radius=RADIUS,
+        value=0, bgcolor=ft.Colors.with_opacity(.14, "#FFFFFF"),
+        color=ACCENT, bar_height=6, border_radius=theme.RADIUS_PILL,
         visible=False,
     )
     progress_label = ft.Text("", size=12, color=TEXT_DIM, visible=False,
@@ -3695,35 +3529,28 @@ async def main(page: ft.Page):
                                weight=ft.FontWeight.W_700, visible=False)
 
     # Small native spinner next to the progress label during installs/launches
-    # - a crisp, animated ProgressRing (no image asset), so "something's
-    # working" has one consistent visual instead of a bare progress bar with
-    # no motion of its own while a step (e.g. extracting) sits at a static
-    # percentage.
     progress_spinner = ft.ProgressRing(
-        width=16, height=16, stroke_width=2, color=ACCENT, visible=False,
-    )
-    # The main play button doubles as the stop control: while an install is
-    # in flight it shows CANCEL, and while a game is live it shows QUIT GAME
-    # (see set_button_mode / _main_action_click). A separate little Cancel
-    # pill next to the progress bar used to compete with the big button and
-    # was easy to miss - the row now carries only progress.
-    progress_row = ft.Row(
-        [progress_spinner, progress_label, progress_percent], spacing=8,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        width=13, height=13, stroke_width=2, color=ACCENT, visible=False,
     )
     progress_title = ft.Text("Installation", size=12, color=TEXT,
                              weight=ft.FontWeight.W_700, expand=True)
     progress_stage = ft.Text("PREPARING", size=10, color=ACCENT,
                              font_family=FONT_MONO)
-    progress_card = ft.Container(
-        data="instance-install-progress", visible=False,
-        bgcolor=SURFACE_HI, border=ft.border.Border.all(1, BORDER),
-        border_radius=RADIUS, padding=12,
-        content=ft.Column([
-            ft.Row([progress_title, progress_stage], spacing=8),
-            progress_row, progress_bar,
-        ], spacing=8),
-    )
+    progress_card = ft.Container(visible=False)
+
+    def _launch_toast(message, *, title=None, stage=None, kind="info",
+                      duration=0, with_progress=False, begin=False):
+        cubeon_toast.show(
+            page,
+            message or (stage or "").capitalize(),
+            duration=duration,
+            title=progress_title.value if title is None else title,
+            kind=kind,
+            replace_key="launch",
+            busy=with_progress,
+            progress=progress_bar.value if with_progress else None,
+            begin=begin,
+        )
 
     # ------------------------------------------------------------------
     # SMOOTH BAR. Install progress arrives in bursts (one callback per file,
@@ -3758,6 +3585,7 @@ async def main(page: ft.Page):
                 _bar.update(target=None, shown=0.0, pct=-1)
                 progress_bar.value = None
                 progress_percent.visible = False
+                cubeon_toast.update_progress(page, "launch", None)
                 thread_safe_ui.refresh(progress_bar)
                 thread_safe_ui.refresh(progress_percent)
                 return
@@ -3769,6 +3597,7 @@ async def main(page: ft.Page):
             if instant:
                 _bar["shown"] = value
                 progress_bar.value = value
+                cubeon_toast.update_progress(page, "launch", value)
         if instant:
             _paint_percent(value)
             thread_safe_ui.refresh(progress_bar)
@@ -3800,6 +3629,7 @@ async def main(page: ft.Page):
                 if nxt is not None and nxt != shown:
                     _bar["shown"] = nxt
                     progress_bar.value = nxt
+                    cubeon_toast.update_progress(page, "launch", nxt)
             if nxt is None or nxt == shown:
                 time.sleep(0.1 if nxt is None else 1 / 30)
                 continue
@@ -3810,9 +3640,9 @@ async def main(page: ft.Page):
     threading.Thread(target=_bar_loop, daemon=True, name="ux-progress-bar").start()
 
     # The main play button - its appearance changes based on state (play/download/busy)
-    play_button_icon = ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, color=ON_ACCENT, size=20)
+    play_button_icon = ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, color=ON_ACCENT, size=22)
     # Action labels use Inter; Minecraftia is reserved for headings/wordmark.
-    play_button_text = ft.Text(i18n.t("PLAY"), size=18, color=ON_ACCENT,
+    play_button_text = ft.Text(i18n.t("PLAY"), size=16, color=ON_ACCENT,
                                font_family=FONT_BODY, weight=ft.FontWeight.W_700,
                                text_align=ft.TextAlign.CENTER, expand=True, expand_loose=True,
                                max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
@@ -3820,7 +3650,6 @@ async def main(page: ft.Page):
     # Cancel lives in the single-button layout. The split Quit surface is
     # opaque so its label stays readable over bright version artwork.
     _STOP_BG = ft.Colors.with_opacity(0.16, DANGER)
-    _STOP_BG_HI = ft.Colors.with_opacity(0.28, DANGER)
 
     # A rapid double-press used to run the whole Play pipeline twice (username
     # validation, config save, a Java probe subprocess) before the first press
@@ -3887,81 +3716,40 @@ async def main(page: ft.Page):
             "play: click version=%s started=%s",
             version_dropdown.value, started is not False)
 
-    def _on_play_hover(hovering: bool):
-        """Brighten the hero button on hover so it reads as the obvious next
-        step. Only the live fills react; the disabled states (launching,
-        cancelling, ending, incomplete) must not appear clickable.
+    def _launch_button_style():
+        return ft.ButtonStyle(
+            bgcolor=ACCENT, color=ON_ACCENT, elevation=0, shape=theme.block(0),
+            padding=ft.Padding.symmetric(horizontal=8),
+            side={ft.ControlState.FOCUSED: ft.BorderSide(1, TEXT_DIM)},
+            visual_density=ft.VisualDensity.COMPACT,
+        )
 
-        The pixel frame stays fixed; only the semantic fill brightens.
-        """
-        if play_button.disabled:
-            return
-        value = play_button_text.value
-        if value == i18n.t("PLAY"):
-            play_button.bgcolor = ACCENT_HI if hovering else ACCENT
-        elif value == i18n.t("QUIT GAME"):
-            play_button.bgcolor = SURFACE_HI if hovering else SURFACE
-        elif value == i18n.t("CANCEL"):
-            play_button.bgcolor = _STOP_BG_HI if hovering else _STOP_BG
-        else:  # download / install loader
-            play_button.bgcolor = "#63C7D8" if hovering else INFO
-
-    # The reference's pixel frame stays inside the clickable surface.
-    play_button = ft.Container(
-        content=ft.Stack([
-            ft.Image(src="pixel_button_frame.svg", left=0, top=0, right=0, bottom=0,
-                     fit=ft.BoxFit.FILL),
-            ft.Container(ft.Row(
-                [play_button_icon, play_button_text],
-                alignment=ft.MainAxisAlignment.CENTER, spacing=8,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ), left=8, top=8, right=8, bottom=8, alignment=ft.Alignment.CENTER),
-        ], fit=ft.StackFit.EXPAND),
-        bgcolor=ACCENT,
-        border_radius=0,
-        width=300,
-        height=64,
-        padding=0,
-        alignment=ft.Alignment.CENTER,
-        ink=False,
-        on_click=_main_action_click,  # play / cancel / quit, by state
+    play_button = ft.FilledButton(
+        content=ft.Row(
+            [play_button_icon, play_button_text], tight=True, spacing=6,
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        height=52, expand=True, style=_launch_button_style(),
+        on_click=_main_action_click, data="play-launch",
     )
-    motion.polish(play_button, on_hover_fill=_on_play_hover,
-                  active=lambda: not play_button.disabled,
-                  glass={})
-
-    launch_another_button = ft.Container(
-        content=ft.Stack([
-            ft.Image(src="pixel_button_frame.svg", left=0, top=0, right=0, bottom=0,
-                     fit=ft.BoxFit.FILL),
-            ft.Container(ft.Row([
-                ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, size=16, color=ON_ACCENT),
-                ft.Text(i18n.t("PLAY ANOTHER"), size=13, color=ON_ACCENT,
-                        font_family=FONT_BODY, weight=ft.FontWeight.W_700,
-                        text_align=ft.TextAlign.CENTER, expand=True, expand_loose=True,
-                        max_lines=1),
-            ], alignment=ft.MainAxisAlignment.CENTER, spacing=6,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                         left=5, right=5, top=0, bottom=0, alignment=ft.Alignment.CENTER),
-        ], fit=ft.StackFit.EXPAND),
-        bgcolor=ACCENT, border_radius=0, height=64, disabled=True,
+    launch_another_button = ft.FilledButton(
+        content=ft.Row([
+            ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, size=15, color=ON_ACCENT),
+            ft.Text(i18n.t("PLAY ANOTHER"), size=12, color=ON_ACCENT,
+                    font_family=FONT_BODY, weight=ft.FontWeight.W_700,
+                    text_align=ft.TextAlign.CENTER, expand_loose=True, expand=True,
+                    max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+        ], alignment=ft.MainAxisAlignment.CENTER, spacing=4, tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        height=52, expand=True, style=_launch_button_style(), disabled=True, visible=False,
         tooltip=theme.hover_hint("Start a different instance alongside the running game"),
-        ink=False, on_click=_launch_another, data="launch-another-instance",
+        on_click=_launch_another, data="launch-another-instance",
     )
-    motion.polish(
-        launch_another_button,
-        on_hover_fill=lambda hovering: setattr(
-            launch_another_button, "bgcolor", ACCENT_HI if hovering else ACCENT),
-        active=lambda: not launch_another_button.disabled, glass={})
-    play_target = theme.keyboard_target(play_button, play_button_text.value)
-    launch_another_target = theme.keyboard_target(launch_another_button, "Launch another instance")
-    play_target.expand = launch_another_target.expand = 1
-    play_target.fit = launch_another_target.fit = ft.StackFit.EXPAND
-    launch_another_target.visible = False
     play_action_host = ft.Container(
-        content=ft.Row([play_target, launch_another_target], spacing=8),
-        width=play_button.width, height=play_button.height,
-        alignment=ft.Alignment.CENTER_LEFT,
+        content=ft.Row([play_button, launch_another_button, instance_switch], spacing=1),
+        height=play_button.height, data="play-actions",
+        bgcolor=BG, border_radius=RADIUS, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
     )
 
     # Text to show any issues with the selected version (e.g., incomplete install)
@@ -4041,7 +3829,8 @@ async def main(page: ft.Page):
         transient wait, green = the game is live, red = a broken install.
         """
         def paint(bg, fg):
-            play_button.bgcolor = bg
+            play_button.style.bgcolor = {ft.ControlState.DEFAULT: bg, ft.ControlState.DISABLED: bg}
+            play_button.style.color = fg
             play_button_icon.color = fg
             play_button_text.color = fg
 
@@ -4171,18 +3960,11 @@ async def main(page: ft.Page):
             play_button.disabled = True
         if mode not in ("running", "working", "installing"):
             play_button.tooltip = None
-        keyboard_button = getattr(play_button, "cubeon_keyboard_button", None)
-        if keyboard_button is not None:
-            keyboard_button.disabled = play_button.disabled
-            keyboard_button.tooltip = play_button.tooltip
-            keyboard_button.content.label = play_button_text.value
         split = mode in ("running", "ending") and bool(state.get("running_version"))
-        play_button_text.size = 13 if split else 18
-        play_button_icon.size = 16 if split else 20
-        play_button.border = ft.border.Border.all(1, BORDER) if split else None
+        play_button_text.size = 13 if split else 15
+        play_button_icon.size = 16 if split else 22
         launch_another_button.disabled = mode != "running"
-        launch_another_button.cubeon_keyboard_button.disabled = launch_another_button.disabled
-        launch_another_target.visible = split
+        launch_another_button.visible = split
         # Scoped repaint: every icon/text/fill mutated above lives inside
         # play_button, so diffing just its subtree (~3 controls) paints the
         # change instead of page.update()'s whole-page diff (~hundreds of
@@ -4402,8 +4184,7 @@ async def main(page: ft.Page):
             ("hero", update_hero),   # hero title/meta follow the selection
             ("server tab", lambda: (
                 refresh_server_tab(background=True)
-                if active_tab["value"] in {"server_console", "server_plugins",
-                                           "server_settings"} else None)),
+                if active_tab["value"] in SERVER_GROUP_KEYS else None)),
         ):
             try:
                 _paint()
@@ -4716,9 +4497,8 @@ async def main(page: ft.Page):
         set_button_mode("cancelling")
         progress_label.value = "Cancelling..."
         progress_stage.value = "CANCELLING"
-        thread_safe_ui.refresh(progress_stage)
-        thread_safe_ui.refresh(progress_row)
-        thread_safe_ui.refresh(progress_bar)
+        _launch_toast("Cancelling...", stage="CANCELLING", kind="warning",
+                      duration=0, with_progress=True)
 
     def _quit_target():
         selected = version_dropdown.value
@@ -4727,14 +4507,9 @@ async def main(page: ft.Page):
     def _show_running_indicator():
         count = len(state["running_sessions"])
         progress_bar.visible = progress_spinner.visible = progress_percent.visible = False
-        progress_label.visible = progress_card.visible = bool(count)
+        progress_label.visible = progress_card.visible = False
         progress_stage.value = "RUNNING" if count else "STOPPED"
-        if count:
-            progress_title.value = "Minecraft"
-            progress_label.value = "Minecraft is running" if count == 1 else f"{count} games running"
-            set_status("Running")
-        else:
-            set_status("Ready")
+        set_status("Running" if count else "Ready")
 
     def _quit_running_game(prompt_session=None):
         """Stop the selected running instance, or the newest if none is selected."""
@@ -4757,9 +4532,11 @@ async def main(page: ft.Page):
             except Exception:
                 stopped = False
             with thread_safe_ui.TREE_LOCK:
-                state["ending_session"] = None
-                _reconcile_running_button()
-                _sync_play_button()
+                try:
+                    _reconcile_running_button()
+                finally:
+                    state["ending_session"] = None
+                    _sync_play_button()
                 if not stopped and rec["version"] in state["running_sessions"]:
                     set_status("Running")
                     _show_snack("Couldn't stop Minecraft. You can try Quit again.")
@@ -4818,9 +4595,6 @@ async def main(page: ft.Page):
             if state.get("fixing_mods"):
                 _show_snack("Mod changes are still in progress. Wait for them to finish before playing.")
                 return False
-            if state.get("switching_fabric_loader"):
-                _show_snack("Wait for the Fabric loader change before playing.")
-                return False
             # A pack install (Modpacks tab / Import) is writing this version
             # right now. This is the second way in - on_play_click checks it
             # too, but instance creation can enter here directly, so the
@@ -4867,10 +4641,12 @@ async def main(page: ft.Page):
             f"Minecraft {core.resolve_mc_version(version_id)}"
             f" · {core.SUPPORTED_LOADERS.get(install_loader, install_loader)}")
         progress_stage.value = "PREPARING"
-        progress_card.visible = True
+        progress_card.visible = False
         progress_label.visible = True
         progress_spinner.visible = True
         set_status("Preparing", busy=True)
+        _launch_toast("Preparing", stage="PREPARING", kind="info",
+                      duration=0, with_progress=True, begin=True)
         page.update()
 
         # Start the installation/launch in a background thread. If the thread
@@ -4890,7 +4666,8 @@ async def main(page: ft.Page):
             progress_stage.value = "FAILED"
             progress_label.value = "Couldn't start installation. Try again."
             _sync_play_button()
-            thread_safe_ui.refresh(progress_card)
+            _launch_toast("Couldn't start installation. Try again.",
+                          stage="FAILED", kind="error", duration=6000)
             raise
 
         return True
@@ -5107,7 +4884,13 @@ async def main(page: ft.Page):
                 if not force and now - _repaint_at["t"] < _REPAINT_INTERVAL:
                     return
                 _repaint_at["t"] = now
-                thread_safe_ui.refresh(progress_row)
+                _launch_toast(
+                    progress_label.value or _status_text(),
+                    stage=progress_stage.value,
+                    kind="info",
+                    duration=0,
+                    with_progress=True,
+                )
 
             # "Time left" is measured, never assumed: the estimator watches how
             # fast the fraction has actually moved (see cubeon/eta.py). The
@@ -5167,7 +4950,7 @@ async def main(page: ft.Page):
                 with thread_safe_ui.TREE_LOCK:
                     progress_stage.value = "JAVA"
                     progress_bar.data = 1
-                thread_safe_ui.refresh(progress_stage)
+                _paint_progress(force=True)
                 max_cb(1)
                 resolved_java = core.jre.ensure_java_for_version(
                     mc_version, cfg.get("java_path"), loader=loader_id,
@@ -5179,7 +4962,7 @@ async def main(page: ft.Page):
                 _check_cancel()
                 if version_id not in state["installed"]:
                     progress_stage.value = "GAME FILES"
-                    thread_safe_ui.refresh(progress_stage)
+                    _paint_progress(force=True)
                     lock = _install_lock(version_id)
                     # Wait in short slices so cancellation remains responsive.
                     while not lock.acquire(timeout=0.25):
@@ -5250,7 +5033,7 @@ async def main(page: ft.Page):
                             status_cb(f"Installing {loader_label} loader")
                             progress_stage.value = "MOD LOADER"
                             set_bar(None)
-                            thread_safe_ui.refresh(progress_stage)
+                            _paint_progress(force=True)
                             target_version = core.install_mod_loader(
                                 loader_id, base_version, progress_cb, status_cb,
                                 max_cb, cancel_event=cancel)
@@ -5328,7 +5111,8 @@ async def main(page: ft.Page):
             progress_label.value = "Launching"
             progress_stage.value = "LAUNCHING"
             set_bar(None)
-            thread_safe_ui.refresh(progress_card)
+            _launch_toast("Launching", stage="LAUNCHING", kind="info",
+                          duration=0, with_progress=True)
             set_status("Running", busy=True)
 
             # Has the game already exited? launch_game() is non-blocking, so a
@@ -5395,6 +5179,8 @@ async def main(page: ft.Page):
                     pass
 
                 def _open():
+                    from ui.crash_report import show_crash_dialog
+
                     show_crash_dialog(
                         page, reason=reason, log_text=log_text,
                         version_label=label, log_path=log_path,
@@ -5422,6 +5208,8 @@ async def main(page: ft.Page):
                         logging.getLogger(__name__).warning("game exit repaint failed", exc_info=True)
                 try:
                     core.milestones_end_play_session(session_id=session_id)
+                    if state.get("active_tab") == "stats":
+                        _cb("stats", "refresh")(background=True)
                 except Exception:
                     pass
                 _sync_game_presence()
@@ -5445,19 +5233,32 @@ async def main(page: ft.Page):
                     state.get("installing_version") or state.get("launching_version"))
                 try:
                     if not showing_other_launch:
+                        if current:
+                            _follow_running_selection({target_version})
                         if crashed or stopped:
                             progress_stage.value = "CRASHED" if crashed else "STOPPED"
                             progress_bar.visible = progress_spinner.visible = progress_percent.visible = False
-                            progress_label.value = _explain_exit(code, lines)
-                            progress_label.visible = progress_card.visible = True
+                            reason = _explain_exit(code, lines)
+                            progress_label.value = reason
+                            progress_label.visible = progress_card.visible = False
+                            _launch_toast(
+                                reason,
+                                title="Minecraft crashed" if crashed else "Minecraft stopped",
+                                stage=progress_stage.value,
+                                kind="error" if crashed else "warning",
+                                duration=0 if crashed else 8000,
+                            )
                             set_status("Crashed" if crashed else "Stopped")
                         else:
                             _show_running_indicator()
+                            if exited["published"]:
+                                cubeon_toast.dismiss(page, "launch")
+                            else:
+                                _launch_toast("Minecraft closed", duration=4000)
                     if crashed:
                         _show_crash_report(_explain_exit(code, lines), lines, session_id)
                 finally:
                     _sync_play_button()
-                    thread_safe_ui.refresh(progress_card)
                     picker.refresh_rows()
 
             # Keep LAUNCHING claimed throughout backend setup and spawning.
@@ -5539,7 +5340,8 @@ async def main(page: ft.Page):
                     progress_stage.value = "JAVA"
                     progress_label.value = "Preparing Java"
                     progress_label.visible = True
-                thread_safe_ui.refresh(progress_card)
+                _launch_toast("Preparing Java", stage="JAVA", kind="info",
+                              duration=0, with_progress=True)
                 _startup_mark("Play: checking Java", since=play_started)
                 resolved_java = core.jre.prepare_launch_java(
                     target_version, cfg.get("java_path"), status_cb=status_cb)
@@ -5547,7 +5349,8 @@ async def main(page: ft.Page):
                 with thread_safe_ui.TREE_LOCK:
                     progress_stage.value = "LAUNCHING"
                     progress_label.value = "Launching"
-                thread_safe_ui.refresh(progress_card)
+                _launch_toast("Launching", stage="LAUNCHING", kind="info",
+                              duration=0, with_progress=True)
 
             game = core.launch_game(
                 target_version, username,
@@ -5578,9 +5381,16 @@ async def main(page: ft.Page):
                 }})
                 _sync_play_button()
                 _show_running_indicator()
-                thread_safe_ui.refresh(progress_card)
                 _watch_game_liveness()
             _sync_game_presence()
+            _started_loader = instance_info.loader_label(
+                "rust" if native else launch_loader)
+            _launch_toast(
+                f"{_started_loader} {launch_mc}" if launch_mc else target_version,
+                title="Minecraft started",
+                kind="ok",
+                duration=4000,
+            )
 
             # Remember this launch for the instance panel's "played" label (see
             # cubeon/instances.py). `target_version` is what actually launched,
@@ -5606,13 +5416,14 @@ async def main(page: ft.Page):
         except ModCompatibilityError as ex:
             compatibility_issue = ex
             progress_label.value = "Review mod compatibility before playing"
-            progress_label.visible = True
+            progress_label.visible = False
             progress_spinner.visible = False
             progress_bar.visible = False
             progress_percent.visible = False
             progress_stage.value = "NEEDS ATTENTION"
             set_status("Mods need attention")
-            thread_safe_ui.refresh(progress_card)
+            _launch_toast("Review mod compatibility before playing",
+                          stage="NEEDS ATTENTION", kind="warning", duration=6000)
         except Exception as ex:
             # A cancel arrives here as a generic error: install_version wraps
             # whatever its callbacks raise, so the event - not the exception
@@ -5624,13 +5435,14 @@ async def main(page: ft.Page):
                 # cancellation happened later, while adding the loader.
                 _rescan_installed()
                 progress_label.value = "Install cancelled"
-                progress_label.visible = True
+                progress_label.visible = False
                 progress_spinner.visible = False
                 progress_bar.visible = False
                 progress_percent.visible = False
                 progress_stage.value = "CANCELLED"
                 set_status("Ready")
-                thread_safe_ui.refresh(progress_card)
+                _launch_toast("Install cancelled", stage="CANCELLED",
+                              kind="info", duration=4000)
                 return
             # If anything goes wrong, show error and reset button. The message
             # has to stay on screen - this is the only report the user ever
@@ -5648,14 +5460,15 @@ async def main(page: ft.Page):
                     "Cubeon at it in Settings, then try again.")[:180]
             else:
                 progress_label.value = cubeon_status.human(str(ex))[:300]
-            progress_label.visible = True
+            progress_label.visible = False
             progress_spinner.visible = False
             progress_bar.visible = False
             progress_percent.visible = False
             progress_stage.value = "FAILED"
             _rescan_installed()
             set_status("Error")
-            thread_safe_ui.refresh(progress_card)
+            _launch_toast(progress_label.value, stage="FAILED",
+                          kind="error", duration=8000)
             traceback.print_exc()  # full trace to the console for bug reports
         finally:
             # Whatever happened - success, crash, cancel, or the early return
@@ -5896,7 +5709,7 @@ async def main(page: ft.Page):
             affected = {vid, *core.dependents_of(vid)}
             from cubeon import watchdog
             live = {*state["running_sessions"], state.get("installing_version"),
-                    state.get("launching_version"), state.get("switching_fabric_loader")}
+                    state.get("launching_version")}
             live.update(rec.get("version") for rec in watchdog.live_sessions())
             if affected & live:
                 return "Can't delete this instance while it or a dependent instance is in use."
@@ -5970,9 +5783,10 @@ async def main(page: ft.Page):
                 labels = dict(cfg.get("version_labels") or {})
                 if labels.pop(dead, None) is not None:
                     cfg["version_labels"] = labels
-                icons = cfg.get('instance_icons')
-                if isinstance(icons,dict) and dead in icons:
-                    cfg['instance_icons'] = {k:v for k,v in icons.items() if k != dead}
+                for preference in ("instance_icons", "instance_covers"):
+                    artwork = cfg.get(preference)
+                    if isinstance(artwork, dict) and dead in artwork:
+                        cfg[preference] = {key: value for key, value in artwork.items() if key != dead}
                 instance_ram = cfg.get("instance_ram")
                 if isinstance(instance_ram, dict) and dead in instance_ram:
                     cfg["instance_ram"] = {vid: value for vid, value in instance_ram.items() if vid != dead}
@@ -6170,6 +5984,104 @@ async def main(page: ft.Page):
         )
         _open_dialog(dlg)
 
+    from cubeon import instance_covers
+    cover_picker = None
+    cover_job = False
+
+    def _instance_cover_ids():
+        ids = cfg.get("instance_covers")
+        return ids if isinstance(ids, dict) else {}
+
+    def _save_instance_cover(version, cover_id, cover=None):
+        previous = _instance_cover_ids()
+        covers = dict(previous)
+        if cover_id is None:
+            covers.pop(version, None)
+        else:
+            covers[version] = cover_id
+        cfg["instance_covers"] = covers
+        try:
+            core.save_config(cfg)
+        except OSError:
+            cfg["instance_covers"] = previous
+            show_snack(i18n.t("Couldn't save the instance cover."))
+            return
+        if version == version_dropdown.value:
+            _sync_backdrop(version, ready_cover=cover)
+        _sync_instance_actions(version_dropdown.value)
+
+    def _pick_instance_cover(e=None):
+        nonlocal cover_picker, cover_job
+        ft.context.disable_auto_update()
+        with thread_safe_ui.TREE_LOCK:
+            version = version_dropdown.value
+            if cover_job or version not in state["installed"]:
+                return
+            cover_job = True
+            _sync_instance_actions(version)
+
+        def finish(result=None, error=None):
+            nonlocal cover_job
+            with thread_safe_ui.TREE_LOCK:
+                cover_job = False
+                if error:
+                    show_snack(f"Couldn't import the cover. {error}")
+                elif result and version in state["installed"]:
+                    _save_instance_cover(version, *result)
+                _sync_instance_actions(version_dropdown.value)
+
+        def picked(files):
+            if not files:
+                finish()
+                return
+            path = getattr(files[0], "path", None)
+            if not path:
+                finish(error="Choose an image saved on this computer.")
+                return
+
+            def work():
+                try:
+                    result = instance_covers.import_cover(path)
+                except (OSError, ValueError) as error:
+                    finish(error=error if isinstance(error, ValueError) else "The selected file couldn't be read.")
+                else:
+                    finish(result=result)
+
+            try:
+                threading.Thread(target=work, daemon=True, name="instance-cover-import").start()
+            except RuntimeError as error:
+                finish(error=error)
+
+        try:
+            if cover_picker is None:
+                cover_picker = ft.FilePicker()
+            cover_picker.on_result = lambda event: picked(event.files)
+            run_file_picker(
+                page, cover_picker, on_files=picked, on_error=lambda error: finish(error=error),
+                dialog_title=i18n.t("Choose an instance cover"), allow_multiple=False,
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=list(instance_covers.EXTENSIONS),
+            )
+        except Exception as error:
+            finish(error=error)
+
+    def _reset_instance_cover(e=None):
+        ft.context.disable_auto_update()
+        with thread_safe_ui.TREE_LOCK:
+            version = version_dropdown.value
+            if not cover_job and version in _instance_cover_ids():
+                _save_instance_cover(version, None)
+
+    reset_cover_item = ft.PopupMenuItem(content=i18n.t("Use version artwork"),
+                                       on_click=_reset_instance_cover, disabled=True)
+    edit_cover_btn = ft.PopupMenuButton(
+        icon=ft.Icons.ADD_PHOTO_ALTERNATE_OUTLINED, icon_color=TEXT_DIM, icon_size=18,
+        tooltip=theme.hover_hint(i18n.t("Edit instance cover")),
+        menu_position=ft.PopupMenuPosition.UNDER, bgcolor=SURFACE_HI,
+        items=[ft.PopupMenuItem(content=i18n.t("Upload cover image"), on_click=_pick_instance_cover),
+               reset_cover_item],
+        width=40, height=40, padding=0, data="play-edit-cover",
+    )
     rename_instance_btn = ft.IconButton(
         ft.Icons.EDIT_ROUNDED, icon_color=TEXT_DIM, icon_size=18,
         tooltip=theme.hover_hint(i18n.t("Rename instance")), on_click=on_rename_instance,
@@ -6197,12 +6109,17 @@ async def main(page: ft.Page):
         buttons used to stay lit after their target was gone.
         """
         installed_sel = bool(version_id and version_id in state["installed"])
-        for control in (rename_instance_btn, delete_instance_btn):
-            opacity = 1 if installed_sel else 0.4
-            if control.disabled != (not installed_sel) or control.opacity != opacity:
-                control.disabled = not installed_sel
+        for control in (rename_instance_btn, delete_instance_btn, edit_cover_btn):
+            disabled = not installed_sel or (control is edit_cover_btn and cover_job)
+            opacity = 0.4 if disabled else 1
+            if control.disabled != disabled or control.opacity != opacity:
+                control.disabled = disabled
                 control.opacity = opacity
                 thread_safe_ui.refresh(control)
+        reset_disabled = version_id not in _instance_cover_ids()
+        if reset_cover_item.disabled != reset_disabled:
+            reset_cover_item.disabled = reset_disabled
+            thread_safe_ui.refresh(edit_cover_btn)
 
     folder_open_lock = threading.Lock()
 
@@ -6275,32 +6192,76 @@ async def main(page: ft.Page):
     # -----------------------------------------------------------------
     # VERSION ART - the Play tab's visual identity.
     #
-    # Bundled official promotional artwork is immediately available offline.
-    # Patch-note thumbnails and gameplay screenshots are too small for Play.
-    # The shell's backdrop is the version's own cover art - the same artwork
-    # the hero shows. `_backdrop` is resolved here because update_hero() is the
-    # first thing to ask for it; the layer is built with the window shell below.
-    _backdrop = {
-        "src": version_art.key_art_src(
-            core.resolve_mc_version(version_dropdown.value) or version_dropdown.value),
-        "layer": None,
-    }
+    _key_art_sizes = version_art.key_art_sizes(resolve_assets_dir())
+    _cover_request = None
+    _cover_size = None
 
-    def _sync_backdrop(version):
-        src = version_art.key_art_src(core.resolve_mc_version(version) or version)
-        chrome_backdrop.set_version(core.resolve_mc_version(version) or version)
-        if src == _backdrop["src"]:
-            return
-        _backdrop["src"] = src
-        layer = _backdrop["layer"]
-        if layer is not None and layer.image is not None:
+    def _backdrop_width(src):
+        viewport = (getattr(page, "width", None) or _gw, getattr(page, "height", None) or _gh)
+        pixel_ratio = getattr(getattr(page, "media", None), "device_pixel_ratio", None)
+        size = _key_art_sizes.get(src) if isinstance(src, str) else _cover_size
+        return cover_cache_width(size, viewport, pixel_ratio)
+
+    _initial_cover = version_art.key_art_src(
+        core.resolve_mc_version(version_dropdown.value) or version_dropdown.value)
+    _backdrop_layer = ft.Image(
+        src=_initial_cover, cache_width=_backdrop_width(_initial_cover),
+        left=0, top=0, width=_gw, height=_gh, data="window-backdrop",
+        fit=ft.BoxFit.COVER, filter_quality=ft.FilterQuality.HIGH,
+        gapless_playback=True, exclude_from_semantics=True,
+    )
+
+    def _update_backdrop(src=None):
+        with thread_safe_ui.TREE_LOCK:
+            src = _backdrop_layer.src if src is None else src
+            cache_width = _backdrop_width(src)
+            if (src, cache_width) == (_backdrop_layer.src, _backdrop_layer.cache_width):
+                return
+            _backdrop_layer.src = src
+            _backdrop_layer.cache_width = cache_width
+            thread_safe_ui.refresh(_backdrop_layer)
+
+    def _on_backdrop_media_change(e):
+        ft.context.disable_auto_update()
+        _update_backdrop()
+
+    page.on_media_change = _on_backdrop_media_change
+
+    def _sync_backdrop(version, *, ready_cover=None):
+        nonlocal _cover_request, _cover_size
+        minecraft_version = core.resolve_mc_version(version) or version
+        cover_id = _instance_cover_ids().get(version)
+        request = (version, minecraft_version, cover_id)
+        with thread_safe_ui.TREE_LOCK:
+            if version != version_dropdown.value:
+                return
+            if _cover_request == request and ready_cover is None:
+                return
+            _cover_request = request
+
+        def apply(cover):
+            nonlocal _cover_size
             with thread_safe_ui.TREE_LOCK:
-                layer.image.src = src
-                thread_safe_ui.refresh(layer)
+                if _cover_request is not request:
+                    return
+                _cover_size = cover.size if cover else None
+                chrome_backdrop.set_version(minecraft_version, frost=cover.frost if cover else None)
+                _update_backdrop(cover.sharp if cover else version_art.key_art_src(minecraft_version))
+
+        if ready_cover is not None or not instance_covers.valid_id(cover_id):
+            apply(ready_cover)
+            return
+
+        def load():
+            apply(instance_covers.load_cover(cover_id))
+
+        try:
+            threading.Thread(target=load, daemon=True, name="instance-cover-load").start()
+        except RuntimeError:
+            apply(None)
 
     def _refresh_hero_banner(version):
-        # The window backdrop IS the version picture now; there is no second
-        # copy inside Play to keep in sync.
+        # Keep the sharp Play cover and the shared blurred artwork in sync.
         _sync_backdrop(version)
 
     # Repaint the big button the moment a pack install claims or releases an
@@ -6362,76 +6323,36 @@ async def main(page: ft.Page):
                          hero_loader_chip_text, hero_client_support, version_issue_text, fps_boost_tile):
             thread_safe_ui.refresh(_painted)
 
-    # Now assemble the actual Play tab UI. Hierarchy is deliberate:
-    #   PAGE HEADING  -> INSTANCE CARD
-    #     INSTANCE HEADER  (emblem, name, meta, rename/delete)
-    #     CONFIGURATION    (game version + account, then mod loader)
-    #     ACTION FOOTER    (PLAY)
-    # The card is compact and top-aligned; it is never stretched to fill the
-    # viewport just because there is room below it.
-
-    # ------------------------------------------------------------------
-    # PLAY SCREEN (rewritten 2026-10-26)
-    #
-    # One idea: the version art IS the screen, the instance name sits top-left,
-    # and the bottom controls are the instance picker and PLAY.
-    # Everything else is demoted:
-    #   - the loader is one chip next to the version text (the old "Instance
-    #     type" block repeated it and could not be edited anyway);
-    #   - FPS boost is a small quiet control under the row;
-    #   - the page heading and its tagline are gone.
-    # ------------------------------------------------------------------
-    fps_boost_switch.scale = 0.8
     fps_boost_tile = ft.Container(
         content=ft.Row(
             [
-                ft.Icon(ft.Icons.BOLT_ROUNDED, size=18, color=ACCENT),
-                ft.Text(i18n.t("FPS boost"), size=12, color=TEXT,
-                        font_family=FONT_BODY, weight=ft.FontWeight.W_600),
-                fps_boost_switch,
-                fps_boost_options,
+                ft.Row([
+                    ft.Text(i18n.t("FPS boost"), size=12, color=TEXT_DIM,
+                            font_family=FONT_BODY, weight=ft.FontWeight.W_500),
+                    fps_boost_switch,
+                ], spacing=4, tight=True),
+                ft.Container(fps_boost_options, scale=0.92),
             ],
-            spacing=8, tight=True,
+            spacing=6, run_spacing=2, wrap=True,
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        bgcolor=ft.Colors.with_opacity(0.55, BG),
-        border=ft.border.Border.all(1, CARD_BORDER),
-        border_radius=RADIUS,
-        padding=ft.padding.Padding.only(left=12, right=4, top=4, bottom=4),
+        padding=ft.Padding.only(left=4),
         tooltip=theme.hover_hint(
             "Adds compatible performance mods. Enable Sync game settings to reapply the video preset "
             "at every launch. Off restores previous unchanged graphics settings at next launch."),
         data="play-fps-tile",
     )
 
-    # (The Fix crash tile that used to sit here was removed 2026-10-28; the
-    # FPS boost tile is now the only quiet control under the PLAY row.)
-
-    # Compact tools live at the top right, with one retained version picker
-    # and the launch controls below. Username editing stays in Settings.
     picker.instance_actions.controls = []
     picker.instance_actions.visible = False
     instance_tools = ft.Container(
         ft.Row([theme.keyboard_target(folder_instance_btn, "Open Minecraft folder"),
-                rename_instance_btn, delete_instance_btn], spacing=0, tight=True),
+                edit_cover_btn, rename_instance_btn, delete_instance_btn], spacing=0, tight=True),
         bgcolor=ft.Colors.with_opacity(.72, BG), border_radius=RADIUS_LG,
         padding=4, data="play-instance-tools",
     )
-    hero_title.font_family = FONT_DISPLAY
     hero_title.weight = ft.FontWeight.W_400
-    picker.button.bgcolor = ft.Colors.with_opacity(.90, BG)
-    picker.button.border = ft.border.Border.all(1, CARD_BORDER)
-    picker.label.font_family = FONT_BODY
-    picker.label.color = TEXT
-    play_account = theme.keyboard_target(
-        ft.Container(
-            play_account_name, height=48, alignment=ft.Alignment.CENTER_LEFT,
-            padding=ft.padding.Padding.symmetric(horizontal=14),
-            bgcolor=ft.Colors.with_opacity(.90, BG), border_radius=RADIUS,
-            border=ft.border.Border.all(1, CARD_BORDER),
-            tooltip=theme.hover_hint("Edit username in Settings"), on_click=_open_account_panel,
-        ), "Edit username in Settings",
-    )
     play_header = ft.Column([
         ft.Row([hero_title]),
         ft.Row([hero_loader_chip, hero_client_support, pack_name_badge,
@@ -6440,16 +6361,15 @@ async def main(page: ft.Page):
         loader_status_text,
     ], spacing=10)
     play_home = PlayHome(
-        page, hero=play_header, title=hero_title, action=play_action_host,
-        version=version_dropdown_button, account=play_account, actions=instance_tools,
-        fps=ft.Row([fps_boost_tile], spacing=0), progress=progress_card,
+        art=_backdrop_layer, hero=play_header, title=hero_title,
+        action=play_action_host, actions=instance_tools,
+        fps=fps_boost_tile,
     )
-    play_body = play_home.body
-    play_host = play_home.host
-    play_progress_slot = play_home.progress_slot
-    play_space = play_home.hero_area
-    def _fit_play(width, height, repaint=True):
-        play_home.fit(width, height, repaint=repaint)
+
+    def _fit_play(layout, repaint=True):
+        content = layout.content
+        play_home.fit(*layout.content_size(), viewport=layout.viewport,
+                      art_inset=(content.left, content.top), repaint=repaint)
 
     play_tab = play_home.root
 
@@ -6481,13 +6401,21 @@ async def main(page: ft.Page):
     # could add.
     # -----------------------------------------------------------------
     _tab_cbs: dict = {}   # tab key -> the builder's callbacks, once built
+    server_views_ready = False
     mods_tab = ft.Container(loading_rows('Loading mods…'), expand=True)
     modpacks_tab = ft.Container(expand=True)
+    server_overview_tab = ft.Container(expand=True)
     server_console_tab = ft.Container(expand=True)
     server_plugins_tab = ft.Container(expand=True)
     server_settings_tab = ft.Container(expand=True)
     stats_tab_host = ft.Container(expand=True)
     chat_tab_host = ft.Container(expand=True)
+    settings_tab = ft.Container(expand=True)
+    screenshots_return_tab = {"value": "play"}
+    screenshots_tab = ft.Column(
+        spacing=0, expand=True, data="screenshots-page",
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
 
     def _cb(key, name):
         """A builder callback that stays a no-op until its tab is built."""
@@ -6503,6 +6431,11 @@ async def main(page: ft.Page):
     refresh_installed_packs = _cb("modpacks", "installed")
     load_popular_modpacks = _cb("modpacks", "popular")
     refresh_server_tab = _cb("server", "refresh")
+
+    def _content_backdrop(body, *, tint=None):
+        with thread_safe_ui.TREE_LOCK:
+            content = launcher_layout.content
+            return chrome_backdrop.content_panel(body, left=content.left, top=content.top, tint=tint)
 
     def _switch_loader_for_mods(loader_id):
         """The loader is fixed at install time (2026-10-26 user ask).
@@ -6521,12 +6454,29 @@ async def main(page: ft.Page):
         return False
 
     def _build_mods_tab():
-        def open_modpacks():
+        from ui.mods_tab import build_mods_tab
+
+        def prepare_modpacks(_key, generation):
             _ensure_tab('modpacks')
+            with thread_safe_ui.TREE_LOCK:
+                if (not pack_entry.is_current(generation) or active_tab['value'] != 'mods'
+                        or not modpacks_tab.visible or 'modpacks' not in _tab_cbs):
+                    return
+                modpacks_tab.content.on_detail_change = mods_tab.content.pack_detail_changed
+                if modpacks_tab._pending_mount:
+                    modpacks_tab._pending_mount = False
+                    thread_safe_ui.refresh(modpacks_tab)
             refresh_installed_packs(background=True)
             if not state.get('modpacks_loaded'):
                 state['modpacks_loaded'] = True
                 load_popular_modpacks()
+
+        pack_entry = TabEntryQueue(page, prepare_modpacks)
+
+        def open_modpacks():
+            if modpacks_tab.content is None:
+                modpacks_tab.content = loading_rows('Loading modpacks…')
+            pack_entry.request('modpacks')
 
         content, refresh, recommend, browse = build_mods_tab(
             page, cfg, state, version_dropdown,
@@ -6534,6 +6484,7 @@ async def main(page: ft.Page):
             switch_loader=_switch_loader_for_mods,
             modpacks_content=modpacks_tab, on_modpacks_open=open_modpacks,
             on_client_mod_change=_set_client_mod_enabled,
+            backdrop=_content_backdrop,
             **THEME,
         )
         with thread_safe_ui.TREE_LOCK:
@@ -6547,6 +6498,8 @@ async def main(page: ft.Page):
     # Read-only snapshots of existing state; see ui/stats_tab.py.
     # -----------------------------------------------------------------
     def _build_stats_tab():
+        from ui.stats_tab import build_stats_tab
+
         content, refresh = build_stats_tab(
             page, cfg, state,
             section_label=section_label,
@@ -6566,9 +6519,13 @@ async def main(page: ft.Page):
     # thread starts until the user opens the tab.
     # -----------------------------------------------------------------
     def _build_chat_tab():
+        from ui.chat_tab import build_chat_tab
+
         content, refresh = build_chat_tab(
             page, cfg, state, friends_service,
             section_label=section_label,
+            show_notice=lambda text, error: cubeon_toast.show(
+                page, text, kind="error" if error else "info"),
             **THEME,
         )
         with thread_safe_ui.TREE_LOCK:
@@ -6632,6 +6589,8 @@ async def main(page: ft.Page):
         page.update()
 
     def _build_modpacks_tab():
+        from ui.modpacks_tab import build_modpacks_tab
+
         content, installed, popular = build_modpacks_tab(
             page, cfg, state,
             section_label=section_label, go_to_pack=go_to_pack, embedded=True,
@@ -6644,16 +6603,21 @@ async def main(page: ft.Page):
 
     # -----------------------------------------------------------------
     # SERVERS GROUP - host a local server for the selected version.
-    # Two sidebar sub-items (Console, Settings) sharing one backend module.
+    # The server panes share the selected instance and its hosting lifecycle.
     # -----------------------------------------------------------------
     def _build_server_tab():
-        console, settings, plugins, refresh = build_server_tab(
+        from ui.server_tab import build_server_tab
+
+        overview, console, settings, plugins, refresh = build_server_tab(
             page, cfg, state,
-            section_label=section_label, pixel_divider=pixel_divider,
+            section_label=section_label, pixel_divider=pixel_divider, on_ready=_server_views_ready,
+            on_open_settings=lambda e: switch_tab("server_settings"),
             **THEME,
         )
 
         with thread_safe_ui.TREE_LOCK:
+            server_overview_tab._pending_mount = True
+            server_overview_tab.content = overview
             server_console_tab._pending_mount = True
             server_console_tab.content = console
             server_settings_tab._pending_mount = True
@@ -6662,13 +6626,16 @@ async def main(page: ft.Page):
             server_plugins_tab.content = plugins
             _tab_cbs["server"] = {"refresh": refresh}
 
-    _TAB_BUILDERS = {
-        "mods": _build_mods_tab,
-        "modpacks": _build_modpacks_tab,
-        "server": _build_server_tab,       # one build fills all three screens
-        "stats": _build_stats_tab,
-        "chat": _build_chat_tab,
-    }
+    def _build_screenshots_tab():
+        from ui.screenshot_gallery import build_screenshot_gallery_tab
+
+        content, refresh = build_screenshot_gallery_tab(
+            page, on_back=lambda e: switch_tab(screenshots_return_tab["value"]),
+        )
+        with thread_safe_ui.TREE_LOCK:
+            screenshots_tab.controls[:] = [content]
+            screenshots_tab._pending_mount = True
+            _tab_cbs["screenshots"] = {"refresh": refresh}
 
     def _ensure_tab(key):
         """Builds a lazy tab the first time it's shown. A build that fails
@@ -6710,6 +6677,8 @@ async def main(page: ft.Page):
     # the service reads live).
     if friends_enabled():
         if _session_runtime["friends_service"] is None:
+            from cubeon.friends_service import FriendsService
+
             _session_runtime["friends_client"] = friends.FriendsClient()
             _session_runtime["friends_service"] = FriendsService(
                 cfg, state, _session_runtime["friends_client"])
@@ -7110,13 +7079,6 @@ async def main(page: ft.Page):
         detected_java_label.value = f"{i18n.t('Found')}: {java_path}"
         detected_java_label.tooltip = theme.hover_hint(java_path)
         thread_safe_ui.refresh(detected_java_label)
-
-    java_runtime_pane = build_java_runtime_pane(
-        page, cfg=cfg, launcher_state=state,
-        get_version=lambda: version_dropdown.value,
-        get_java_path=lambda: java_path_field.value,
-        on_ready=_java_runtime_ready, on_busy_change=lambda: _sync_play_button(),
-    )
 
     # -----------------------------------------------------------------
     # BACKUP SYSTEM (Settings tab)
@@ -7701,13 +7663,6 @@ async def main(page: ft.Page):
             return "Finish the current game or install before importing."
         return None
 
-    import_pane = build_import_section(
-        page, cfg, section_label=section_label,
-        on_instance_imported=_fastclient_import_finished,
-        instance_import_busy=_fastclient_import_busy,
-        **THEME,
-    )
-
     # The Account section of Settings: avatar + name + badges, the username
     # field, and the picture actions. It used to be a strip ABOVE the settings
     # rail; as a section it stops eating the popup's height.
@@ -7725,76 +7680,109 @@ async def main(page: ft.Page):
                     spacing=16,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                ft.Container(height=16),
-                ft.Container(profile_username_field, height=84),
-                ft.Container(height=12),
-                ft.ResponsiveRow([
-                    ft.Container(theme.keyboard_target(profile_pfp_upload_btn, "Upload profile picture"),
-                                 col={"xs": 12, "wide": 8}),
-                    ft.Container(theme.keyboard_target(profile_pfp_remove_btn, "Remove profile picture"),
-                                 col={"xs": 12, "wide": 4}),
-                ], breakpoints={"xs": 0, "wide": 500}, spacing=8, run_spacing=8),
-                ft.Container(profile_pfp_status, height=40, margin=ft.Margin(0, 8, 0, 0)),
+                ft.ResponsiveRow([ft.Container(
+                    profile_username_field, height=72, col={"xs": 12, "wide": 8}),
+                ], breakpoints={"xs": 0, "wide": 540}, spacing=0),
+                ft.Row([
+                    theme.keyboard_target(profile_pfp_upload_btn, "Upload profile picture"),
+                    theme.keyboard_target(profile_pfp_remove_btn, "Remove profile picture"),
+                ], spacing=8, run_spacing=8, wrap=True, data="account-picture-actions"),
+                profile_pfp_status,
             ],
-            spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
-        bgcolor=SURFACE_HI, border_radius=RADIUS_LG,
-        padding=ft.padding.Padding.all(24),
+        padding=ft.Padding.only(bottom=8),
     )
 
-    # Build the Settings tab UI - two panes (section rail + content), all
-    # controls prebuilt above, arranged by ui/settings_tab.py. Every field
-    # saves instantly on blur/submit; there is no Save button anymore.
     def _apply_launcher_layout(positions):
         with thread_safe_ui.TREE_LOCK:
-            launcher_layout.apply(positions)
-            _fit_play(*launcher_layout.content_size())
+            finished = tab_reveal.finish()
+            launcher_layout.place(positions)
+            cubeon_toast.place_history(page, launcher_layout.bar_edge, rtl=bool(getattr(page, "rtl", False)))
+            chrome_backdrop.place_content(launcher_layout.content.left, launcher_layout.content.top)
+            size = launcher_layout.content_size()
+            tab_layers[active_tab['value']].viewport.open(size)
+            thread_safe_ui.refresh(launcher_layout.control)
+            if finished:
+                entry_queue.request(active_tab['value'])
+            _fit_play(launcher_layout)
 
-    settings_tab = build_settings_tab(
-        page, cfg,
-        assets_dir=resolve_assets_dir(), artwork_version=state.get('selected_mc_version'),
-        on_layout_change=_apply_launcher_layout,
-        on_replay_onboarding=lambda: _show_onboarding(replay=True),
-        account_pane=account_pane,
-        section_label=section_label, pixel_divider=pixel_divider,
-        set_status=set_status,
-        save_width_height_java=save_settings,
-        browse_online_row=browse_online_row, legacy_btn=legacy_btn,
-        legacy_note=legacy_note, client_mod_cb=client_mod_cb, csl_cb=csl_cb,
-        tidy_btn=tidy_btn,
-        custom_chrome_cb=custom_chrome_cb,
-        ram_slider=ram_slider, ram_range_row=ram_range_row,
-        ram_label=ram_label, ram_warning=ram_warning, ram_instance_note=ram_instance_note,
-        width_field=width_field, height_field=height_field,
-        java_path_field=java_path_field, custom_jvm_field=custom_jvm_field,
-        detected_java=None, detected_java_label=detected_java_label,
-        java_runtime_pane=java_runtime_pane,
-        import_pane=import_pane,
-        on_open_screenshots=lambda: switch_tab("screenshots"),
-        backup_enabled_switch=backup_enabled_switch,
-        frequency_dropdown=frequency_dropdown,
-        include_saves_switch=include_saves_switch,
-        keep_last_field=keep_last_field,
-        backup_status_text=backup_status_text,
-        backup_now_btn=backup_now_btn, open_folder_btn=open_folder_btn,
-        minecraft_files_pane=minecraft_files_pane,
-        restore_btn=restore_btn, minekube_badge=minekube_badge,
-        cubeon_web_link=cubeon_web_link,
-        restart_btn=restart_btn,
-        **THEME,
-    )
+    def _build_settings_tab():
+        from ui.import_section import build_import_section
+        from ui.java_runtime import build_java_runtime_pane
+        from ui.settings_tab import build_settings_tab
+
+        java_runtime_pane = build_java_runtime_pane(
+            page, cfg=cfg, launcher_state=state,
+            get_version=lambda: version_dropdown.value,
+            get_java_path=lambda: java_path_field.value,
+            on_ready=_java_runtime_ready, on_busy_change=lambda: _sync_play_button(),
+        )
+        import_pane = build_import_section(
+            page, cfg, section_label=section_label,
+            on_instance_imported=_fastclient_import_finished,
+            instance_import_busy=_fastclient_import_busy,
+            **THEME,
+        )
+        content = build_settings_tab(
+            page, cfg,
+            assets_dir=resolve_assets_dir(), artwork_version=state.get('selected_mc_version'),
+            on_layout_change=_apply_launcher_layout,
+            on_replay_onboarding=lambda: _show_onboarding(replay=True),
+            account_pane=account_pane,
+            section_label=section_label, pixel_divider=pixel_divider,
+            set_status=set_status,
+            save_width_height_java=save_settings,
+            browse_online_row=browse_online_row, legacy_btn=legacy_btn,
+            legacy_note=legacy_note, client_mod_cb=client_mod_cb, csl_cb=csl_cb,
+            tidy_btn=tidy_btn,
+            custom_chrome_cb=custom_chrome_cb,
+            ram_slider=ram_slider, ram_range_row=ram_range_row,
+            ram_label=ram_label, ram_warning=ram_warning, ram_instance_note=ram_instance_note,
+            width_field=width_field, height_field=height_field,
+            java_path_field=java_path_field, custom_jvm_field=custom_jvm_field,
+            detected_java=None, detected_java_label=detected_java_label,
+            java_runtime_pane=java_runtime_pane,
+            import_pane=import_pane,
+            on_open_screenshots=lambda: switch_tab("screenshots"),
+            backup_enabled_switch=backup_enabled_switch,
+            frequency_dropdown=frequency_dropdown,
+            include_saves_switch=include_saves_switch,
+            keep_last_field=keep_last_field,
+            backup_status_text=backup_status_text,
+            backup_now_btn=backup_now_btn, open_folder_btn=open_folder_btn,
+            minecraft_files_pane=minecraft_files_pane,
+            restore_btn=restore_btn, minekube_badge=minekube_badge,
+            cubeon_web_link=cubeon_web_link,
+            restart_btn=restart_btn,
+            **THEME,
+        )
+        with thread_safe_ui.TREE_LOCK:
+            settings_tab.content = content
+            settings_tab._pending_mount = True
+            _tab_cbs["settings"] = {"select_section": content.select_section}
+
+    _TAB_BUILDERS = {
+        "mods": _build_mods_tab,
+        "modpacks": _build_modpacks_tab,
+        "server": _build_server_tab,       # one build fills all three screens
+        "stats": _build_stats_tab,
+        "chat": _build_chat_tab,
+        "settings": _build_settings_tab,
+        "screenshots": _build_screenshots_tab,
+    }
 
     # -----------------------------------------------------------------
     # TAB SWITCHING LOGIC
     # -----------------------------------------------------------------
 
-    # Map tab keys to their respective content. Each is a plain, natively
-    # scrollable ft.Column (scroll=ft.ScrollMode.AUTO) - no fake-smoothing
-    # or blur-on-scroll wrapper.
+    # Keep the lightweight animation layers in fixed Stack slots. Each tab's
+    # content remains lazy and only the selected pane is rendered.
     tabs = {
         "play": play_tab,
         "mods": mods_tab,
         "profile": profile_tab,
+        "server_overview": server_overview_tab,
         "server_console": server_console_tab,
         "server_plugins": server_plugins_tab,
         "server_settings": server_settings_tab,
@@ -7803,8 +7791,15 @@ async def main(page: ft.Page):
         "stats": stats_tab_host,
         "chat": chat_tab_host,
     }
-    SERVER_GROUP_KEYS = {"server_console", "server_plugins", "server_settings"}
     _tab_views = {}
+    tab_layers = {key: TabLayer(fill=SURFACE, reveal=True) for key in tabs}
+    server_header = TabLayer(subnav_bar, fill=ft.Colors.with_opacity(0.45, BG),
+                             slide=False, left=0, top=0, right=0,
+                             height=SERVER_SUBNAV_HEIGHT)
+    tab_reveal = TabReveal(page, lambda: _on_tab_reveal_finished())
+    tab_switcher = ft.Stack([*(layer.control for layer in tab_layers.values()),
+                             server_header.control, tab_reveal.input_cover],
+                            expand=True, fit=ft.StackFit.EXPAND)
     tab_switcher._shell_only = True
 
     def _set_running_sessions(sessions):
@@ -7814,19 +7809,32 @@ async def main(page: ft.Page):
             stop.set()
             _running_liveness["stop"] = None
 
+    def _follow_running_selection(previous):
+        selected = version_dropdown.value
+        fallback = state["running_version"]
+        if (fallback and selected in previous and selected not in state["running_sessions"]
+                and fallback in state["installed"]
+                and not (state.get("installing_version") or state.get("launching_version"))):
+            try:
+                _pick_version(fallback)
+            except Exception:
+                logging.getLogger(__name__).warning("Couldn't select the running instance", exc_info=True)
+
     def _reconcile_running_button():
         from cubeon import watchdog
-        with thread_safe_ui.TREE_LOCK, _launch_state_lock:
-            try:
-                sessions = {rec["version"]: rec for rec in watchdog.live_sessions()
-                            if rec.get("version")}
-            except Exception:
-                return False
-            previous = state["running_sessions"]
-            if {vid: rec["session_id"] for vid, rec in previous.items()} == {
-                    vid: rec["session_id"] for vid, rec in sessions.items()}:
-                return False
-            _set_running_sessions(sessions)
+        with thread_safe_ui.TREE_LOCK:
+            with _launch_state_lock:
+                try:
+                    sessions = {rec["version"]: rec for rec in watchdog.live_sessions()
+                                if rec.get("version")}
+                except Exception:
+                    return False
+                previous = state["running_sessions"]
+                if {vid: rec["session_id"] for vid, rec in previous.items()} == {
+                        vid: rec["session_id"] for vid, rec in sessions.items()}:
+                    return False
+                _set_running_sessions(sessions)
+            _follow_running_selection(previous)
             if not (state.get("installing_version") or state.get("launching_version")):
                 _show_running_indicator()
                 thread_safe_ui.refresh(progress_card)
@@ -7851,22 +7859,38 @@ async def main(page: ft.Page):
             _running_liveness["stop"] = None
             logging.getLogger(__name__).warning("game liveness watcher unavailable", exc_info=True)
 
+    def _publish_tab_content(key):
+        target = tabs[key]
+        pane = _tab_views[key]
+        if not pane._content_ready:
+            pane._content_ready = True
+            target._pending_mount = False
+            tab_layers[key].reveal_content()
+        elif getattr(target, '_pending_mount', False):
+            target._pending_mount = False
+            thread_safe_ui.refresh(target)
+
+    def _server_views_ready():
+        nonlocal server_views_ready
+        server_views_ready = True
+        key = active_tab['value']
+        if tab_reveal.incoming is None and key in SERVER_GROUP_KEYS and key in _tab_views:
+            _publish_tab_content(key)
+
     def _prepare_tab_entry(key, generation):
         canonical = 'server' if key in SERVER_GROUP_KEYS else key
         _ensure_tab(canonical)
         with thread_safe_ui.TREE_LOCK:
-            if not entry_queue.is_current(generation) or active_tab['value'] != key:
+            if (not entry_queue.is_current(generation) or active_tab['value'] != key
+                    or tab_reveal.incoming is not None):
                 return
-            target = tabs[key]
-            pane = _tab_views[key]
-            if not getattr(pane, '_content_ready', True):
-                pane.content = target
-                pane._content_ready = True
-                target._pending_mount = False
-                thread_safe_ui.refresh(pane)
-            elif getattr(target, '_pending_mount', False):
-                target._pending_mount = False
-                thread_safe_ui.refresh(target)
+            if key == "settings":
+                _apply_requested_settings_section()
+            if canonical == 'server':
+                if server_views_ready:
+                    _publish_tab_content(key)
+            elif canonical in _tab_cbs or canonical not in _TAB_BUILDERS:
+                _publish_tab_content(key)
             if key == 'mods' and requested_mods_content['value']:
                 kind, requested_mods_content['value'] = requested_mods_content['value'], None
                 if mods_tab.content is not None:
@@ -7892,7 +7916,7 @@ async def main(page: ft.Page):
             elif key == "chat":
                 _cb("chat", "refresh")()
             elif key == "screenshots":
-                refresh_screenshot_gallery()
+                _cb("screenshots", "refresh")()
             elif key == "play":
                 refresh_server_status_panel()
                 _reconcile_running_button()
@@ -7909,29 +7933,23 @@ async def main(page: ft.Page):
             traceback.print_exc()
 
     requested_mods_content = {'value': None}
+    requested_settings_section = None
+
+    def _apply_requested_settings_section():
+        nonlocal requested_settings_section
+        if requested_settings_section is not None and "settings" in _tab_cbs:
+            _tab_cbs["settings"]["select_section"](requested_settings_section)
+            requested_settings_section = None
+
     entry_queue = TabEntryQueue(page, _prepare_tab_entry)
 
-    def switch_tab(key):
-        """
-        Switches the active tab. Updates the navigation buttons' appearance
-        and replaces the content area with the chosen tab.
-        Also triggers a refresh of the mods list when switching to the Mods
-        tab, and of the Servers tab (with its Console/Plugins/Settings chip
-        row) when switching to any of its keys.
+    def _on_tab_reveal_finished():
+        thread_safe_ui.refresh(tab_switcher)
+        entry_queue.request(active_tab['value'])
 
-        Two invariants, both learned from the "click fast and the tabs overlap"
-        report (2026-10-25):
-
-        * The whole mutation runs under ``thread_safe_ui.TREE_LOCK``. Tab
-          switches can come from a worker thread too (a modpack install calls
-          ``go_to_pack`` -> ``switch_tab``), and without the lock Flet could
-          diff the pane stack while the UI thread was changing it - producing
-          a patch that showed two panes at once.
-        * Visibility is EXCLUSIVE: every cached pane except the target is
-          hidden, not just the previous one. One missed/raced transition used
-          to leave an old pane visible forever, so the next switch painted the
-          new tab on top of it (the Play + Modpacks screenshot).
-        """
+    def switch_tab(key, *, settings_section=None):
+        """Reveal the selected tab from the rail and prepare its content off the UI loop."""
+        nonlocal requested_settings_section
         ft.context.disable_auto_update()
         if instance_storage.blocked():
             return
@@ -7946,121 +7964,107 @@ async def main(page: ft.Page):
                     if mods_tab.content is not None:
                         mods_tab.content.select_content_type('modpack')
             key = 'mods'
-        if (key in {"server", "server_console", "server_plugins", "server_settings"}
+        if ((key == SERVER_TOP_KEY or key in SERVER_GROUP_KEYS)
                 and not rust_engine.hosting_available(version_dropdown.value)):
             _show_snack(i18n.t("Servers unavailable for Rust beta"))
             return
         if key == "settings" and picker.is_open():
             picker.close()
-        # The top-bar Servers icon is an entry point, not a tab of its own:
-        # it opens Settings (the chips then switch between the three).
+        # The Servers icon opens the overview within the shared chip row.
         if key == SERVER_TOP_KEY:
-            key = "server_settings"
+            key = "server_overview"
         if key not in tabs:
             return
         with thread_safe_ui.TREE_LOCK:
+            if key == "settings" and settings_section is not None:
+                requested_settings_section = settings_section
+                _apply_requested_settings_section()
             previous_tab = active_tab["value"]
             if key == previous_tab:
                 canonical = 'server' if key in SERVER_GROUP_KEYS else key
                 if entry_queue.deferred and canonical in _TAB_BUILDERS and canonical not in _tab_cbs:
                     entry_queue.request(key)
                 return
+            interrupted = tab_reveal.finish()
             if key == "screenshots":
                 screenshots_return_tab["value"] = previous_tab
             active_tab["value"] = key
             state["active_tab"] = key   # see the note where active_tab is made
-            switch_controls = []
-            # Update nav button styles
             for k, btn in nav_buttons.items():
                 is_active = k == key or (k == SERVER_TOP_KEY and key in SERVER_GROUP_KEYS)
                 if btn.data != is_active:
                     _style_nav_button(btn, is_active)
-                    switch_controls.append(btn)
-            if nav_slider.select(SERVER_TOP_KEY if key in SERVER_GROUP_KEYS else key):
-                switch_controls.append(nav_slider.marker)
-            # The server chip row lives under the top bar and is visible only
-            # while a server tab is active. The top-bar "Servers" icon itself
-            # is just an entry point - it opens Settings.
-            show_subnav = key in SERVER_GROUP_KEYS
-            if subnav_bar.visible != show_subnav:
-                subnav_bar.visible = show_subnav
-                switch_controls.append(subnav_bar)
-            # Headless callers prepare inline. Native entry mounts a lightweight
-            # loading pane first; the worker publishes the finished host once.
+            nav_slider.select(SERVER_TOP_KEY if key in SERVER_GROUP_KEYS else key)
+            # Headless callers prepare inline. Native entry mounts a clean
+            # loading spinner while the worker prepares an unbuilt view.
+            canonical = "server" if key in SERVER_GROUP_KEYS else key
             if not entry_queue.deferred:
-                _ensure_tab("server" if key in SERVER_GROUP_KEYS else key)
-            view = _tab_views.get(key)
-            if view is None:
-                label = next((label for nav_key, icon, label in top_nav_items
-                              if nav_key == key or (nav_key == SERVER_TOP_KEY and key in SERVER_GROUP_KEYS)), key.title())
-                # These tabs own their loading state inside a retained host.
-                use_host = (not entry_queue.deferred or key in SERVER_GROUP_KEYS
-                            or key in {"profile", "chat", "stats"})
-                initial = tabs[key] if use_host else loading_rows(f'Loading {label.lower()}…')
-                view = TabPane(initial, padding=ft.padding.Padding.symmetric(
-                    horizontal=32, vertical=24), expand=True,
-                    opacity=1.0)
-                view._content_ready = use_host
+                _ensure_tab(canonical)
+            if key not in _tab_views:
+                top = 24 + SERVER_SUBNAV_HEIGHT if key in SERVER_GROUP_KEYS else 24
+                pad = ft.padding.Padding.only(left=32, right=32, top=top, bottom=24)
+                # Keep feature artwork full-bleed, behind the content padding.
+                if key == "mods":
+                    pane_child = tabs[key]
+                    pane_pad = 0
+                elif key in ({"chat", "profile", "stats"} | SERVER_GROUP_KEYS):
+                    tint = chrome_backdrop.CHROME_TINT if key == "chat" else None
+                    pane_child = _content_backdrop(ft.Container(tabs[key], padding=pad, expand=True), tint=tint)
+                    pane_pad = 0
+                else:
+                    pane_child = tabs[key]
+                    pane_pad = pad
+                view = TabPane(pane_child, expand=True, padding=pane_pad)
+                view._content_ready = canonical not in _TAB_BUILDERS or canonical in _tab_cbs
+                if entry_queue.deferred and canonical == "server":
+                    view._content_ready = server_views_ready
+                placeholder = None
+                if not view._content_ready:
+                    placeholder = ft.Container(
+                        ft.ProgressRing(width=22, height=22, stroke_width=2, color=ACCENT),
+                        alignment=ft.Alignment.CENTER,
+                        expand=True,
+                    ) if key != "settings" else ft.Container(
+                        loading_rows("Loading settings…"), padding=pad,
+                    )
                 _tab_views[key] = view
-                tab_switcher.controls.append(view)
+                tab_layers[key].mount(view, placeholder=placeholder)
                 tabs[key]._pending_mount = False
-            # Hide every other pane and show exactly this one, in a single
-            # patch. No opacity crossfade: the switch is instant, and this is
-            # still the repair for any pane a previous interrupted switch left
-            # visible.
-            _incoming = _tab_views[key]
-            for k, pane in _tab_views.items():
-                want = k == key
-                if pane is not _incoming and pane.opacity != 1.0:
-                    pane.opacity = 1.0
-                if pane.visible != want:
-                    pane.visible = want
-            _incoming.opacity = 1.0
-            # Update the Stack, not individual panes: their isolation boundary
-            # then sends visibility without diffing retained tab descendants.
-            switch_controls.append(tab_switcher)
-            # The nearly opaque content tint needs no live GPU blur. Update
-            # it in the same patch as the pane swap.
-            _fill = None if key == "play" else ft.Colors.with_opacity(0.9, SURFACE)
-            if content_surface.bgcolor != _fill or content_surface.blur is not None:
-                content_surface.bgcolor = _fill
-                content_surface.blur = None
-                switch_controls.append(content_surface)
-            # Paint the shell FIRST: the pane swap must land before any of the
-            # refreshes below (which can scan disk or hit the network). Holding
-            # the switch behind that work is what made rapid navigation look
-            # frozen, and a refresh that raised could strand the visibility
-            # change entirely.
-            page.update(*switch_controls)
-
-        # The shell responds before preparation. Native Flet runs builders and
-        # backend refreshes on one page-context worker; quick clicks coalesce.
-        entry_queue.request(key)
+            size = launcher_layout.content_size()
+            origin = nav_slider.reveal_origin(size)
+            reveal = (key != "settings" and thread_safe_ui.has_ui_loop(page)
+                      and motion.transforms() and origin is not None
+                      and not interrupted and not {previous_tab, key} <= SERVER_GROUP_KEYS)
+            for pane_key, layer in tab_layers.items():
+                layer.select(pane_key == key or (reveal and pane_key == previous_tab), animate=False)
+            if reveal:
+                tab_reveal.start(tab_layers[previous_tab], tab_layers[key], origin, size)
+            else:
+                tab_layers[previous_tab].viewport.park()
+                tab_layers[key].viewport.open(size)
+            server_header.select(key in SERVER_GROUP_KEYS, animate=False)
+            # One scoped shell patch starts the native animation. Warm tab
+            # refreshes wait for the landing frame, and cold builders can run
+            # behind their placeholder without publishing into the reveal.
+            page.update(launcher_layout.control)
+            if entry_queue.deferred and (not reveal or canonical in _TAB_BUILDERS and canonical not in _tab_cbs):
+                entry_queue.request(key)
+        if not entry_queue.deferred:
+            entry_queue.request(key)
 
     # Initialize content area with the Play tab
     _tab_views["play"] = TabPane(play_tab, padding=0, expand=True)
-    tab_switcher.controls.append(_tab_views["play"])
+    _tab_views["play"]._content_ready = True
+    tab_layers["play"].mount(_tab_views["play"])
+    tab_layers["play"].select(True, animate=False)
 
     # -----------------------------------------------------------------
     # FINAL LAYOUT - assemble the whole page
     # -----------------------------------------------------------------
 
-    # The shell: the top icon bar above the content surface - the whole
-    # window is one column now, no sidebar. There is a bottom bar: brand
-    # lives in the top bar's left edge.
-    #
-    # content_area (the tab host) lives INSIDE the surface; switching tabs
-    # only ever replaces its .content, so the surface persists. The subnav
-    # bar (server Console/Plugins/Settings chips) sits between the top bar
-    # and the surface and shows itself only while a server tab is active.
-    # Edge-to-edge: no margin, border or radius, so there is no "window inside
-    # a window" - just the backdrop, with one translucent, blurred sheet over
-    # it. `blur` frosts whatever is painted underneath this container.
+    # Keep the tab viewport anchored to the shell's edges on every screen.
     content_surface = ft.Container(
-        content=content_area,
-        # Play starts clean: the version artwork stays crisp and unobscured.
-        # switch_tab() turns this into a frosted sheet for every other tab.
-        bgcolor=None,
+        content=tab_switcher,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         expand=True,
     )
@@ -8069,19 +8073,6 @@ async def main(page: ft.Page):
     # (showing the splash), so this swap IS the transition the user sees -
     # no hidden build, no flash of an empty frame.
     #
-    # The REAL backdrop: the selected version's own cover art, painted as a
-    # dedicated layer under the whole shell. The rail, top bar and content
-    # panels are translucent, so this artwork is what the window reads over.
-    # `_sync_backdrop` swaps it live when the version selection changes.
-    _backdrop_layer = ft.Container(
-        left=0, top=0, right=0, bottom=0,
-        data="window-backdrop",
-        image=ft.DecorationImage(
-            src=_backdrop["src"], fit=ft.BoxFit.COVER,
-            filter_quality=ft.FilterQuality.HIGH,
-        ),
-    )
-    _backdrop["layer"] = _backdrop_layer
     # With the custom frame (Windows and Linux) two things change here:
     #   1. the slim top strip IS the title bar - WindowDragArea gives it the
     #      native behaviours (drag to move, double-click to maximize/restore,
@@ -8097,14 +8088,15 @@ async def main(page: ft.Page):
             _top_region = ft.WindowDragArea(content=top_bar, maximizable=True)
         except Exception:
             _top_region = top_bar  # a frame that can't be dragged beats none
-    _main_column = ft.Column([subnav_bar, content_surface],
-                             expand=True, spacing=0)
     launcher_layout = LauncherLayout(
-        _top_region, sidebar, _main_column, bar_art=top_bar_art, rail_art=sidebar_art,
+        _top_region, sidebar, content_surface, bar_art=top_bar_art, rail_art=sidebar_art,
         orient_bar=orient_top_bar, orient_rail=orient_sidebar, slider=nav_slider,
         positions=get_launcher_layout(cfg), viewport=(_gw, _gh),
     )
-    _fit_play(*launcher_layout.content_size(), repaint=False)
+    _initial_content_size = launcher_layout.content_size()
+    tab_layers["play"].viewport.open(_initial_content_size)
+    _fit_play(launcher_layout, repaint=False)
+    cubeon_toast.place_history(page, launcher_layout.bar_edge, rtl=bool(getattr(page, "rtl", False)))
     _root_content = launcher_layout.control
     if _custom_chrome:
         try:
@@ -8118,19 +8110,20 @@ async def main(page: ft.Page):
             # Resizing is a nicety; the frame itself must survive without it.
             _resize_edges = []
     _app_root = ft.Container(
-        content=ft.Stack([_backdrop_layer, _root_content],
-                         fit=ft.StackFit.EXPAND, expand=True),
+        content=_root_content,
         expand=True,
         bgcolor=BG,
-        # Start transparent and fade in on reveal (see _reveal_window): the
-        # splash is swapped for this root a beat before the window is shown, so
-        # a 0 -> 1 fade turns what would be a hard cut into one smooth reveal.
-        # The values below are the safety net - if the reveal task never runs,
-        # opacity is forced to 1 there too, so the UI can never stay invisible.
-        opacity=0.0,
-        animate_opacity=ft.Animation(200, ft.AnimationCurve.EASE_OUT),
     )
-    # Replace the splash as soon as the shell is ready; no minimum display time.
+    _startup_fade_ms = 220
+    _startup_cover = ft.Container(
+        _startup_logo(), left=0, right=0, top=0, bottom=0,
+        bgcolor=BG, alignment=ft.Alignment.CENTER, ignore_interactions=True,
+        opacity=1, animate_opacity=ft.Animation(_startup_fade_ms, ft.AnimationCurve.EASE_OUT),
+        data="startup-cover",
+    )
+    # Preserve the same title over the first ready frame so it fades directly
+    # to the launcher without a blank window in between.
+    page.overlay.insert(0, _startup_cover)
     page.controls.clear()
     page.controls.append(_app_root)
     page.update()
@@ -8147,6 +8140,16 @@ async def main(page: ft.Page):
     # IndexError this fixes (a background page.update() racing Flet's diff
     # of the still-mounting control tree).
     thread_safe_ui.mark_mounted(page)
+
+    def _remove_startup_cover():
+        with thread_safe_ui.TREE_LOCK:
+            if _startup_cover in page.overlay:
+                page.overlay.remove(_startup_cover)
+                thread_safe_ui.refresh(getattr(page, "_overlay", page))
+
+    async def _finish_startup_cover():
+        await asyncio.sleep(_startup_fade_ms / 1000)
+        _remove_startup_cover()
 
     # --- Swap the splash for the finished window --------------------------
     # The window PROCESS was started hidden (view=FLET_APP_HIDDEN at ft.run)
@@ -8171,16 +8174,16 @@ async def main(page: ft.Page):
         else:
             _nudge_window_to_front()
         _backstop_window_visible()
-        # Fade the finished UI in. It was mounted at opacity 0 (see _app_root
-        # in main), so this single property change turns the splash -> app hand
-        # off into one smooth fade instead of a hard cut. One control-level
-        # patch for the root: the diff walk still covers the whole subtree, but
-        # the patch SENT is one number, and it happens once at startup.
+        # One scoped opacity patch reveals the ready launcher.
         try:
-            _app_root.opacity = 1.0
-            thread_safe_ui.refresh(_app_root)
+            _startup_cover.opacity = 0
+            thread_safe_ui.refresh(_startup_cover)
+            if thread_safe_ui.has_ui_loop(page):
+                page.run_task(_finish_startup_cover)
+            else:
+                _remove_startup_cover()
         except Exception:
-            pass
+            _remove_startup_cover()
         # Position settled before revealing the splash; do not
         # resize or recenter the now-visible finished launcher.
         # First successful paint: clear any GPU-crash flag so the NEXT run
@@ -8274,11 +8277,13 @@ async def main(page: ft.Page):
             return True, ""
 
         try:
+            from ui.onboarding import build_onboarding
+
             _onboard_overlay = build_onboarding(
                 page,
                 initial_name=cfg.get("username") or "",
                 friends_on=friends_enabled(),
-                backdrop=_backdrop["src"],
+                backdrop=_backdrop_layer.src,
                 validate_name=core.validate_username,
                 on_finish=_finish_onboarding,
             )
@@ -8326,10 +8331,7 @@ async def main(page: ft.Page):
         # Belt-and-braces: never leave the app mounted but invisible.
         _apply_real_geometry()
         _show_window()
-        try:
-            _app_root.opacity = 1.0  # never leave the UI stuck invisible
-        except Exception:
-            pass
+        _remove_startup_cover()
 
     # Now that the window is up, bring the first-run tour in. The overlay was
     # mounted transparent a moment ago, so this is one opacity animation over
@@ -8633,8 +8635,7 @@ async def main(page: ft.Page):
                     or _deleting_versions or any_busy() or versions.active_installs()
                     or modpacks.active_pack_installs()
                     or any(state.get(key) for key in ("running_version", "installing_version",
-                                                      "launching_version", "ending_session", "fixing_mods",
-                                                      "switching_fabric_loader"))
+                                                      "launching_version", "ending_session", "fixing_mods"))
                     or (_storage_prompt is not None and _storage_prompt.phase in ("migrating", "restart"))):
                 return False
             if not instance_storage.claim_launcher_update():
@@ -9007,6 +9008,7 @@ async def main(page: ft.Page):
         dialogs = getattr(getattr(page, "_dialogs", None), "controls", []) or getattr(page, "opened", [])
         tour = _onboard_overlay is not None and _onboard_overlay.visible
         return (bool(dialogs) or tour or _account_panel_is_open() or picker.is_open()
+                or cubeon_toast.history_open(page)
                 or active_tab["value"] == "settings"
                 or (active_tab["value"] == "chat" and state.get("chat_composing", False)))
 
@@ -9037,6 +9039,8 @@ async def main(page: ft.Page):
                     cubeon_dialogs.close_dialog(page, _top_dialogs[-1])
                 elif _dialog_mounted(_shortcuts_dlg["dlg"]):
                     cubeon_dialogs.close_dialog(page, _shortcuts_dlg["dlg"])
+                elif cubeon_toast.close_history(page):
+                    return
                 elif picker.is_open():
                     picker.close()
                 elif _account_panel_is_open():
@@ -9337,7 +9341,11 @@ if __name__ == "__main__":
         args, flet_env, pid_file = \
             _flet_desktop.__locate_and_unpack_flet_view(
                 page_url, assets_dir, hidden)
-        flet_env = _incident.client_environment(flet_env)
+        flet_env = _incident.flet_client_environment(flet_env)
+        if sys.platform == "linux":
+            from cubeon import desktop_scroll
+
+            flet_env = await asyncio.to_thread(desktop_scroll.client_environment, flet_env)
         native_output = None
         if sys.platform == "darwin":
             # open's own pipe does not carry the LaunchServices app's output.

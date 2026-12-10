@@ -47,6 +47,8 @@ scope = inspect.getclosurevars(begin).nonlocals
 play_scope = inspect.getclosurevars(on_play).nonlocals
 state = scope['state']
 worker_scope = inspect.getclosurevars(scope['do_install_and_launch']).nonlocals
+watch_liveness = worker_scope['_watch_game_liveness']
+liveness = inspect.getclosurevars(watch_liveness).nonlocals['_running_liveness']
 select = callback(controls, '_pick_version')
 jobs = []
 liveness_jobs = []
@@ -59,17 +61,19 @@ renamed.mkdir(parents=True)
 refresh_banner = callback(controls, '_refresh_hero_banner')
 # The version art IS the window backdrop now (there is no second picture in
 # Play), so the banner refresh must drive that layer's image instead.
-backdrop = inspect.getclosurevars(callback(controls, '_sync_backdrop')).nonlocals['_backdrop']
+backdrop = next(control for control in controls if control.data == 'window-backdrop')
 lookups = []
 with patch.object(version_art, 'key_art_src', side_effect=lambda base: lookups.append(base) or 'bundled-art'):
+    play_scope['version_dropdown'].value = 'Survival 2.0'
     refresh_banner('Survival 2.0')
     assert lookups and lookups[-1] == '1.21.11'
-    assert backdrop['src'] == 'bundled-art', backdrop
+    assert backdrop.src == 'bundled-art'
     refresh_banner('Survival 2.0')
     assert lookups[-1] == '1.21.11'
+    play_scope['version_dropdown'].value = '1.20.1'
     refresh_banner('1.20.1')
     assert lookups[-1] == '1.20.1'
-    assert backdrop['src'] == 'bundled-art', backdrop
+    assert backdrop.src == 'bundled-art'
 
 
 class HeldThread:
@@ -93,7 +97,7 @@ def reset():
 
 
 with patch('main.threading.Thread', HeldThread), \
-        patch.object(watchdog, 'stale_session', return_value=None), \
+        patch.object(watchdog, 'live_sessions', return_value=[]), \
         patch.object(stubs.core, 'pack_install_for_instance', return_value=None):
     reset()
     with patch.object(stubs.core.jre, 'ensure_java_for_version') as java:
@@ -134,8 +138,11 @@ with patch('main.threading.Thread', HeldThread), \
         deny_liveness = False
     assert state['running_version'] == '1.20.1' and scope['progress_stage'].value == 'RUNNING'
     assert len(liveness_jobs) == 1
-    previous_watch = worker_scope['_running_liveness']['stop']
-    assert begin('1.21.11', 'AuditPilot') is False
+    assert liveness['stop'] is None, 'a failed watcher start must release the claim'
+    watch_liveness()
+    previous_watch = liveness['stop']
+    assert previous_watch is not None
+    assert begin('1.20.1', 'AuditPilot') is False
     def failed_playtime_end(**kwargs):
         assert not thread_safe_ui.TREE_LOCK._is_owned(), 'playtime I/O held the UI lock'
         raise RuntimeError('playtime fixture unavailable')
@@ -176,11 +183,11 @@ with patch('main.threading.Thread', HeldThread), \
         jobs.pop()()
         support.assert_not_called()
     assert state['running_version'] == fabric
-    assert len(liveness_jobs) == 2, 'a rapid relaunch needs its own liveness watcher'
-    new_watch = worker_scope['_running_liveness']['stop']
+    assert len(liveness_jobs) == 3, 'a rapid relaunch needs its own liveness watcher'
+    new_watch = liveness['stop']
     assert new_watch is not previous_watch and not new_watch.is_set()
     # If the normal exit callback is lost, the new watcher still self-heals.
-    with patch.object(new_watch, 'wait', return_value=False):
+    with patch.object(new_watch, 'wait', side_effect=lambda _timeout: new_watch.is_set()):
         liveness_jobs[-1]()
     assert not state.get('running_version')
     exits[-1](0, [], 'live')
@@ -200,7 +207,7 @@ with patch('main.threading.Thread', HeldThread), \
             before = len(page.opened)
             delete(vid='1.20.1')
             assert len(page.opened) == before
-    with patch.object(stubs.core, 'dependents_of', return_value=[]), \
+    with patch.object(stubs.core, 'dependents_of', return_value=[fabric]), \
             patch.object(stubs.core, 'private_profile_for_deletion', return_value=None):
         deleted = []
         def erase(version):

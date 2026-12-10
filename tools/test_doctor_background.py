@@ -32,8 +32,12 @@ class BackgroundDoctorTests(unittest.TestCase):
         view.state = state
         view.version_dropdown = types.SimpleNamespace(value='instance')
         view.check_repair_btn = types.SimpleNamespace(disabled=False)
-        view.repair_lock = threading.Lock()
-        view.auto_check_state = {'last': {}}
+        view._checking_target = None
+        view._check_results = {}
+        view._pending_mod_checks = {}
+        view.row_actions = set()
+        view.active_view = {'value': 'installed'}
+        view.selected_content = {'value': 'mod'}
         view.AUTO_CHECK_SECONDS = 900
         view._ct = lambda: 'mod'
         view._is_mod = lambda: True

@@ -1,53 +1,47 @@
-"""Artwork-led Play screen with retained header and compact launch footer."""
+"""Artwork-led Play screen with a bottom-aligned launch footer."""
 import flet as ft
 
 from cubeon import thread_safe_ui
-from cubeon.theme import FONT_BODY, TEXT_DIM
 
 
 class PlayHome:
-    def __init__(self, page, *, hero, title, action, version, account, actions,
-                 fps, progress):
-        self.page = page
+    FOOTER_WIDTH = 384
+
+    def __init__(self, *, art, hero, title, action, actions, fps, progress=None):
+        self.art = art
         self.title = title
-        self.action = action
-        self.hero_content = hero
-        self.actions = actions
+        self.hero = hero
+        self.tools = actions
         self._geometry = None
-        self.version = self._field("VERSION", version)
-        self.account = self._field("USERNAME", account)
-        self.fields = ft.Row([self.version, self.account], spacing=16)
-        self.action_row = ft.Row(
-            [self.fields, action], spacing=16,
-            vertical_alignment=ft.CrossAxisAlignment.END,
+        footer_items = [c for c in (progress, action, fps) if c is not None]
+        self.footer = ft.Container(
+            ft.Column(
+                footer_items, tight=True, spacing=6,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            width=self.FOOTER_WIDTH, data="play-footer",
         )
-        self.fps = fps
-        self.progress_slot = ft.Container(progress, height=94)
-        self.footer = ft.Column(
-            [self.action_row, fps, self.progress_slot], spacing=12,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        )
-        self.hero_area = ft.Container(expand=True, data="play-art-space")
+        footer_row = ft.Row([self.footer], alignment=ft.MainAxisAlignment.CENTER)
         self.header_row = ft.Row(
             [ft.Container(hero, expand=True), actions], spacing=20,
             vertical_alignment=ft.CrossAxisAlignment.START,
         )
-        self.header = ft.Column([self.header_row], spacing=12,
+        self.header = ft.Column([self.header_row], spacing=12, data="play-instance-header",
                                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        self.hero_area = ft.Container(expand=True)
         self.body = ft.Column(
-            [self.header, self.hero_area, self.footer], spacing=16,
-            expand=True, data="play-body",
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            [self.header, self.hero_area, footer_row], spacing=16,
+            expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
-        self.host = ft.Container(self.body, padding=24)
+        self.host = ft.Container(self.body, left=0, top=0, right=0, bottom=0)
         self.root = ft.Stack([
-            # A broad bottom scrim leaves the central artwork clear.
+            art,
             ft.Container(left=0, top=0, right=0, bottom=0,
                          gradient=ft.LinearGradient(
                              begin=ft.Alignment.TOP_CENTER,
                              end=ft.Alignment.BOTTOM_CENTER,
-                             colors=["#000A0D0B", "#100A0D0B", "#600A0D0B",
-                                     "#D90A0D0B", "#F20A0D0B"],
+                             colors=["#00000000", "#10000000", "#58000000",
+                                     "#BA000000", "#E0000000"],
                              stops=[0, .35, .60, .85, 1]),
                          ignore_interactions=True),
             ft.Container(left=0, top=0, right=0, height=180,
@@ -56,54 +50,33 @@ class PlayHome:
                              end=ft.Alignment.BOTTOM_CENTER,
                              colors=["#66000000", "#00000000"]),
                          ignore_interactions=True),
-            ft.Container(self.host, left=0, top=0, right=0, bottom=0),
-        ], expand=True, fit=ft.StackFit.EXPAND,
-            on_size_change=lambda e: self.fit(e.width, e.height), size_change_interval=100)
+            self.host,
+        ], expand=True, fit=ft.StackFit.EXPAND, data="play-home")
 
-    @staticmethod
-    def _field(label, control):
-        return ft.Container(
-            ft.Column([
-                ft.Text(label, size=10, color=TEXT_DIM, font_family=FONT_BODY,
-                        weight=ft.FontWeight.W_600),
-                control,
-            ], spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
-            expand=True,
-        )
-
-    def fit(self, width, height, repaint=True):
-        ft.context.disable_auto_update()
+    def fit(self, width, height, *, viewport, art_inset, repaint=True):
         # Hidden native windows can report the 1x1 bootstrap viewport.
         if width < 160 or height < 160:
             return
-        geometry = (round(width), round(height))
-        if geometry == self._geometry:
-            return
+        geometry = (width, height, viewport, art_inset)
         with thread_safe_ui.TREE_LOCK:
+            if geometry == self._geometry:
+                return
             self._geometry = geometry
+            left, top = art_inset
             compact = width < 900 or height < 560
             narrow = width < 520
             padding = 16 if compact else 24
-            available = max(1, width - padding * 2)
+            self.art.left, self.art.top = -left, -top
+            self.art.width, self.art.height = viewport
             self.host.padding = padding
             self.title.size = 26 if narrow else 36 if compact else 44
-            self.hero_area.expand = None if compact else True
-            self.hero_area.height = 32 if compact else None
-            self.body.scroll = ft.ScrollMode.AUTO if compact else None
-            header = [self.hero_content, self.actions] if narrow else [self.header_row]
+            header = [self.hero, self.tools] if narrow else [self.header_row]
             if self.header.controls != header:
                 self.header.controls = header
-            self.version.expand = self.account.expand = not narrow
-            self.fields.expand = not compact
-            if narrow:
-                launch = [self.version, self.account, self.action]
-            elif compact:
-                launch = [self.fields, self.action]
-            else:
-                launch = [self.action_row]
-            footer = [*launch, self.fps, self.progress_slot]
-            if self.footer.controls != footer:
-                self.footer.controls = footer
-            self.action.width = min(300, available)
+            short = height < 360
+            self.body.scroll = ft.ScrollMode.AUTO if short else None
+            self.hero_area.expand = None if short else True
+            self.hero_area.height = 8 if short else None
+            self.footer.width = min(self.FOOTER_WIDTH, max(1, width - padding * 2))
         if repaint:
-            thread_safe_ui.refresh(self.host)
+            thread_safe_ui.refresh(self.root)

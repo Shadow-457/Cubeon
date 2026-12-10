@@ -308,7 +308,7 @@ with patch("ui.modpacks_tab.threading.Thread", QueuedThread), patch.object(icons
     check("modpack browse refreshes reuse rows and artwork", build_pack(dict(pack), False) is row and row.content.controls[0] is image)
     changed_pack = dict(pack, downloads=20)
     build_pack(changed_pack, False)
-    check("new provider metadata updates without reloading pack artwork", row.content.controls[0] is image and row.content.controls[1].controls[2].controls[1].value == "20")
+    check("new provider metadata updates without reloading pack artwork", row.content.controls[0] is image and row.content.controls[1].controls[2].value == "20")
     build_pack(changed_pack, True)
     action = row.content.controls[-1]
     check("modpack install status changes preserve the row and icon", action.disabled and action.content.controls[1].value == "Installed" and row.content.controls[0] is image)

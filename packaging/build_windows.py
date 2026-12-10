@@ -10,8 +10,8 @@ mod/brackets.json is bundled: Java sources and Gradle build files are release
 tooling, not runtime data. Connect is downloaded during server setup, not bundled.
 
 FLET DESKTOP CLIENT (the window itself):
---collect-submodules flet_desktop and --collect-binaries flet_desktop keep
-the desktop integration in the frozen launcher. Without it the frozen exe
+--collect-submodules flet_desktop keeps the desktop integration in the frozen
+launcher. Without it the frozen exe
 can't `import flet_desktop`, and flet's startup then tries to PIP-INSTALL it at
 runtime - which fails inside PyInstaller (no pip, frozen) and exits before a
 window ever appears. Symptom: the exe closes instantly.
@@ -29,7 +29,7 @@ import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
-from runtime_assets import make_runtime_assets
+from runtime_assets import make_runtime_assets, pyinstaller_exclusions
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEP = ";" if os.name == "nt" else ":"  # PyInstaller path separator
@@ -100,6 +100,7 @@ def _build_payload(assets, client):
         f"--add-data={assets}{SEP}assets",
         f"--add-data=mod/brackets.json{SEP}mod",
         f"--add-data={client}{SEP}flet_desktop/app/flet",
+        *pyinstaller_exclusions(),
         # NO --add-data for templates/: palettes ship as bytecode via
         # explicit hidden imports - raw .py data would put
         # readable source in the shipped exe.
@@ -115,8 +116,6 @@ def _build_payload(assets, client):
 
         "--collect-binaries", "minecraft_launcher_lib",
         "--collect-submodules", "flet_desktop",
-
-        "--collect-binaries", "flet_desktop",
         "--paths", ROOT,
         *[f"--hidden-import={m}" for m in TEMPLATE_HIDDEN_IMPORTS],
         "main.py",

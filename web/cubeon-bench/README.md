@@ -73,10 +73,16 @@ Choose **Glow** in the canvas tool dock or press **J**. Drag with the selected
 color to paint a bright center and fading halo. Brush size controls the spread,
 and opacity controls the strength. Each stroke edits the active layer and
 exports with the texture pixels.
-On supported 3D textures, set a layer's **3D depth** to raise its pixels.
+On supported 3D textures, use the layer's **3D depth** slider or type an exact
+value beside it. Both controls adjust the depth in steps of 0.001 pixel.
 Previously saved per-pixel cuts and recesses appear in the preview and in exports
 for supported models. Click a block face in Preview to edit its mapped
 texture; relief and recess walls appear on every matching block face.
+On full cubes, opaque raised rims of a uniform depth wrap around the corners.
+Bench draws raised pixels at the same elevation as one surface to avoid seams.
+Painted relief keeps its colors in the preview and in exports. Grayscale
+relief follows biome colors on textures such as grass.
+Re-export existing packs to apply the updated relief geometry.
 The canvas opens fitted to its available space. Its footer contains **Fit**,
 zoom, **Grid**, **Hand** panning, and **Help**. For skin projects, use **Skin guide**
 in the right sidebar to outline the head, body, and limbs.
@@ -118,6 +124,18 @@ and navigation use coordinated short transitions. The app's **Reduce motion**
 setting and system preference stop these effects immediately.
 
 ## Import, export, and backups
+
+In a texture pack, choose **Sky → Import image** to turn a panorama into an
+Overworld sky. Bench tone-maps Radiance HDR files (`.hdr` and `.rgbe`) and
+also accepts PNG, JPEG, WebP, and AVIF. A 2:1 equirectangular panorama gives
+the best wrap. Preview the six faces, choose **Apply sky**, then export the
+resource pack ZIP. Sky images stay on your device and are included in workspace
+backups. Use the exported pack with **OptiFine Custom Sky** or **Skyboxify**
+on Fabric. [Skyboxify](https://modrinth.com/mod/skyboxify) · [OptiFine Custom Sky](https://optifine.readthedocs.io/custom_sky.html)
+
+In **3D preview**, rotate the view to look around the saved sky. **Show sky**
+controls the backdrop for that project. The exported pack includes the saved
+sky while the preview switch is off.
 
 Open a texture and choose **Import image** above the canvas (Ctrl / ⌘ Shift I).
 Browse, drop, or paste a PNG, JPG, or WebP. Compare the source crop with the

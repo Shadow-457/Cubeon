@@ -66,6 +66,11 @@ retries shared across startup and later crashes. Linux recovery tries
 llvmpipe, then softpipe; a clean close restores the normal hardware path for
 the next launch. These launcher settings do not reach Minecraft.
 
+For smooth mouse-wheel input in a Linux source run, install a C compiler,
+`pkg-config`, and GTK 3 development headers (`libgtk-3-dev` on Debian and
+Ubuntu). Cubeon builds the helper once in its launcher cache. Linux AppImages
+include the compiled helper.
+
 ## Check the environment
 
 ```bash

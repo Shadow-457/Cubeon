@@ -167,10 +167,6 @@ check("wiring: F1 opens the shortcut list from the shared catalogue",
       and "for combo, what in cubeon_shortcuts.CATALOGUE" in src)
 check("wiring: the handler swallows everything (never takes the UI down)",
       "        except Exception:\n            pass\n    try:\n        page.on_keyboard_event = _on_key" in src)
-check("wiring: top-nav tooltip stays EXACTLY the label", "tooltip=label," in src,
-      "tools/_fuzz_common.ctrl_text reads a nav button's TOOLTIP as its label "
-      "(the icon-only button has no visible Text), so a hint suffix breaks "
-      "goto()/ux_capture label matching - that regressed test_fuzz.py once")
 check("wiring: F12 inspector still handled",
       'if str(key) == "F12" and _inspector_enabled:' in src)
 
@@ -179,6 +175,11 @@ import flet as ft
 import app_driver
 
 driver = app_driver.build_headless()
+from cubeon.theme import hint_message
+
+check("navigation tooltips keep the plain labels used by the test driver",
+      all(hint_message(driver.tabs()[key].tooltip) == label
+          for key, label in (("play", "Play"), ("mods", "Mods"), ("profile", "Wardrobe"))))
 handler = driver.page.on_keyboard_event
 overlay_gate = inspect.getclosurevars(handler).nonlocals["_shortcut_overlay_open"]
 tour = inspect.getclosurevars(overlay_gate).nonlocals["_onboard_overlay"]

@@ -95,8 +95,8 @@ for name in ("sodium.jar", "lithium.jar"):
 driver = app_driver.Driver(stubs.app, stubs.core, page, stubs)
 driver.open_tab("play")
 
-picker_btn = fz.clickable_with_subtext(page, "pick a minecraft version")
-check("the Game-version button exists", bool(picker_btn))
+picker_btn = fz.find(page, lambda c: getattr(c, "data", None) == "play-switch-instance")
+check("the instance switch exists", bool(picker_btn))
 picker_model = (inspect.getclosurevars(picker_btn[0].on_click).nonlocals["self"]
                 if picker_btn else None)
 if picker_model:
@@ -171,39 +171,9 @@ if picker_model and FABRIC_ID in cards and "1.21.11" in cards:
     loader_scope["loader_check_cache"][FABRIC_ID] = {
         loader: (True, loader == "fabric") for loader in loader_ids if loader != "vanilla"
     }
-    switch = next((control for control in walk(cards[FABRIC_ID])
-                   if control.data == f"instance-fabric-loader-{FABRIC_ID}"), None)
-    check("only the Fabric card offers loader version switching",
-          switch is not None and not any(str(control.data).startswith("instance-fabric-loader-")
-                                         for control in walk(cards["1.21.11"])))
-    if switch is not None:
-        with patch.object(stubs.core, "get_installed_fabric_loader_version", return_value="0.19.5"), \
-             patch.object(stubs.core, "get_fabric_loader_versions", return_value=[
-                 {"version": "0.20.1", "stable": True}, {"version": "0.19.5", "stable": True}]), \
-             patch.object(stubs.core, "change_fabric_loader_version") as change_loader, \
-             patch("cubeon.watchdog.live_sessions", return_value=[]):
-            switch.on_click(None)
-            dialog = page._dialogs.controls[-1]
-            current = target = None
-            deadline = time.monotonic() + 2
-            while target is None and time.monotonic() < deadline:
-                buttons = {control.data: control for control in walk(dialog) if isinstance(control, ft.TextButton)}
-                current, target = buttons.get("fabric-loader-0.19.5"), buttons.get("fabric-loader-0.20.1")
-                if target is None:
-                    time.sleep(.01)
-            check("the loader catalogue identifies the installed build", current is not None and current.disabled)
-            if target is not None:
-                selection_state["running_sessions"][FABRIC_ID] = {}
-                target.on_click(None)
-                check("a running instance blocks loader changes", not change_loader.called)
-                selection_state["running_sessions"].pop(FABRIC_ID)
-                target.on_click(None)
-                deadline = time.monotonic() + 2
-                while dialog.open and time.monotonic() < deadline:
-                    time.sleep(.01)
-                check("the picker applies the selected loader to the same instance",
-                      change_loader.called and change_loader.call_args.args == (FABRIC_ID, "26.1.2", "0.20.1")
-                      and not dialog.open and not selection_state.get("switching_fabric_loader"))
+    check("instance cards omit the Fabric Loader version switcher",
+          not any(str(control.data).startswith("instance-fabric-loader-")
+                  for card in cards.values() for control in walk(card)))
     with patch.object(stubs.core, "find_installed_loader_version", find_installed_loader_version):
         selection_state["mod_loader"] = "vanilla"
         loader_control.selected_index = loader_ids.index("vanilla")
@@ -519,10 +489,8 @@ check("the closed panel shows the empty notice",
       "no instances yet" in subtree_text(panel).lower(),
       subtree_text(panel)[:160])
 
-picker_text = subtree_text(picker_btn[0]) if picker_btn else ""
-check("the Game-version button goes back to 'nothing installed'",
-      "no versions installed yet" in picker_text.lower()
-      and "26.1.2" not in picker_text, picker_text[:160])
+check("deleting the last instance clears selection and keeps the picker accessible",
+      picker_model.get_selected() is None and not picker_btn[0].disabled)
 ren = hero_btn("Rename instance")
 check("rename/delete dim out after the last instance is deleted",
       all(getattr(c, "disabled", None)
@@ -582,10 +550,8 @@ check("'folder no longer exists' is treated as success, not an error",
       not driver.errors, str(driver.errors[:3]))
 check("the vanished instance is dropped from the panel", not find_cards(),
       str(sorted(find_cards())))
-picker_text = subtree_text(picker_btn[0]) if picker_btn else ""
-check("the Game-version button no longer advertises it",
-      "26.1.2" not in picker_text and "no versions installed yet" in picker_text.lower(),
-      picker_text[:160])
+check("forgetting the vanished instance clears selection",
+      picker_model.get_selected() is None)
 check("rename/delete are disabled again",
       all(getattr(c, "disabled", None)
           for c in (hero_btn("Delete instance"), hero_btn("Rename instance"))
@@ -628,16 +594,16 @@ check("concurrent panel rebuilds never raise", not race_errors,
       str(race_errors[:2]))
 
 print("\n7. small Play windows keep controls reachable")
-body = next(c for c in every_control(page) if getattr(c, "data", None) == "play-body")
-space = next(c for c in every_control(page) if getattr(c, "data", None) == "play-art-space")
-play_size = next(c for c in every_control(page) if getattr(c, "on_size_change", None)
-                 and any(getattr(child, "data", None) == "play-body" for child in walk(c)))
-for width, height in ((738, 416), (604, 416), (850, 480)):
-    play_size.on_size_change(SimpleNamespace(width=width, height=height))
-    check(f"{width}x{height}: the Play body scrolls", body.scroll is not None)
-    check(f"{width}x{height}: no expanded spacer in the scroll viewport", not space.expand)
-play_size.on_size_change(SimpleNamespace(width=1259, height=772))
-check("Growing the window restores the full artwork layout", body.scroll is None and space.expand)
+fit_play = inspect.getclosurevars(page.on_resize).nonlocals["_fit_play"]
+home = inspect.getclosurevars(fit_play).nonlocals["play_home"]
+for width, height in ((738, 340), (604, 316), (850, 360)):
+    page.width, page.height = width, height
+    page.on_resize(None)
+    check(f"{width}x{height}: the Play body scrolls", home.body.scroll == ft.ScrollMode.AUTO)
+    check(f"{width}x{height}: no expanded spacer in the scroll viewport", not home.hero_area.expand)
+page.width, page.height = 1259, 772
+page.on_resize(None)
+check("Growing the window restores the full artwork layout", home.body.scroll is None and home.hero_area.expand)
 
 print(f"\n{passed} passed, {failed} failed")
 print("Version-management UI test: " + ("FAIL" if failed else "PASS"))

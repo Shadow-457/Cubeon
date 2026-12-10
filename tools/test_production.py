@@ -172,9 +172,16 @@ with ExitStack() as stack:
             (launch, "build_launch_command", lambda *a, **k: ["java", "--username", a[1]])):
         stack.enter_context(patch.object(target, attr, value))
     published = []
+    committed_publication = threading.Event()
+
+    def publish_username():
+        username = watchdog.effective_username("Committed")
+        published.append(username)
+        if username == "Committed":
+            committed_publication.set()
+
     stack.enter_context(patch.object(FriendsService, "reconcile_username_active",
-                                   lambda: published.append(watchdog.effective_username("Committed")),
-                                   create=True))
+                                     publish_username, create=True))
     proc1, proc2 = GameProcess(987654), GameProcess(987655)
     args = ("1.20.1", "FirstName", 1024, 800, 600, None)
     done1, done2 = threading.Event(), threading.Event()
@@ -193,7 +200,7 @@ with ExitStack() as stack:
     check(watchdog.effective_username("Committed") == "FirstName" and len(published) == 1,
           "rejected launch preserves the live session and publication")
     proc1.finish()
-    check(done1.wait(3) and published[-1] == "Committed",
+    check(done1.wait(3) and committed_publication.wait(3) and published[-1] == "Committed",
           "first matching exit publishes committed username")
     before_failure = len(published)
     with patch.object(launch.subprocess, "Popen", side_effect=OSError("spawn failed")):
@@ -214,8 +221,10 @@ with ExitStack() as stack:
               "join launch shares captured-name lifecycle")
     check(watchdog.effective_username("Committed") == "SecondName" and published[-1] == "SecondName",
           "join launch publishes the new game's captured name")
+    committed_publication.clear()
     proc2.finish()
-    check(done2.wait(3) and published[-1] == "Committed", "latest matching exit publishes committed username")
+    check(done2.wait(3) and committed_publication.wait(3) and published[-1] == "Committed",
+          "latest matching exit publishes committed username")
     proc3 = GameProcess(987656)
     done3 = threading.Event()
     with patch.object(launch.subprocess, "Popen", return_value=proc3), \

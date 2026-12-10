@@ -77,7 +77,7 @@ try:
     assert 'settings-launch' not in clicks, 'Play shortcut activated while editing Settings'
 finally:
     cell.cell_contents = original
-settings = closed_over(switch_tab, 'tabs')['settings']
+settings = closed_over(switch_tab, 'tabs')['settings'].content
 select = closed_over(settings.select_section, '_select_section') if '_select_section' in settings.select_section.__code__.co_freevars else settings.select_section
 panes = closed_over(select, 'panes')
 assert set(panes) == {'account', 'versions', 'appearance', 'customize', 'notifications', 'import', 'about'}

@@ -30,8 +30,9 @@ Nothing here decides anything: main.py owns the recovery, this module only
 describes what happened, so a bug here can never change recovery behaviour.
 Every public function is total - a crash path must not be able to raise.
 """
-import logging
 from contextlib import contextmanager
+import json
+import logging
 import os
 from pathlib import Path
 import plistlib
@@ -427,6 +428,8 @@ def driver_for_attempt(attempts) -> str:
 _RENDERING_KEYS = (
     "GDK_BACKEND", "GDK_GL", "EGL_PLATFORM", "GALLIUM_DRIVER",
     "LIBGL_ALWAYS_SOFTWARE", "LIBGL_DRM_DEVICE", "MESA_LOADER_DRIVER_OVERRIDE",
+    "FLUTTER_LINUX_RENDERER", "DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD",
+    "__GLX_VENDOR_LIBRARY_NAME", "__EGL_VENDOR_LIBRARY_FILENAMES", "__EGL_VENDOR_LIBRARY_DIRS",
 )
 USER_RENDERING_FLAG = "CUBEON_USER_RENDERING"
 
@@ -444,6 +447,56 @@ def client_environment(env, *, frozen=None, platform=None) -> dict:
             out["LD_LIBRARY_PATH"] = out["LD_LIBRARY_PATH_ORIG"]
         else:
             out.pop("LD_LIBRARY_PATH", None)
+    return out
+
+
+def _single_amd_mesa_egl(sysfs: Path, vendors: Path, local_vendors: Path) -> Path | None:
+    """Recognize a Mesa-only GPU with both standard EGL vendors installed."""
+    mesa = vendors / "50_mesa.json"
+    nvidia = vendors / "10_nvidia.json"
+    try:
+        if set(vendors.glob("*.json")) != {mesa, nvidia} or any(local_vendors.glob("*.json")):
+            return None
+        for manifest, library in ((mesa, "libEGL_mesa.so.0"), (nvidia, "libEGL_nvidia.so.0")):
+            configured = json.loads(manifest.read_text(encoding="utf-8"))["ICD"]["library_path"]
+            if configured != library:
+                return None
+
+        render_nodes = tuple((sysfs / "class" / "drm").glob("renderD*"))
+        if len(render_nodes) != 1:
+            return None
+        device = (render_nodes[0] / "device").resolve(strict=True)
+        if ((device / "vendor").read_text(encoding="ascii").strip() != "0x1002"
+                or (device / "driver").resolve(strict=True).name != "amdgpu"):
+            return None
+        display_devices = [entry.parent.resolve(strict=True)
+                           for entry in (sysfs / "bus" / "pci" / "devices").glob("*/class")
+                           if entry.read_text(encoding="ascii").startswith("0x03")]
+        if display_devices == [device]:
+            return mesa
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
+def flet_client_environment(env, *, frozen=None, platform=None) -> dict:
+    """Reduce Flet's native allocations on the validated single-AMD setup."""
+    platform = sys.platform if platform is None else platform
+    out = client_environment(env, frozen=frozen, platform=platform)
+    if (not platform.startswith("linux") or out.get(USER_RENDERING_FLAG) == "1"
+            or out.get("CUBEON_GPU_RESTARTS", "0") != "0"
+            or any(key in out for key in _RENDERING_KEYS)
+            or not (out.get("WAYLAND_DISPLAY") or out.get("DISPLAY", "").startswith(":"))):
+        return out
+
+    mesa = _single_amd_mesa_egl(Path("/sys"), Path("/usr/share/glvnd/egl_vendor.d"),
+                                Path("/etc/glvnd/egl_vendor.d"))
+    if mesa is not None:
+        out["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(mesa)
+        if ("LD_PRELOAD" not in out and "glibc.malloc." not in out.get("GLIBC_TUNABLES", "")
+                and not any(key.startswith("MALLOC_") for key in out)):
+            out.update(MALLOC_ARENA_MAX="2", MALLOC_MMAP_THRESHOLD_="65536",
+                       MALLOC_TRIM_THRESHOLD_="131072")
     return out
 
 

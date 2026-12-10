@@ -4,8 +4,10 @@
 # flet_desktop must be collected + client bundled (see build_windows.py).
 set -e
 cd "$(dirname "$0")/.."
-PUBLIC_ASSETS=$(python -c 'import importlib.util; s=importlib.util.spec_from_file_location("public_assets", "packaging/public_assets.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.make_public_assets("."))')
+PUBLIC_ASSETS="$(python packaging/runtime_assets.py --public)"
 trap 'rm -rf "$PUBLIC_ASSETS"' EXIT
+PYINSTALLER_EXCLUDE_ARGS="$(python packaging/runtime_assets.py --public --pyinstaller-excludes)"
+read -r -a PYINSTALLER_EXCLUDES <<< "$PYINSTALLER_EXCLUDE_ARGS"
 
 FLET_VERSION="$(python -c 'import flet_desktop.version; print(flet_desktop.version.version)')"
 CLIENT_TAR="$(python -c 'import flet_desktop; print(flet_desktop.get_artifact_filename())')"
@@ -17,14 +19,17 @@ if [ ! -s "$APP_DIR/$CLIENT_TAR" ]; then
 fi
 echo "+ bundled flet client: $APP_DIR/$CLIENT_TAR"
 
+WHEEL_LIBRARY="$PWD/build/linux-public/native/libcubeon-wheel.so"
+python -m cubeon.desktop_scroll "$WHEEL_LIBRARY"
+
 python -m PyInstaller --noconfirm --clean --onedir --name Cubeon \
   --add-data "$PUBLIC_ASSETS:assets" \
+  --add-data "$APP_DIR/$CLIENT_TAR:flet_desktop/app" \
+  "${PYINSTALLER_EXCLUDES[@]}" \
   --collect-data flet \
   --collect-submodules flet \
   --collect-binaries flet \
-  --collect-data flet_desktop \
   --collect-submodules flet_desktop \
-  --collect-binaries flet_desktop \
   --collect-data minecraft_launcher_lib \
   --collect-submodules minecraft_launcher_lib \
   --collect-binaries minecraft_launcher_lib \
@@ -36,6 +41,8 @@ APPDIR=dist/AppDir
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 mv dist/Cubeon/* "$APPDIR/usr/bin/"; rmdir dist/Cubeon
+mkdir -p "$APPDIR/usr/bin/_internal/native"
+cp "$WHEEL_LIBRARY" "$APPDIR/usr/bin/_internal/native/"
 cp "$PUBLIC_ASSETS/icon_256.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/cubeon-public.png"
 cp "$PUBLIC_ASSETS/icon_256.png" "$APPDIR/cubeon-public.png"
 cat > "$APPDIR/cubeon.desktop" <<'EOF'

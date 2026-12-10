@@ -159,6 +159,13 @@ for value in FUZZ:
             fire_control(c, value)
         if total_fires >= MAX_FIRES:
             break
+    with warnings.catch_warnings(record=True) as delayed:
+        warnings.simplefilter("always", RuntimeWarning)
+        gc.collect()
+    all_defects.extend(f"[value={value!r:.40}] un-awaited coroutine: {warning.message}"
+                       for warning in delayed
+                       if issubclass(warning.category, RuntimeWarning)
+                       and "never awaited" in str(warning.message))
     if total_fires >= MAX_FIRES:
         observations.append(f"hit MAX_FIRES={MAX_FIRES} - stopped early")
         break
@@ -213,7 +220,7 @@ def fresh_build():
 def select_instance(pg, version):
     # Play's Dropdown is retained as picker state, outside the mounted tree.
     # Select the installed card through the same panel a user opens.
-    buttons = clickable_with_subtext(pg, "pick a minecraft version")
+    buttons = find(pg, lambda c: getattr(c, "data", None) == "play-switch-instance")
     if not buttons:
         return False
     fire_control(buttons[0], "__directed_picker_open__")

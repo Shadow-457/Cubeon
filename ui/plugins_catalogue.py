@@ -542,8 +542,7 @@ def build_plugins_catalogue(page, active_version, *, section_label,
     plugins_installed_pane = ft.Column([
         ft.Row([ft.Container(section_label('Installed'), expand=True), installed_plugins_count], height=32),
         installed_plugins_list, ft.Container(height=40)], spacing=8, expand=True, visible=False)
-    view_port, browse_host, installed_host, select_view = catalogue_views(
-        page, plugins_browse_pane, plugins_installed_pane)
+    view_port, _, _, select_view = catalogue_views(plugins_browse_pane, plugins_installed_pane, fill=SURFACE)
     # Match Mods: retain both queries in one compact toolbar above the viewport.
     browse_search_host = ft.Container(plugin_search_field, expand=True)
     installed_search_host = ft.Container(installed_filter, expand=True, visible=False, disabled=True)

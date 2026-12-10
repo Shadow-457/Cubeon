@@ -376,6 +376,102 @@ class ManagementUI(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertFalse(row.disabled)
 
+    def test_mod_enable_disable_and_delete_bypass_the_automatic_check_cooldown(self):
+        view = self.refresh.__self__
+        item = {'filename': 'dependency.jar', 'display_name': 'Dependency', 'size_kb': 1, 'enabled': True}
+        self.core.list_mods = lambda *a, **k: [dict(m) for m in self.items]
+        self.items[:] = [item]
+        self.refresh()
+        view.active_view['value'] = 'installed'
+        target = view._installed_target()
+        row = view.mods_list_view.controls[0]
+        scanned = []
+
+        def toggle(*args, **kwargs):
+            item['enabled'] = not item['enabled']
+            item['filename'] = 'dependency.jar' if item['enabled'] else 'dependency.jar.disabled'
+
+        def scan(current):
+            scanned.append((current, tuple(m['filename'] for m in self.items)))
+            return {'unfixed': [] if self.items and item['enabled'] else [
+                {'detail': 'Example Mod requires Dependency'}], 'elapsed': .001}
+
+        with patch.object(self.core, 'toggle_mod', side_effect=toggle), \
+                patch.object(self.core, 'delete_mod', side_effect=lambda *a, **k: self.items.clear()), \
+                patch.object(ui_mods, 'check_content', side_effect=scan) as check, \
+                patch.object(ui_mods, 'show_content_issues') as show:
+            view.auto_check()
+            QueuedThread.jobs.pop(0)()
+            for expected in ('dependency.jar.disabled', 'dependency.jar'):
+                switch = row.content.controls[2]
+                switch.on_change(None)
+                previous_checks = check.call_count
+                self.assertEqual(len(QueuedThread.jobs), 1)
+                QueuedThread.jobs.pop(0)()
+                self.assertEqual(check.call_count, previous_checks)
+                self.assertFalse(switch.disabled)
+                self.assertEqual(len(QueuedThread.jobs), 1)
+                QueuedThread.jobs.pop(0)()
+                self.assertEqual(scanned[-1], (target, (expected,)))
+                self.assertEqual(bool(view.repair_details.value), expected.endswith('.disabled'))
+                self.assertIsNone(self.state.get('fixing_mods'))
+
+            with patch.object(self.core, 'toggle_mod', side_effect=OSError('locked JAR')):
+                row.content.controls[2].on_change(None)
+                QueuedThread.jobs.pop(0)()
+            self.assertFalse(QueuedThread.jobs)
+            self.assertIn('locked JAR', view.installed_status.value)
+            row.content.controls[-1].on_click(None)
+            QueuedThread.jobs.pop(0)()
+            QueuedThread.jobs.pop(0)()
+            self.assertEqual(scanned, [(target, ('dependency.jar',)), (target, ('dependency.jar.disabled',)),
+                                       (target, ('dependency.jar',)), (target, ())])
+            self.assertIn('Example Mod requires Dependency', view.repair_details.value)
+            show.assert_not_called()
+
+    def test_rapid_mod_edits_queue_a_fresh_scan_and_keep_results_on_their_instance(self):
+        view = self.refresh.__self__
+        self.items = [
+            {'filename': name, 'display_name': name, 'size_kb': 1, 'enabled': True}
+            for name in ('first.jar', 'second.jar')
+        ]
+        self.core.list_mods = lambda *a, **k: [dict(m) for m in self.items] if k['version_id'] == 'instance-A' else []
+        self.refresh()
+        view.active_view['value'] = 'installed'
+        target = view._installed_target()
+        first, second = view.mods_list_view.controls[:2]
+        stale = {'unfixed': [{'detail': 'Superseded scan'}]}
+        fresh = {'unfixed': [{'detail': 'Current result for A'}]}
+        with patch.object(self.core, 'toggle_mod'), patch.object(self.core, 'delete_mod'), \
+                patch.object(ui_mods, 'check_content', side_effect=[stale, fresh]) as check, \
+                patch.object(ui_mods, 'show_content_issues') as show:
+            view.auto_check()
+            first.content.controls[2].on_change(None)
+            second.content.controls[-1].on_click(None)
+            self.assertEqual(len(QueuedThread.jobs), 3)
+            QueuedThread.jobs.pop(1)()
+            QueuedThread.jobs.pop(1)()
+            self.assertEqual(len(QueuedThread.jobs), 1)
+            QueuedThread.jobs.pop(0)()
+            self.assertEqual(len(QueuedThread.jobs), 1)
+            self.assertNotIn('Superseded scan', view.repair_details.value)
+            self.dropdown.value = 'instance-B'
+            view._set_repair_status('Instance B status')
+            self.state['active_tab'] = 'play'
+            with patch.object(thread_safe_ui, 'refresh') as repaint:
+                QueuedThread.jobs.pop(0)()
+                repaint.assert_not_called()
+            self.assertEqual(view.repair_status.value, 'Instance B status')
+            self.assertEqual(view.repair_details.value, '')
+            self.assertEqual([call.args for call in check.call_args_list], [(target,), (target,)])
+            show.assert_not_called()
+            self.dropdown.value = 'instance-A'
+            self.state['active_tab'] = 'mods'
+            self.refresh(background=True, navigation=True)
+            self.assertFalse(view.check_repair_btn.disabled)
+            self.assertEqual(view.repair_details.value, 'Current result for A')
+            self.assertFalse(QueuedThread.jobs)
+
     def test_content_toggle_refresh_preserves_row_and_art(self):
         row = self.row()
         icon = row.content.controls[0]
@@ -619,8 +715,12 @@ class ManagementUI(unittest.TestCase):
         search = env(self.fns['_sync_view_hosts'])
         self.assertIs(search['installed_search_host'].content,
                       self.scope['installed_filter_field'])
-        self.assertEqual(panes['installed_pane'].controls[0].height,
-                         panes['browse_pane'].controls[1].height)
+        self.assertIs(panes['installed_pane'].controls[0], installed)
+        self.assertIs(panes['browse_pane'].controls[0], browse)
+        search_port = self.refresh.__self__.search_port
+        self.assertEqual(search_port.controls,
+                         [search['browse_search_host'], search['installed_search_host']])
+        self.assertEqual(search_port.height, 36)
         footer = panes['installed_pane'].controls[-1]
         children = tuple(panes['installed_pane'].controls)
         self.fns['_set_installed_status']('Long action feedback ' * 40)
@@ -632,6 +732,7 @@ class ManagementUI(unittest.TestCase):
     def test_pack_check_status_defers_compatibility_to_loader_without_issue_dialog(self):
         view = self.refresh.__self__
         self.active['type'] = 'mod'
+        view.active_view['value'] = 'installed'
         QueuedThread.jobs.clear()
         report = dict(checked=2, fixed=[], unfixed=[], loader_managed=True, elapsed=0.001)
         with patch.object(ui_mods, 'check_content', return_value=report), \
@@ -729,26 +830,35 @@ class ManagementUI(unittest.TestCase):
             self.assertIs(icon.content, previous)
             self.assertEqual(icon.content.src, 'retired')
 
-    def test_view_fade_keeps_hosts_and_ignores_superseded_reveals(self):
-        import asyncio
-        callbacks = []
-        self.page.run_task = lambda fn: callbacks.append(fn)
+    def test_view_fade_keeps_hosts_and_retires_previous_shade(self):
         self.fns['on_view_change']('installed')
         hosts = env(env(self.fns['_sync_view_hosts'])['select_view'])
         installed = hosts['installed_host']
         browse = hosts['browse_host']
+        fades = hosts['fades']
         self.assertTrue(installed.visible)
         self.assertTrue(browse.visible)
         self.assertTrue(browse.ignore_interactions)
         self.assertEqual(installed.opacity, 1)
+        self.assertEqual(installed.animate_offset.duration, 180)
+        self.assertTrue(installed.offset.transform_hit_tests)
+        self.assertGreater(browse.offset.y, 0)
         self.assertEqual(installed.animate_opacity.duration, 180)
+        self.assertEqual(browse.animate_opacity.duration, 0)
+        self.assertEqual(fades['installed'].control.animate_opacity.duration, 180)
+        self.assertTrue(fades['installed'].shade.ignore_interactions)
+        self.assertTrue(fades['installed'].shade.visible)
+        self.assertEqual(fades['installed'].control.opacity, 0)
         self.fns['on_view_change']('browse')
-        asyncio.run(callbacks[0]())
         self.assertEqual(browse.opacity, 1)
+        self.assertEqual(browse.animate_opacity.duration, 180)
+        self.assertEqual(installed.animate_opacity.duration, 0)
         self.assertFalse(browse.disabled)
-        asyncio.run(callbacks[1]())
-        self.assertEqual(browse.opacity, 1)
         self.assertTrue(installed.disabled)
+        self.assertGreater(installed.offset.y, 0)
+        self.assertEqual(browse.offset.y, 0)
+        self.assertFalse(fades['installed'].shade.visible)
+        self.assertTrue(fades['browse'].shade.visible)
         self.assertIs(hosts['installed_host'], installed)
 
     def test_background_refresh_does_not_revert_a_pending_toggle(self):

@@ -60,7 +60,7 @@ DEFAULT_SKIN_PREVIEW_SRC = "skins/steve-preview.png"
 # Ultra-low-res thumbnails: minimal renders, tiny files, minimal decoded bitmaps.
 COSMETIC_THUMB_SIZE = (24, 24)
 SKIN_THUMB_SCALE = 1
-CAPE_THUMB_SCALE = 1
+CAPE_THUMB_SCALE = 6
 THUMB_CACHE_WIDTH = 32           # max decode width Flutter keeps per tile
 
 TILE_FILL = ft.Colors.with_opacity(0.6, ft.Colors.BLACK)
@@ -933,11 +933,12 @@ class CapePane(LibraryPane):
     fixed_keys = ("__hidden__", None)
     target_yaw = 180
     upload_label = "Upload cape"
-    picker_title = "Choose a cape image or GIF"
-    extensions = ("png", "jpg", "jpeg", "webp", "gif", "bmp")
+    picker_title = "Choose a cape image"
+    extensions = ("png", "apng", "jpg", "jpeg", "webp", "gif", "bmp")
 
     def tooltip(self):
-        return ("Upload an image or animated GIF up to 8 MB.\n"
+        return ("Upload an image, GIF, APNG, or animated WebP up to 8 MB.\n"
+                "Cape sheets keep their resolution up to 1024×512.\n"
                 "Your custom cape replaces the shared Cubeon cape in-game; "
                 "friends still see the shared one on you for now.")
 
@@ -969,11 +970,16 @@ class CapePane(LibraryPane):
 
     def make_entry_card(self, entry):
         fn = entry["filename"]
-        animated = entry.get("animated")
-        sub = (("Built-in · Animated" if animated else "Built-in") if entry.get("builtin")
-               else "Animated GIF" if animated else "")
+        labels = []
+        if entry.get("builtin"):
+            labels.append("Built-in")
+        width = entry.get("width")
+        if type(width) is int and width > 64:
+            labels.append(f"{width}×{width // 2}")
+        if entry.get("animated"):
+            labels.append("Animated")
         return Card(
-            self.ctx.tokens, label=entry["name"], sublabel=sub,
+            self.ctx.tokens, label=entry["name"], sublabel=" · ".join(labels),
             active=self.is_selected(fn),
             on_use=lambda e, f=fn: self.activate(f),
             on_delete=None if entry.get("builtin") else (lambda e, f=fn: self.delete(f)),
@@ -1579,6 +1585,7 @@ class Wardrobe:
                  file_picker, cape_file_picker, assets_dir, measure_viewport):
         appearance = AppearancePreview(cfg, assets_dir, page=page)
         self.ctx = ctx = Context(page, cfg, tokens, appearance, mc_version, mc_loader)
+        self._instance = (mc_version, mc_loader, bool(cfg.get("client_mod_enabled", True)))
         self.active_id = "skin"
         ctx.worker = ThumbnailWorker(ctx.geometry, ctx.thumbs, lambda: self.active_id)
         ctx.geometry.on_window_change = ctx.worker.flush
@@ -1618,6 +1625,28 @@ class Wardrobe:
 
         appearance.refresh()
 
+    def set_instance(self, version, loader):
+        ctx = self.ctx
+        instance = (version, loader, bool(ctx.cfg.get("client_mod_enabled", True)))
+        with tree_lock():
+            if instance == self._instance:
+                return
+            self._instance = instance
+            ctx.mc_version, ctx.mc_loader = version, loader
+        skin = self.panes["skin"]
+        skin_tip = hover_hint(skin.tooltip())
+        with tree_lock():
+            if instance != self._instance:
+                return
+            skin.upload_button.tooltip = skin.upload_button.cubeon_keyboard_button.tooltip = skin_tip
+            for slot in self.SLOTS:
+                pane = self.panes[slot]
+                hint = hover_hint("Remove the equipped item\n\n" + pane._tip())
+                pane.remove.tooltip = pane.remove.cubeon_keyboard_button.tooltip = hint
+            active = self.panes[self.active_id]
+        if isinstance(active, (SkinPane, CosmeticPane)):
+            ui_refresh(active.header_action)
+
     def switch(self, pid):
         ft.context.disable_auto_update()
         with tree_lock():
@@ -1631,18 +1660,20 @@ class Wardrobe:
         # Paint the retained shell before any catalogue read or card build.
         ui_refresh(self.header.view)
         ui_refresh(self.holder)
-        if pane.target_yaw is not None:
+        if pane.target_yaw is not None and pane.target_yaw != self.ctx.appearance.yaw:
             self.ctx.appearance.turn(pane.target_yaw - self.ctx.appearance.yaw)
         self.queue.request(pid)
 
     def _prepare(self, pid, generation):
-        changed = self.panes[pid].load()
+        pane = self.panes[pid]
+        changed = pane.load()
         with tree_lock():
             current = self.queue.is_current(generation) and self.active_id == pid
         if current:
             if changed is not False:
-                ui_refresh(self.panes[pid].view)
-            ui_refresh(self.header.view)   # action enabled-state may have changed
+                ui_refresh(pane.view)
+                if pane.header_action is not None:
+                    ui_refresh(pane.header_action)
             self.ctx.worker.flush()
 
     def _refresh_downloaded_slot(self, slot):

@@ -34,7 +34,7 @@ async def main(page):
         return driver
     driver=await asyncio.to_thread(build_driver)
     switch=inspect.getclosurevars(driver.tabs()['settings'].on_click).nonlocals['switch_tab']
-    settings=inspect.getclosurevars(switch).nonlocals['tabs']['settings']
+    settings=inspect.getclosurevars(switch).nonlocals['tabs']['settings'].content
     page.add(settings)
     thread_safe_ui.install(page);thread_safe_ui.mark_mounted(page)
     OUT.mkdir(parents=True,exist_ok=True)

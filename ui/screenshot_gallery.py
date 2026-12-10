@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 import threading
 
 import flet as ft
@@ -14,51 +16,62 @@ from cubeon import thread_safe_ui
 from cubeon.background_refresh import BackgroundRefresh
 from cubeon.theme import (
     hover_hint,
-    ACCENT, ACCENT_TINT, CARD_BORDER, CARD_FILL, DANGER,
-    FONT_MONO, RADIUS, ROW_HOVER, SURFACE, SURFACE_MAX,
-    TEXT, TEXT_DIM, TEXT_FAINT, attach_hover,
+    BG, BORDER, DANGER, FONT_BODY,
+    RADIUS, ROW_HOVER, SURFACE_HI, SURFACE_MAX, TEXT, TEXT_DIM, TEXT_FAINT,
+    keyboard_target,
 )
 
-# A full screenshot decode is the expensive step (~100-200 ms for a
-# 1920x1080 PNG). The first Images-pane open with N screenshots used to
-# fire N concurrent decodes - saturating the CPU and flooding the loop
-# with repaints as each one landed. Renders are now disk-cached
-# (cubeon/screenshot_gallery.py), and the cache MISSES above stay bounded:
-# at most this many decoding threads run at once.
+# A cache miss can decode an entire screenshot. Cap concurrent renders
+# across the preview and thumbnail workers.
 _DECODE_POOL = threading.Semaphore(3)
+_CAPTURE_NAME = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2})\.(\d{2})\.\d{2}")
+_THUMB_WIDTH, _THUMB_HEIGHT, _THUMB_GAP = 211, 64, 4
+_THUMB_OVERSCAN = 320
+_PLACEHOLDER = "icon.svg"
 
 
 def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Control, callable]:
     """Build the full-canvas screenshots tab and return its refresh callback."""
-    state = {"items": [], "selected": None, "generation": 0,
-             "thumb_generation": 0, "scanned": False}
+    state = {"items": [], "selected": None, "scanned": False, "copying": False}
     thumb_refs = {}
+    thumb_window = {}
+    attempted_thumbs = set()
+    thumb_offset = thumb_extent = 0.0
+    loading_thumbs = False
 
     selected_image = preview_image(
-        src="icon.svg", width=620, height=430, fit=ft.BoxFit.CONTAIN,
-        visible=False,
+        src=_PLACEHOLDER, width=620, height=430, fit=ft.BoxFit.CONTAIN,
+        visible=False, gapless_playback=True, filter_quality=ft.FilterQuality.MEDIUM,
     )
     selected_image.width = selected_image.height = None
+    placeholder_title = ft.Text("Loading screenshots…", size=17, color=TEXT,
+                               font_family=FONT_BODY, weight=ft.FontWeight.W_600)
+    placeholder_help = ft.Text("Press F2 in Minecraft to take a screenshot.",
+                              size=13, color=TEXT_DIM, visible=False,
+                              text_align=ft.TextAlign.CENTER)
     selected_empty = ft.Column(
         [
-            ft.Icon(ft.Icons.IMAGE_OUTLINED, size=32, color=TEXT_FAINT),
-            ft.Text("Select a screenshot", size=14, color=TEXT_DIM),
-            ft.Text("Your Minecraft captures appear here", size=11,
-                    color=TEXT_FAINT),
-        ], spacing=8, tight=True,
+            ft.Icon(ft.Icons.PHOTO_LIBRARY_OUTLINED, size=28, color=TEXT_FAINT),
+            placeholder_title, placeholder_help,
+        ], spacing=10, tight=True,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
     )
-    selected_name = ft.Text("No screenshot selected", size=13, color=TEXT,
+    selected_name = ft.Text("", size=13, color=TEXT,
                             weight=ft.FontWeight.W_600, max_lines=1,
                             overflow=ft.TextOverflow.ELLIPSIS)
     selected_meta = ft.Text("", size=11, color=TEXT_DIM, max_lines=1,
                             overflow=ft.TextOverflow.ELLIPSIS)
-    status = ft.Text("", size=11, color=TEXT_DIM, expand=True,
+    status = ft.Text("", size=12, color=TEXT_DIM, visible=False,
                      max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    capture_count = ft.Text("0 captures", size=11, color=TEXT_DIM,
-                            font_family=FONT_MONO)
-    thumb_column = ft.ListView(spacing=6, scroll=ft.ScrollMode.AUTO, expand=True,
-                              cache_extent=320)
+    capture_count = ft.Text("", size=12, color=TEXT_DIM)
+    thumb_column = ft.ListView(spacing=_THUMB_GAP, scroll=ft.ScrollMode.AUTO,
+                               expand=True, padding=0, cache_extent=_THUMB_OVERSCAN,
+                               scroll_interval=60, size_change_interval=60)
+
+    def _status(message=""):
+        status.value = message
+        status.visible = bool(message)
+        thread_safe_ui.refresh(status)
 
     async def _copy_file_to_clipboard(filename):
         from flet.controls.services.clipboard import Clipboard
@@ -68,70 +81,72 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
             raise RuntimeError("the desktop clipboard rejected the screenshot")
 
     def _copy_selected(e=None):
+        ft.context.disable_auto_update()
         filename = state.get("selected")
-        if not filename:
+        if not filename or state["copying"]:
             return
+        state["copying"] = True
         copy_button.disabled = True
-        status.value = "Copying screenshot…"
         thread_safe_ui.refresh(copy_button)
-        thread_safe_ui.refresh(status)
 
         async def _copy():
             try:
                 await _copy_file_to_clipboard(filename)
-                status.value = "Screenshot copied to clipboard."
+                dialogs.show_snack(page, "Screenshot copied to clipboard")
             except Exception as ex:
-                status.value = f"Couldn't copy screenshot: {ex}"
+                dialogs.show_snack(page, f"Couldn't copy screenshot: {ex}")
             finally:
-                copy_button.disabled = False
-                thread_safe_ui.refresh(copy_button)
-                thread_safe_ui.refresh(status)
+                with thread_safe_ui.TREE_LOCK:
+                    state["copying"] = False
+                    copy_button.disabled = state["selected"] is None
+                    thread_safe_ui.refresh(copy_button)
 
         try:
             page.run_task(_copy)
         except Exception as ex:
-            copy_button.disabled = False
-            status.value = f"Couldn't copy screenshot: {ex}"
-            thread_safe_ui.refresh(copy_button)
-            thread_safe_ui.refresh(status)
+            with thread_safe_ui.TREE_LOCK:
+                state["copying"] = False
+                copy_button.disabled = state["selected"] is None
+                thread_safe_ui.refresh(copy_button)
+            dialogs.show_snack(page, f"Couldn't copy screenshot: {ex}")
 
     copy_button = ft.TextButton(
         "Copy",
         icon=ft.Icons.CONTENT_COPY_ROUNDED,
-        icon_color=ACCENT,
+        icon_color=TEXT_DIM,
         tooltip=hover_hint("Copy the selected screenshot"),
         disabled=True,
-        width=104, height=34,
+        height=36,
         style=ft.ButtonStyle(color=TEXT_DIM,
-                            shape=ft.RoundedRectangleBorder(radius=RADIUS),
-                            side=ft.BorderSide(1, CARD_BORDER)),
+                            shape=ft.RoundedRectangleBorder(radius=RADIUS)),
         on_click=_copy_selected,
         data="screenshot-copy",
     )
 
-    def _paint_selected_image(filename, generation):
-        try:
-            with _DECODE_POOL:
-                encoded = store.image_base64(filename)
-        except Exception as ex:
-            with thread_safe_ui.TREE_LOCK:
-                if generation != state["generation"]:
-                    return
-                status.value = f"Couldn't preview screenshot: {ex}"
-                thread_safe_ui.refresh(status)
-            return
-        with thread_safe_ui.TREE_LOCK:
-            if generation != state["generation"]:
-                return
-            selected_image.src = encoded
-            selected_image.visible = True
-            selected_empty.visible = False
-            status.value = "Preview ready."
-            thread_safe_ui.refresh(selected_image)
-            thread_safe_ui.refresh(selected_empty)
-            thread_safe_ui.refresh(status)
+    def _load_preview(filename):
+        with _DECODE_POOL:
+            return store.image_bytes(filename)
+
+    def _paint_preview(encoded):
+        selected_image.src = encoded
+        selected_image.visible = True
+        selected_image.opacity = 1
+        selected_empty.visible = False
+        thread_safe_ui.refresh(preview_canvas)
+
+    def _preview_failed(_error):
+        selected_image.src = _PLACEHOLDER
+        selected_image.visible = False
+        placeholder_title.value = "Couldn't open this screenshot"
+        placeholder_help.visible = False
+        selected_empty.visible = True
+        thread_safe_ui.refresh(preview_canvas)
+
+    previews = BackgroundRefresh(_load_preview, _paint_preview, failed=_preview_failed,
+                                 name="cubeon-screenshot-preview")
 
     def _select(item):
+        ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
             _select_locked(item)
 
@@ -141,8 +156,6 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
         if previous == filename:
             return
         state["selected"] = filename
-        state["generation"] += 1
-        generation = state["generation"]
         selected_name.value = item["name"]
         selected_name.tooltip = hover_hint(item["name"])
         selected_meta.value = (
@@ -150,146 +163,208 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
             f"{item['bytes'] / 1024:.0f} KB"
         )
         selected_meta.tooltip = hover_hint(selected_meta.value)
-        status.value = "Loading preview…"
-        selected_image.visible = False
-        selected_empty.visible = True
-        copy_button.disabled = False
+        placeholder_title.value = "Loading preview…"
+        placeholder_help.visible = False
+        selected_empty.visible = not selected_image.visible
+        selected_image.opacity = .55 if selected_image.visible else 1
+        copy_button.disabled = state["copying"]
+        delete_button.disabled = False
         for name, selected in ((previous, False), (filename, True)):
             ref = thumb_refs.get(name) if name else None
             if ref is None:
                 continue
             card = ref[0]
-            card.border = ft.border.Border.all(
-                1, ACCENT if selected else CARD_BORDER)
-            card.bgcolor = ACCENT_TINT if selected else CARD_FILL
+            card.bgcolor = SURFACE_MAX if selected else None
             thread_safe_ui.refresh(card)
-        thread_safe_ui.refresh(selected_name)
-        thread_safe_ui.refresh(selected_meta)
-        thread_safe_ui.refresh(status)
-        thread_safe_ui.refresh(copy_button)
-        threading.Thread(target=_paint_selected_image,
-                         args=(filename, generation), daemon=True,
-                         name="cubeon-screenshot-preview").start()
-
-    def _load_thumb(filename, image, loading, generation):
+        thread_safe_ui.refresh(preview_canvas)
+        thread_safe_ui.refresh(preview_caption)
         try:
-            with _DECODE_POOL:
-                encoded = store.image_base64(filename, max_size=(180, 112))
-        except Exception:
-            return
+            previews.request(filename)
+        except RuntimeError as error:
+            _preview_failed(error)
+
+    def _load_thumbnails():
+        nonlocal loading_thumbs
+        while True:
+            with thread_safe_ui.TREE_LOCK:
+                job = next(((name, ref) for name, ref in thumb_window.items()
+                            if name not in attempted_thumbs), None)
+                if job is None:
+                    loading_thumbs = False
+                    return
+                filename, ref = job
+                attempted_thumbs.add(filename)
+            try:
+                with _DECODE_POOL:
+                    encoded = store.image_bytes(filename, max_size=(180, 112))
+            except Exception:
+                continue
+            with thread_safe_ui.TREE_LOCK:
+                if thumb_window.get(filename) is ref:
+                    attempted_thumbs.add(filename)
+                    card, image, loading, _ = ref
+                    image.src = encoded
+                    image.visible = True
+                    loading.visible = False
+                    thread_safe_ui.refresh(card)
+
+    def _update_thumb_window():
+        """Keep artwork for the measured viewport and the first screen."""
+        nonlocal thumb_window, loading_thumbs
+        window = {}
+        items = state["items"]
+        if thumb_extent > 0 and items:
+            stride = (_THUMB_WIDTH if thumb_column.horizontal else _THUMB_HEIGHT) + _THUMB_GAP
+            max_offset = max(0, len(items) * stride - _THUMB_GAP - thumb_extent)
+            offset = min(max(0, thumb_offset), max_offset)
+            first = int(offset // stride)
+            start = max(0, int((offset - _THUMB_OVERSCAN) // stride))
+            stop = math.ceil((offset + thumb_extent + _THUMB_OVERSCAN) / stride)
+            # Flutter rebuilds the list at offset zero when the tab is shown again.
+            first_screen = min(start, math.ceil(thumb_extent / stride))
+            # Prioritize the visible rows when a fast scroll jumps to an uncached area.
+            for item in items[first:stop] + items[start:first] + items[:first_screen]:
+                filename = item["filename"]
+                window[filename] = thumb_refs[filename]
+
+        for name, ref in thumb_window.items():
+            if window.get(name) is ref:
+                continue
+            attempted_thumbs.discard(name)
+            card, image, loading, _ = ref
+            if thumb_refs.get(name) is ref and image.visible:
+                image.src = _PLACEHOLDER
+                image.visible = False
+                loading.visible = True
+                thread_safe_ui.refresh(card)
+        thumb_window = window
+        if not loading_thumbs and thumb_window.keys() - attempted_thumbs:
+            loading_thumbs = True
+            try:
+                threading.Thread(target=_load_thumbnails, daemon=True,
+                                 name="cubeon-screenshot-thumbnails").start()
+            except RuntimeError:
+                loading_thumbs = False
+
+    def _thumb_resized(event):
+        nonlocal thumb_extent
+        ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
-            if generation != state["thumb_generation"]:
-                return
-            image.src = encoded
-            image.visible = True
-            loading.visible = False
-            thread_safe_ui.refresh(image)
-            thread_safe_ui.refresh(loading)
+            extent = event.width if thumb_column.horizontal else event.height
+            if extent and math.isfinite(extent) and extent > 0:
+                thumb_extent = extent
+                _update_thumb_window()
+
+    def _thumb_scrolled(event):
+        nonlocal thumb_offset
+        ft.context.disable_auto_update()
+        with thread_safe_ui.TREE_LOCK:
+            if math.isfinite(event.pixels) and event.pixels != thumb_offset:
+                thumb_offset = event.pixels
+                _update_thumb_window()
+
+    thumb_column.on_size_change = _thumb_resized
+    thumb_column.on_scroll = _thumb_scrolled
 
     def _render_list(items):
+        old_items = {item["filename"]: item for item in state["items"]}
         state["items"] = items
-        state["generation"] += 1
-        state["thumb_generation"] += 1
-        thumb_generation = state["thumb_generation"]
+        old_thumbs = dict(thumb_refs)
         thumb_refs.clear()
         thumb_column.controls.clear()
         if not items:
-            thumb_column.controls.append(ft.Container(
-                content=ft.Column([
-                    ft.Icon(ft.Icons.SCREENSHOT_MONITOR_OUTLINED, size=28,
-                            color=TEXT_FAINT),
-                    ft.Text("No screenshots yet", size=12, color=TEXT_DIM),
-                    ft.Text("Press F2 in Minecraft to capture one.", size=10,
-                            color=TEXT_FAINT, text_align=ft.TextAlign.CENTER),
-                ], spacing=8, tight=True,
-                   horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-                padding=16, alignment=ft.Alignment.CENTER,
-            ))
+            previews.invalidate()
             state["selected"] = None
+            selected_image.src = _PLACEHOLDER
             selected_image.visible = False
             selected_empty.visible = True
-            selected_name.value = "No screenshot selected"
-            selected_meta.value = ""
-            copy_button.disabled = True
-            capture_count.value = "0 captures"
-            thread_safe_ui.refresh(thumb_column)
-            thread_safe_ui.refresh(selected_image)
-            thread_safe_ui.refresh(selected_empty)
-            thread_safe_ui.refresh(selected_name)
-            thread_safe_ui.refresh(selected_meta)
-            thread_safe_ui.refresh(copy_button)
-            thread_safe_ui.refresh(capture_count)
+            placeholder_title.value = "No screenshots yet"
+            placeholder_help.visible = True
+            copy_button.disabled = delete_button.disabled = True
+            thumbnails.visible = preview_caption.visible = False
+            _update_thumb_window()
+            thread_safe_ui.refresh(gallery_body)
             return
 
+        thumbnails.visible = preview_caption.visible = True
         for item in items:
             filename = item["filename"]
-            image = preview_image(src="icon.svg", width=84, height=52,
-                             fit=ft.BoxFit.CONTAIN, visible=False)
-            loading = ft.ProgressRing(width=18, height=18, stroke_width=2,
-                                      color=ACCENT)
-            card = attach_hover(ft.Container(
+            if old_items.get(filename) == item and filename in old_thumbs:
+                ref = thumb_refs[filename] = old_thumbs[filename]
+                thumb_column.controls.append(ref[3])
+                continue
+            image = preview_image(src=_PLACEHOLDER, width=88, height=52,
+                                  fit=ft.BoxFit.COVER, visible=False)
+            loading = ft.Icon(ft.Icons.IMAGE_OUTLINED, size=16, color=TEXT_FAINT)
+            capture_name = _CAPTURE_NAME.fullmatch(item["name"])
+            if capture_name:
+                date, hour, minute = capture_name.groups()
+                name = f"{hour}:{minute}"
+            else:
+                name, date = item["name"], item["date"].split("  ", 1)[0]
+            card = ft.Container(
                 content=ft.Row([
                     ft.Container(
                         content=ft.Stack([image, loading],
                                          alignment=ft.Alignment.CENTER),
-                        width=84, height=52, bgcolor=SURFACE_MAX,
+                        width=88, height=52, bgcolor=SURFACE_HI,
                         border_radius=6, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                         alignment=ft.Alignment.CENTER,
                     ),
                     ft.Column([
-                        ft.Text(item["name"], size=11.5, color=TEXT,
+                        ft.Text(name, size=12, color=TEXT,
                                 weight=ft.FontWeight.W_600, max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS),
-                        ft.Text(item["date"], size=10, color=TEXT_DIM,
+                        ft.Text(date, size=11, color=TEXT_DIM,
                                 max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                     ], spacing=3, expand=True, alignment=ft.MainAxisAlignment.CENTER),
-                ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                width=224, height=68, padding=8, bgcolor=CARD_FILL,
-                border=ft.border.Border.all(1, CARD_BORDER),
+                ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                width=_THUMB_WIDTH, height=_THUMB_HEIGHT, padding=6,
+                bgcolor=SURFACE_MAX if filename == state["selected"] else None,
                 border_radius=RADIUS, ink=False,
                 tooltip=hover_hint(item['name']),
                 on_click=lambda e, data=item: _select(data),
-            ), CARD_FILL, ROW_HOVER)
-            thumb_refs[filename] = (card, image, loading)
-            thumb_column.controls.append(card)
+            )
+
+            def hover(event, card=card, filename=filename):
+                ft.context.disable_auto_update()
+                with thread_safe_ui.TREE_LOCK:
+                    card.bgcolor = (SURFACE_MAX if state["selected"] == filename else
+                                    ROW_HOVER if str(event.data).lower() == "true" else None)
+                    thread_safe_ui.refresh(card)
+
+            card.on_hover = hover
+            target = keyboard_target(card, item["name"])
+            thumb_refs[filename] = (card, image, loading, target)
+            thumb_column.controls.append(target)
 
         selected = next((item for item in items
                          if item["filename"] == state.get("selected")), None)
-        _select(selected or items[0])
-        thread_safe_ui.refresh(thumb_column)
-        for item in items:
-            refs = thumb_refs[item["filename"]]
-            threading.Thread(target=_load_thumb,
-                             args=(item["filename"], refs[1], refs[2], thumb_generation),
-                             daemon=True,
-                             name="cubeon-screenshot-thumb").start()
+        if selected is not None and selected != old_items.get(selected["filename"]):
+            state["selected"] = None
+        _select_locked(selected or items[0])
+        _update_thumb_window()
+        thread_safe_ui.refresh(gallery_body)
 
     def _apply_scan(items):
-        # Returning to the gallery keeps its selection and decoded artwork
+        # Returning to the gallery keeps its selection and retained controls
         # when the inventory is unchanged.
         if not state["scanned"] or items != state["items"]:
             _render_list(items)
             state["scanned"] = True
-        capture_count.value = (f"{len(items)} capture"
-                               + ("s" if len(items) != 1 else ""))
-        status.value = (f"{len(state['items'])} screenshot"
-                        + ("s" if len(state["items"]) != 1 else "")
-                        + " found")
+        capture_count.value = (f"{len(items)} screenshot"
+                               + ("s" if len(items) != 1 else "")) if items else ""
         thread_safe_ui.refresh(capture_count)
-        thread_safe_ui.refresh(status)
+        _status()
 
-    def _scan_failed(error):
-        status.value = f"Couldn't scan screenshots: {error}"
-        thread_safe_ui.refresh(status)
+    def _scan_failed(_error):
+        _status("Couldn't scan screenshots. Try Refresh.")
 
     scans = BackgroundRefresh(lambda: store.list_screenshots(), _apply_scan,
                               name="cubeon-screenshot-scan", failed=_scan_failed)
 
     def _refresh(e=None):
         ft.context.disable_auto_update()
-        with thread_safe_ui.TREE_LOCK:
-            status.value = "Scanning screenshots…"
-            thread_safe_ui.refresh(status)
         try:
             scans.request()
         except Exception as error:
@@ -297,6 +372,7 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
                 _scan_failed(error)
 
     def _delete_selected(e=None):
+        ft.context.disable_auto_update()
         filename = state.get("selected")
         if not filename:
             return
@@ -316,9 +392,7 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
                 dialogs.close_dialog(page, confirm)
                 _refresh()
             except Exception as ex:
-                with thread_safe_ui.TREE_LOCK:
-                    status.value = f"Couldn't delete screenshot: {ex}"
-                    thread_safe_ui.refresh(status)
+                dialogs.show_snack(page, f"Couldn't delete screenshot: {ex}")
 
         confirm = ft.AlertDialog(
             modal=True,
@@ -334,35 +408,34 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
         dialogs.open_dialog(page, confirm)
 
     def _open_folder(e=None):
+        ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
             if folder_button.disabled:
                 return
             filename = state.get("selected")
             folder_button.disabled = True
-            status.value = "Opening screenshots folder…"
             thread_safe_ui.refresh(folder_button)
-            thread_safe_ui.refresh(status)
 
-        def _finish(message):
+        def _finish(error=None):
             with thread_safe_ui.TREE_LOCK:
-                status.value = message
                 folder_button.disabled = False
                 thread_safe_ui.refresh(folder_button)
-                thread_safe_ui.refresh(status)
+            if error is not None:
+                dialogs.show_snack(page, f"Couldn't open folder: {error}")
 
         def _open():
             try:
                 store.open_screenshots_folder(filename)
-                message = "Screenshots folder open requested."
             except Exception as ex:
-                message = f"Couldn't open folder: {ex}"
-            _finish(message)
+                _finish(ex)
+            else:
+                _finish()
 
         try:
             threading.Thread(target=_open, daemon=True,
                              name="cubeon-screenshot-folder").start()
         except Exception as ex:
-            _finish(f"Couldn't open folder: {ex}")
+            _finish(ex)
 
     folder_button = ft.IconButton(
         icon=ft.Icons.FOLDER_OPEN_ROUNDED, icon_color=TEXT_DIM,
@@ -371,7 +444,7 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
     )
 
     folder_button.width = folder_button.height = 34
-    header_title = ft.Text(i18n.t("Screenshots"), size=16, color=TEXT,
+    header_title = ft.Text(i18n.t("Screenshots"), size=23, color=TEXT, font_family=FONT_BODY,
                            weight=ft.FontWeight.W_600, expand=True,
                            max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
     back = [ft.IconButton(
@@ -383,49 +456,45 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
     gallery_header = ft.Row([
         *back, header_title, capture_count,
         ft.IconButton(icon=ft.Icons.REFRESH_ROUNDED, icon_color=TEXT_DIM,
-                      width=34, height=34, tooltip=hover_hint(i18n.t("Refresh")), on_click=_refresh),
+                      width=34, height=34, tooltip=hover_hint(i18n.t("Refresh")), on_click=_refresh,
+                      data="screenshots-refresh"),
         folder_button,
-    ], spacing=8, height=36, data="screenshots-toolbar")
+    ], spacing=8, height=42, data="screenshots-toolbar")
 
     delete_button = ft.IconButton(
         icon=ft.Icons.DELETE_OUTLINE_ROUNDED, icon_color=DANGER,
         tooltip=hover_hint(i18n.t("Delete screenshot")), width=34, height=34,
-        on_click=_delete_selected, data="screenshot-delete",
+        on_click=_delete_selected, data="screenshot-delete", disabled=True,
     )
+    preview_canvas = ft.Container(
+        ft.Stack([selected_image, ft.Container(selected_empty, alignment=ft.Alignment.CENTER)],
+                 fit=ft.StackFit.EXPAND),
+        bgcolor=BG, border_radius=RADIUS, expand=True,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+    )
+    preview_caption = ft.Row([
+        ft.Column([selected_name, selected_meta], spacing=3, expand=True,
+                  alignment=ft.MainAxisAlignment.CENTER),
+        copy_button, delete_button,
+    ], spacing=6, height=44, visible=False)
     gallery_body = ft.Container(
         expand=True,
         content=ft.Row([
             ft.Container(
-                width=240, content=thumb_column,
-                bgcolor=SURFACE, border=ft.border.Border.all(1, CARD_BORDER),
-                border_radius=RADIUS, padding=8,
+                width=224, content=thumb_column,
+                border=ft.Border(right=ft.BorderSide(1, BORDER)),
+                padding=ft.Padding.only(right=12), visible=False,
             ),
             ft.Container(
                 expand=True,
-                content=ft.Column([
-                    ft.Container(
-                        content=ft.Stack([
-                            selected_image,
-                            ft.Container(selected_empty, alignment=ft.Alignment.CENTER),
-                        ], fit=ft.StackFit.EXPAND),
-                        bgcolor=SURFACE_MAX,
-                        border=ft.border.Border.all(1, CARD_BORDER),
-                        border_radius=RADIUS, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                        expand=True,
-                    ),
-                    ft.Row([
-                        ft.Column([selected_name, selected_meta], spacing=3,
-                                  expand=True, alignment=ft.MainAxisAlignment.CENTER),
-                        copy_button, delete_button,
-                    ], spacing=8, height=42),
-                ], spacing=6, expand=True),
+                content=ft.Column([preview_canvas, preview_caption], spacing=8, expand=True),
             ),
-        ], spacing=10, expand=True),
+        ], spacing=16, expand=True),
     )
 
     gallery_tab = ft.Column(
-        [gallery_header, gallery_body, ft.Row([status], height=18)],
-        spacing=8, expand=True, data="screenshot-gallery",
+        [gallery_header, gallery_body, status],
+        spacing=12, expand=True, data="screenshot-gallery",
     )
     wide_body = gallery_body.content
     wide_body.vertical_alignment = ft.CrossAxisAlignment.STRETCH
@@ -435,6 +504,7 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
     layout = {"compact": False}
 
     def layout_changed(event):
+        nonlocal thumb_offset, thumb_extent
         ft.context.disable_auto_update()
         compact = float(event.width or 1000) < 680
         with thread_safe_ui.TREE_LOCK:
@@ -449,10 +519,15 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
                 compact_body.controls.extend([preview, thumbnails])
             else:
                 wide_body.controls.extend([thumbnails, preview])
-            thumbnails.width = None if compact else 240
-            thumbnails.height = 88 if compact else None
+            thumbnails.width = None if compact else 224
+            thumbnails.height = 67 if compact else None
+            thumbnails.padding = 0 if compact else ft.Padding.only(right=12)
+            thumbnails.border = None if compact else ft.Border(right=ft.BorderSide(1, BORDER))
+            capture_count.visible = not compact
+            thumb_offset = thumb_extent = 0
             thumb_column.horizontal = compact
             gallery_body.content = compact_body if compact else wide_body
+            _update_thumb_window()
             thread_safe_ui.refresh(gallery_tab)
 
     gallery_tab.on_size_change = layout_changed

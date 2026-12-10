@@ -360,21 +360,28 @@ def fire(handler, control):
     of expected-on-junk exceptions to merely report.
     """
     defects, benign = [], []
+
+    def invoke(*args):
+        if inspect.iscoroutinefunction(handler):
+            asyncio.run(handler(*args))
+        else:
+            handler(*args)
+
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            handler(FakeEvent(control))
+            invoke(FakeEvent(control))
         except TypeError:
             # Handlers written as `lambda e=None: ...` or `def h():` - retry no-arg.
             try:
-                handler()
+                invoke()
             except Exception as ex:
                 _classify(ex, defects, benign)
         except Exception as ex:
             _classify(ex, defects, benign)
-        # Force any orphaned coroutine (a bare `x.focus()`) to finalize now so
-        # its "never awaited" warning is emitted inside this capture block.
-        gc.collect()
+        # Collect new cycles here so a handler's orphaned coroutine is
+        # attributed to it. The fuzz sweep checks older cycles between inputs.
+        gc.collect(0)
     for w in caught:
         if issubclass(w.category, RuntimeWarning) and "never awaited" in str(w.message):
             defects.append(f"un-awaited coroutine: {w.message}")

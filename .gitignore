@@ -33,6 +33,7 @@ instructions.txt
 /cosmetics/
 # Keep existing CI/build scripts tracked; new local tooling stays out of Git.
 /tools/*
+!/tools/build_csl_264.py
 !/tools/gen_emoji.py
 !/tools/test_onboarding.py
 !/tools/test_client_startup.py

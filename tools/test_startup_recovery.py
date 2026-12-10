@@ -99,7 +99,10 @@ class StartupRecoveryTests(unittest.TestCase):
             for key in ('CUBEON_GPU_RESTARTS', 'LIBGL_ALWAYS_SOFTWARE',
                         'GALLIUM_DRIVER', 'CUBEON_SOURCE_RUNTIME_REEXEC',
                         'CUBEON_USER_RENDERING', 'GDK_BACKEND', 'GDK_GL',
-                        'EGL_PLATFORM', 'LIBGL_DRM_DEVICE', 'MESA_LOADER_DRIVER_OVERRIDE'):
+                        'EGL_PLATFORM', 'LIBGL_DRM_DEVICE', 'MESA_LOADER_DRIVER_OVERRIDE',
+                        'FLUTTER_LINUX_RENDERER', 'DRI_PRIME', '__NV_PRIME_RENDER_OFFLOAD',
+                        '__GLX_VENDOR_LIBRARY_NAME', '__EGL_VENDOR_LIBRARY_FILENAMES',
+                        '__EGL_VENDOR_LIBRARY_DIRS'):
                 env.pop(key, None)
             env['XDG_SESSION_TYPE'] = 'x11'
             # Select Flet's desktop path even on a headless runner. The mocked

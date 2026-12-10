@@ -1,4 +1,4 @@
-"""Native game processes must not inherit frozen Python's library directory."""
+"""Isolate the launcher's native children from Python and from one another."""
 import contextlib
 import json
 import os
@@ -12,10 +12,73 @@ from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import _sandbox_home
 TEST_HOME = Path(_sandbox_home.isolate())
-from cubeon import content, content_checks, doctor, launch, milestones, mod_dependencies, rust_engine, storage, watchdog
+from cubeon import content, content_checks, doctor, incident, launch, milestones, mod_dependencies, rust_engine, storage, watchdog
 from cubeon.friends_service import FriendsService
 
 CHILD = "import json,os; print(json.dumps({k:v for k,v in os.environ.items() if k.startswith(('LD_LIBRARY','CUBEON_','HORIZON_','LIBGL_','GALLIUM_','GDK_'))}))"
+
+
+class FletEnvironmentTests(unittest.TestCase):
+    def test_mesa_selection_reaches_only_the_first_local_flet_launch(self):
+        manifest = "selected/50_mesa.json"
+        key = "__EGL_VENDOR_LIBRARY_FILENAMES"
+        parent = {"DISPLAY": ":0", "LD_LIBRARY_PATH": "/bundle", "LD_LIBRARY_PATH_ORIG": "/host"}
+        with patch.object(incident, "_single_amd_mesa_egl", return_value=manifest):
+            flet = incident.flet_client_environment(parent, frozen=True, platform="linux")
+            game = incident.client_environment(parent, frozen=True, platform="linux")
+            self.assertEqual(flet[key], manifest)
+            self.assertEqual(flet["LD_LIBRARY_PATH"], "/host")
+            self.assertEqual(flet["MALLOC_ARENA_MAX"], "2")
+            self.assertNotIn(key, parent)
+            self.assertNotIn(key, game)
+            self.assertNotIn("MALLOC_ARENA_MAX", game)
+            for overrides in ({"CUBEON_GPU_RESTARTS": "1"}, {"DRI_PRIME": "1"},
+                              {"FLUTTER_LINUX_RENDERER": "software"}, {"DISPLAY": "localhost:10"}):
+                with self.subTest(overrides=overrides):
+                    flet = incident.flet_client_environment(parent | overrides, platform="linux")
+                    self.assertNotIn(key, flet)
+                    self.assertNotIn("MALLOC_ARENA_MAX", flet)
+            explicit = parent | {key: "user-config"}
+            self.assertEqual(incident.flet_client_environment(explicit, platform="linux")[key], "user-config")
+            incident.capture_rendering_overrides(explicit)
+            self.assertEqual(incident.retry_environment(1, explicit), {})
+            self.assertNotIn(key, incident.flet_client_environment(parent, platform="darwin"))
+            for allocator in ({"GLIBC_TUNABLES": "glibc.malloc.arena_max=8"},
+                              {"MALLOC_ARENA_MAX": "8"}, {"LD_PRELOAD": "/test/malloc.so"}):
+                with self.subTest(allocator=allocator):
+                    flet = incident.flet_client_environment(parent | allocator, platform="linux")
+                    self.assertEqual(flet[key], manifest)
+                    self.assertNotIn("MALLOC_MMAP_THRESHOLD_", flet)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux sysfs fixture")
+    def test_detect_single_amd_and_keep_other_egl_configurations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pci = root / "bus/pci/devices"
+            amd = pci / "0000:05:00.0"
+            amd.mkdir(parents=True)
+            (amd / "class").write_text("0x030000\n")
+            (amd / "vendor").write_text("0x1002\n")
+            driver = root / "amdgpu"
+            driver.mkdir()
+            (amd / "driver").symlink_to(driver)
+            node = root / "class/drm/renderD128"
+            node.mkdir(parents=True)
+            (node / "device").symlink_to(amd)
+            vendors, local = root / "vendors", root / "local"
+            vendors.mkdir()
+            local.mkdir()
+            mesa = vendors / "50_mesa.json"
+            for name, library in ((mesa.name, "libEGL_mesa.so.0"), ("10_nvidia.json", "libEGL_nvidia.so.0")):
+                (vendors / name).write_text(json.dumps({"ICD": {"library_path": library}}))
+            self.assertEqual(incident._single_amd_mesa_egl(root, vendors, local), mesa)
+            (local / "custom.json").touch()
+            self.assertIsNone(incident._single_amd_mesa_egl(root, vendors, local))
+            (local / "custom.json").unlink()
+            nvidia = pci / "0000:01:00.0"
+            nvidia.mkdir()
+            (nvidia / "class").write_text("0x030200\n")
+            self.assertIsNone(incident._single_amd_mesa_egl(root, vendors, local))
 
 
 class GameEnvironmentTests(unittest.TestCase):

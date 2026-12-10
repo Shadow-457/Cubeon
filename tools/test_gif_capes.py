@@ -1,4 +1,4 @@
-"""GIF import, timing, bounded decoding, persistence and local bridge regressions."""
+"""Animated cape import, timing, bounded decoding and local bridge regressions."""
 from pathlib import Path
 from contextlib import ExitStack
 import json
@@ -54,6 +54,8 @@ public final class GifCapeTest {
   bad=new HashMap<>(animation);bad.put("width",128);invalid(bad);
   bad=new HashMap<>(animation);bad.put("loop",-1);invalid(bad);
   bad=new HashMap<>(animation);bad.put("count",3.5);invalid(bad);
+  bad=new HashMap<>(animation);bad.put("width",1024);bad.put("height",512);
+  bad.put("count",33);bad.put("durations",Collections.nCopies(33,100));invalid(bad);
   CapeAnimation.accept(response);
   var first=CapeAnimation.get();
   check(first!=null && first.frames()!=null,"Startup bridge applies animation without opening library");
@@ -153,9 +155,16 @@ class GifCapes(unittest.TestCase):
                 for index, pixels in enumerate(expected):
                     self.assertEqual(atlas.crop((0, index*32, 64, (index+1)*32)).tobytes(), pixels)
 
-    def test_hd_animation_bounded_and_static_hd_preserved(self):
-        entry = self.imported(size=(256, 128))
-        self.assertEqual(capes.animation_info(entry["filename"])["width"], 128)
+    def test_hd_gif_and_still_texture_dimensions(self):
+        entry = self.imported(size=(1024, 512))
+        capes.set_active_cape(self.cfg, entry["filename"])
+        applied = self.bridge.live_state(str(self.game))["applied"]
+        self.assertEqual((applied["animation"]["width"], applied["animation"]["height"]), (1024, 512))
+        with Image.open(applied["animation"]["path"]) as atlas:
+            self.assertEqual(atlas.size, (1024, 512 * 3))
+            self.assertEqual(atlas.getpixel((20, 512 + 20)), (0, 128, 0, 255))
+        with Image.open(applied["texture_path"]) as fallback:
+            self.assertEqual(fallback.size, (1024, 512))
         source = self.folder / "hd.png"
         Image.new("RGBA", (1024, 512), "red").save(source)
         entry = capes.add_custom_cape(str(source), "Still HD")
@@ -163,9 +172,35 @@ class GifCapes(unittest.TestCase):
         with Image.open(capes.get_custom_cape_path(entry["filename"])) as image:
             self.assertEqual(image.size, (1024, 512))
 
+    def test_apng_and_webp_keep_timing_and_translucent_frames(self):
+        size = (512, 256)
+        red = Image.new("RGBA", size, (255, 0, 0, 180))
+        blue = Image.new("RGBA", size, (0, 0, 255, 140))
+        fallback = Image.new("RGBA", size, "yellow")
+        for suffix, loop in (("apng", 1), ("webp", 2)):
+            with self.subTest(format=suffix):
+                source = self.folder / ("animated." + suffix)
+                if suffix == "apng":
+                    fallback.save(source, "PNG", save_all=True, default_image=True,
+                                  append_images=[red, blue], duration=[45, 85], loop=loop)
+                else:
+                    red.save(source, "WEBP", lossless=True, save_all=True,
+                             append_images=[blue], duration=[45, 85], loop=loop)
+                entry = capes.add_custom_cape(str(source), suffix)
+                info = capes.animation_info(entry["filename"])
+                self.assertEqual((info["width"], info["height"], info["count"]), (512, 256, 2))
+                self.assertEqual(info["durations"], [45, 85])
+                self.assertEqual(info["loop"], None if suffix == "apng" else 1)
+                path = capes.get_cape_path(entry["filename"])
+                with Image.open(path) as still:
+                    self.assertEqual(still.getpixel((10, 10)), red.getpixel((10, 10)))
+                with Image.open(path + ".frames.png") as atlas:
+                    self.assertEqual(atlas.getpixel((10, 266)), blue.getpixel((10, 10)))
+
     def test_limits_and_invalid_inputs_leave_no_partial_entries(self):
         source = self.gif()
-        for key, limit in (("MAX_GIF_FRAMES", 2), ("MAX_DECODED_PIXELS", 1000), ("MAX_SOURCE_PIXELS", 500)):
+        for key, limit in (("MAX_ANIMATION_FRAMES", 2), ("MAX_DECODED_PIXELS", 1000),
+                           ("MAX_SOURCE_PIXELS", 500), ("MAX_ANIMATION_PIXELS", 2048 * 2)):
             with patch.object(capes, key, limit), self.assertRaises(ValueError):
                 capes.add_custom_cape(str(source), "Too big")
             self.assertEqual(list(self.library.iterdir()), [])
@@ -175,6 +210,11 @@ class GifCapes(unittest.TestCase):
             stream.truncate(capes.MAX_SOURCE_BYTES + 1)
         with self.assertRaisesRegex(ValueError, "8 MB"):
             capes.add_custom_cape(str(source), "Too big")
+        oversize = self.folder / "oversize.png"
+        Image.new("RGBA", (2048, 1024), "red").save(oversize)
+        with self.assertRaisesRegex(ValueError, "1024×512"):
+            capes.add_custom_cape(str(oversize), "Oversized sheet")
+        self.assertEqual(list(self.library.iterdir()), [])
 
     def test_import_write_failure_rolls_back_all_sidecars(self):
         source = self.gif()

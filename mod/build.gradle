@@ -10,8 +10,8 @@ plugins {
     // which is exactly right for 26.x (it ships unobfuscated) and exactly wrong
     // for 1.20-1.21.11 (asking for mappings there fails the build with "Cannot
     // use Mojang mappings in a non-obfuscated environment").
-    id 'fabric-loom' version '1.18.2' apply false
-    id 'net.fabricmc.fabric-loom' version '1.18.2' apply false
+    id 'fabric-loom' version '1.19.7' apply false
+    id 'net.fabricmc.fabric-loom' version '1.19.7' apply false
 }
 
 // ---------------------------------------------------------------------------
@@ -136,6 +136,17 @@ bracket.overlays.each { overlay ->
     def resDir = "src/main/resources-overlay-${overlay}"
     if (file(resDir).isDirectory()) {
         sourceSets.main.resources.srcDir resDir
+    }
+}
+
+// Keep compatible 26.x hooks shared. A release can replace only the Java
+// files whose Minecraft signatures have changed.
+def versionSources = file("src/main/java-overrides-${bracket.key}")
+if (versionSources.isDirectory()) {
+    sourceSets.main.java.srcDir versionSources
+    sourceSets.main.java.exclude { entry ->
+        !entry.directory && !entry.file.toPath().startsWith(versionSources.toPath()) &&
+                new File(versionSources, entry.path).isFile()
     }
 }
 

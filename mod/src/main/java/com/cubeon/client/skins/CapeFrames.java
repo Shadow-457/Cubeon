@@ -4,6 +4,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,9 @@ import javax.imageio.ImageIO;
 
 /** Bounded, fully decoded animation. Loading belongs to a worker, never a game callback. */
 public final class CapeFrames {
+    private static final int MAX_PNG_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_ANIMATION_BYTES = 32 * 1024 * 1024;
+    private static final int MAX_ANIMATION_PIXELS = 16 * 1024 * 1024;
     private final byte[][] frames;
     private final int[][] previews;
     private final long[] ends;
@@ -33,7 +37,7 @@ public final class CapeFrames {
         return frames.length-1;
     }
     public static byte[] localPng(String path) throws Exception {
-        byte[] data=localBytes(path);
+        byte[] data=localBytes(path, MAX_PNG_BYTES);
         decodePng(data, false);
         return data;
     }
@@ -42,22 +46,26 @@ public final class CapeFrames {
         try(var stream=ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
             reader.setInput(stream);
             int width=reader.getWidth(0), height=reader.getHeight(0);
-            if(preview ? width!=64 || (height!=32 && height!=64)
-                    : width<64 || width>1024 || Integer.bitCount(width)!=1 || width!=height*2)
+            if(preview ? width!=64 || (height!=32 && height!=64) : !capeSheet(width, height))
                 throw new IllegalArgumentException("Invalid cape or skin source dimensions.");
             return reader.read(0);
         } finally { reader.dispose(); }
     }
-    private static byte[] localBytes(String path) throws Exception {
+    private static boolean capeSheet(int width, int height) {
+        return width >= 64 && width <= 1024 && Integer.bitCount(width) == 1 && height == width / 2;
+    }
+    private static byte[] localBytes(String path, int limit) throws Exception {
         Path file=Path.of(path);
-        if(!file.isAbsolute() || Files.isSymbolicLink(file) || Files.size(file)>8*1024*1024)
+        if(!file.isAbsolute() || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file)>limit)
             throw new IllegalArgumentException("Invalid cape source.");
-        byte[] bytes=Files.readAllBytes(file);
-        if(bytes.length>8*1024*1024) throw new IllegalArgumentException("Cape source is too large.");
-        return bytes;
+        try(var stream=Files.newInputStream(file)) {
+            byte[] bytes=stream.readNBytes(limit + 1);
+            if(bytes.length>limit) throw new IllegalArgumentException("Cape source is too large.");
+            return bytes;
+        }
     }
     public static byte[] localGif(String path) throws Exception {
-        byte[] data=localBytes(path);
+        byte[] data=localBytes(path, MAX_ANIMATION_BYTES);
         if(data.length<6 || data[0]!='G' || data[1]!='I' || data[2]!='F')
             throw new IllegalArgumentException("Invalid GIF cape export.");
         return data;
@@ -68,7 +76,8 @@ public final class CapeFrames {
                 || !(raw.get("key") instanceof String key) || !(raw.get("durations") instanceof List<?> durations))
             throw new IllegalArgumentException("Invalid cape animation.");
         int count=integer(raw.get("count")), width=integer(raw.get("width")), height=integer(raw.get("height"));
-        if(count<2 || count>500 || (width!=64 && width!=128) || height!=width/2 || durations.size()!=count)
+        if(count<2 || count>500 || !capeSheet(width, height) || (long)width * height * count > MAX_ANIMATION_PIXELS
+                || durations.size()!=count)
             throw new IllegalArgumentException("Invalid cape animation dimensions.");
         long loops=raw.get("loop")==null?1:integer(raw.get("loop"));
         if(loops<0 || loops>65535) throw new IllegalArgumentException("Invalid cape animation loop.");
@@ -79,7 +88,7 @@ public final class CapeFrames {
             if(duration<10 || duration>655350) throw new IllegalArgumentException("Invalid cape frame timing.");
             ends[i]=total+=duration;
         }
-        byte[] data=localBytes(path);
+        byte[] data=localBytes(path, MAX_ANIMATION_BYTES);
         var reader=ImageIO.getImageReadersByFormatName("png").next();
         BufferedImage atlas;
         try(var stream=ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {

@@ -2056,23 +2056,56 @@ def test_seeded_history():
        and client.history_requests == ["alice"],
        "a repeated open doesn't re-ask")
 
-    # Backfill decrypts the friend's stored lines. Our own old messages were
-    # sealed to HER key, so they can't be opened here - they're skipped rather
-    # than guessed at, and a live echo refiles any that landed this process.
+    # Reopen a store containing just the friend's newer message.
     inbound = e2ee.encrypt_dm(alice_priv, steve_pub, "Alice", "Steve", "last week")
+    inbound["ts"] = 2000
     ours = e2ee.encrypt_dm(service._e2ee_priv, alice_pub, "Steve", "Alice",
-                           "sealed to her, unreadable to me")
-    before = service.events_since(-1)["cursor"]
-    client.fire("history", {"peer": "alice", "messages": [
-        {"from": "Alice", "text": json.dumps(inbound), "ts": 1},
-        {"from": "Steve", "text": json.dumps(ours), "ts": 1},
-    ]})
-    msgs = service.chat_payload("alice", -1)["messages"]
-    ok([(m["dir"], m["name"], m["text"]) for m in msgs] ==
-       [("in", "Alice", "last week")],
-       "history backfills the friend's lines and skips our own sealed-to-her ones")
-    ok(service.events_since(before)["events"] == [],
+                           "my missing reply")
+    ours["ts"] = 1000
+    service._chat_append("alice", "in", "Alice", "last week", 2000,
+                         mid="received", envelope=json.dumps(inbound))
+    service.flush_chat_store()
+    again = fs.FriendsService({"username": "Steve"}, {}, client)
+    again._my_uid = lambda: "00000001"
+    again._bind_client_handlers()
+    first = again.chat_payload("alice", -1, viewer="launcher")["messages"]
+    ok([m["dir"] for m in first] == ["in"] and not again._out_pending,
+       "the relaunch starts with just the received message and no pending sends")
+    before = again.events_since(-1)["cursor"]
+    history = {"peer": "alice", "messages": [
+        {"from": "Steve", "from_uid": "00000002", "text": json.dumps(ours), "id": "other-author"},
+        {"from": "Old nickname", "from_uid": "00000001", "text": json.dumps(ours), "id": "own-sent"},
+        {"from": "Alice", "from_uid": "00000002", "text": json.dumps(inbound), "id": "received"},
+    ]}
+    client.fire("history", history)
+    payload = again.chat_payload("alice", first[0]["seq"], viewer="launcher")
+    ok([(m["dir"], m["id"], m["text"]) for m in payload["messages"]] ==
+       [("out", "own-sent", "my missing reply"), ("in", "received", "last week")],
+       "history restores authenticated sent text in chronological order")
+    ok(payload["history_cursor"] > first[0]["seq"], "restoration advances the arrival cursor")
+    client.fire("history", history)
+    ok(again.chat_payload("alice", payload["history_cursor"], viewer="launcher")["messages"] == [],
+       "repeated history does not duplicate recovered sends")
+    again.flush_chat_store()
+    persisted = fs.FriendsService({"username": "Steve"}, {}, client)
+    ok([m["id"] for m in persisted.chat_payload("alice", -1, viewer="launcher")["messages"]]
+       == ["own-sent", "received"], "a second restart retains the restored history and ordering")
+    ok(again.events_since(before)["events"] == [],
        "a backfill is not announced as a live message")
+
+    service, client, _ = build()
+    client.pubkeys["alice"] = alice_pub
+    service._on_history({"peer": "alice", "messages": [
+        {"from": "Steve", "text": json.dumps(ours), "id": "sent-only"},
+    ]})
+    deadline = time.monotonic() + 2
+    recovered = []
+    while not recovered and time.monotonic() < deadline:
+        recovered = service.chat_payload("alice", -1)["messages"]
+        time.sleep(.005)
+    ok([message["text"] for message in recovered] == ["my missing reply"],
+       "a send-only history can recover using a background public key lookup")
+    service.flush_chat_store()
 
 
 def test_social_regressions():

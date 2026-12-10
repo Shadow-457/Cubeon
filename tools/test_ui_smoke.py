@@ -230,7 +230,7 @@ def all_tooltips(ctrl):
 
 print("\n2. the shell has every nav destination")
 text = " | ".join(all_text(page.controls[0])).lower()
-nav_labels = ("play", "mods", "cosmetics", "servers", "account", "settings")
+nav_labels = ("play", "mods", "wardrobe", "servers", "account", "settings")
 for label in nav_labels:
     check(f"nav shows {label!r}", label in text)
 # The Legacy toggle and the snapshots checkbox live in Settings now (this
@@ -780,8 +780,8 @@ try:
              and " ".join(all_text(c)).strip().lower() in ("browse", "installed")]
     check("no Browse/Installed view tabs", not _tabs, str(_tabs))
     _txt = " | ".join(all_text(_skin_section)).lower()
-    check("installed empty-state is visible without any tab click",
-          "no uploaded skins yet" in _txt and "upload skin" in _txt,
+    check("the default skin and upload are available without any tab click",
+          _skin_section.wardrobe.panes["skin"].cards[None].selected and "upload skin" in _txt,
           _txt[:200])
 except Exception as ex:
     import traceback
@@ -825,7 +825,7 @@ finally:
         except OSError:
             pass
 
-print("\n5f. Installed skin cards show a real preview in a wrapping grid")
+print("\n5f. Installed skin cards have a preview in the lazy grid")
 # The Installed pane used to render a generic icon chip per row (and later a
 # one-row-per-page pager). It now shows a wrapping card grid where every card
 # carries a rendered preview and the active item is highlighted.
@@ -841,29 +841,16 @@ try:
         **THEME, mc_version="1.21.11", mc_loader="fabric",
         file_picker=ft.FilePicker())
 
-    for _c in walk(_sec):
-        if getattr(_c, "on_click", None) is not None and \
-                " ".join(all_text(_c)).strip().lower().startswith("installed"):
-            _c.on_click(None)
-            break
-    _grid = None
-    for _c in walk(_sec):
-        if isinstance(_c, ft.Row) and getattr(_c, "wrap", False) and \
-                "regress inst skin" in " ".join(all_text(_c)).lower():
-            _grid = _c
-            break
-    _has_preview = _grid is not None and any(
-        isinstance(x, ft.Image) for x in walk(_grid))
-    _card = next((x for x in (_grid.controls if _grid else [])
-                  if isinstance(x, ft.Container)), None)
-    check("installed skin card shows a real preview image", _has_preview)
-    check("installed skins flow as a wrapping card grid",
-          _grid is not None and _card is not None and _card.width,
-          f"grid={type(_grid).__name__ if _grid else None} "
-          f"children={[type(x).__name__ for x in (_grid.controls if _grid else [])]}")
+    _skin = _sec.wardrobe.panes["skin"]
+    _card = _skin.cards[_inst_skin["filename"]]
+    check("installed skin card contains its preview image", isinstance(_card.image, ft.Image))
+    check("installed skins flow in a lazy card grid",
+          isinstance(_skin.grid.view, ft.GridView)
+          and _skin.grid.view.build_controls_on_demand
+          and _card.control in _skin.grid.view.controls)
 except Exception as ex:
     import traceback
-    check("installed skin card shows a real preview image", False, traceback.format_exc())
+    check("installed skin card contains its preview image", False, traceback.format_exc())
 finally:
     if _inst_skin:
         try:
@@ -910,14 +897,10 @@ try:
         file_picker=ft.FilePicker())
     # Scope to the installed grid's card image (the big preview box is also a
     # placeholder by design when no skin is active).
-    _grid2 = next((x for x in walk(_sec2)
-                   if isinstance(x, ft.Row) and getattr(x, "wrap", False)
-                   and "regress thumb skin" in " ".join(all_text(x)).lower()),
-                  None)
-    _img = next((x for x in (walk(_grid2) if _grid2 is not None else [])
-                 if isinstance(x, ft.Image)
-                 and x.src in (None, "", "icon.svg")), None)
-    check("grid builds instantly around a placeholder image", _img is not None)
+    _thumb_card = _sec2.wardrobe.panes["skin"].cards[_thumb_skin["filename"]]
+    _img = _thumb_card.image
+    check("grid builds instantly around a placeholder image",
+          _img.src == "icon.svg" and not _img.visible and _thumb_card.placeholder.visible)
     _render_gate.set()   # the worker may now composite and patch the control
     # The worker needs a moment to composite; poll rather than sleep-fixed.
     _deadline = time.time() + 6
@@ -962,8 +945,7 @@ if again:
           any(type(o).__name__ == "FilePicker" for o in page2.overlay))
     t2 = " | ".join(all_text(page2.controls[0])).lower()
     check("second build has the same nav", all(
-        k in t2 for k in ("play", "mods", "cosmetics",
-                          "servers", "account", "settings")),
+        k in t2 for k in nav_labels),
         f"text={t2[:400]!r}")
 
 print("\n7. the tunnel section is reachable from the Server console view")
@@ -983,7 +965,7 @@ import launcher_core as _core_smoke
 _orig_orphan_probe = _core_smoke.is_server_orphaned
 _core_smoke.is_server_orphaned = lambda *a, **k: None
 sp = FakePage()
-srv_console, srv_settings, srv_plugins, srv_refresh = build_server_tab(
+srv_overview, srv_console, srv_settings, srv_plugins, srv_refresh = build_server_tab(
     sp, {"server_ram_mb": 2048, "java_path": ""},
     {"selected_version": "1.21.11"},
     section_label=theme_mod.section_label,
@@ -1372,8 +1354,7 @@ _close_src = _fn_body(_src_main, "def _close_account_panel")
 check("account entry opens its Settings section with scoped refresh",
       not _re.search(r"^\s*page\.update\(\)", _open_src, _re.M)
       and not _re.search(r"^\s*page\.update\(\)", _close_src, _re.M)
-      and 'switch_tab("settings")' in _open_src
-      and 'settings_tab.select_section("account")' in _open_src
+      and 'switch_tab("settings", settings_section="account")' in _open_src
       and "thread_safe_ui.refresh(account_pane)" in _open_src,
       "account controls stay mounted once in Settings")
 
@@ -1406,10 +1387,16 @@ check("plugins uses the shared catalogue with one Installed action",
       "build_plugins_catalogue(" in _srv_src and "plugins-installed-toggle" in _plugins_src
       and "tile_grid()" in _plugins_src and "_on_plugins_view_change" in _plugins_src,
       "the plugins view must use the Mods card grid and retained panes")
-# The toggle must not rebuild the whole tab: panes stay mounted, visibility flips.
-check("view toggle flips pane visibility only",
-      "browse_pane.visible" in _mods_src and "installed_pane.visible" in _mods_src,
-      "toggling views must not re-create the panes")
+# Exercise the shared viewport that keeps the grids mounted during a toggle.
+from ui.content_tiles import catalogue_views as _catalogue_views
+_browse, _installed = ft.Column(), ft.Column()
+_viewport, _browse_host, _installed_host, _select = _catalogue_views(_browse, _installed)
+_select('installed')
+check("view toggle fades the selected grid and retains both pane controls",
+      _viewport.controls[0] is _browse_host and _viewport.controls[1] is _installed_host
+      and _browse_host.content is _browse and _installed_host.content is _installed
+      and _browse_host.opacity == 0 and _browse_host.disabled
+      and _installed_host.opacity == 1 and not _installed_host.disabled)
 
 # --- installed-row handlers must fail loudly, not silently (2026-09-16) --------
 # core.toggle_mod raises ValueError for a stale row ("no longer on disk") and
@@ -1553,11 +1540,13 @@ check("chat tab polls on a daemon thread, not the UI thread",
       "FriendsService reads block on the websocket; they must not run on the UI thread")
 check("chat tab shows the 8-digit ID and adds friends by ID",
       "your_id_text" in _chat_src and "canonical_uid" in _chat_src
-      and "Add a friend by ID" in _chat_src
+      and 'data="chat-add-friend"' in _chat_src
+      and "Send a friend request to an 8-digit Cubeon ID" in _chat_src
       and "name_field" not in _chat_src and "rename_unique" not in _chat_src,
       "chat identity is the server-assigned ID; names/secrets are not the add flow")
 check("chat composer sends on Enter",
-      "shift_enter=True" in _chat_src and "on_submit=lambda e: _do_send()" in _chat_src,
+      "shift_enter=True" in _chat_src and "on_submit=lambda e: _submit_composer()" in _chat_src
+      and "_do_send()" in _chat_src.split("def _submit_composer():", 1)[1].split("composer_row", 1)[0],
       "a multiline composer without shift_enter makes Enter insert a newline, "
       "so the only way to send is the tiny button - a chat that looks broken")
 check("chat roster rail previews the last message and unread count",
@@ -1926,14 +1915,11 @@ check("the saved geometry lands on the HIDDEN window, before any reveal",
 check("the reveal keeps the (idempotent) geometry call as belt-and-braces",
       "_apply_real_geometry()" in _reveal_body,
       "_reveal_window must still be able to apply the geometry")
-# The swap is instant, so the finished UI is mounted transparent and faded in
-# on reveal - a hard splash -> app cut is what reads as unfinished.
-check("the finished UI fades in on reveal instead of hard-cutting",
-      "_app_root = ft.Container" in _src_main
-      and "opacity=0.0" in _src_main
-      and "animate_opacity" in _src_main
-      and "_app_root.opacity = 1.0" in _reveal_body,
-      "the app root must start at opacity 0 and be faded to 1 in _reveal_window")
+check("the startup logo fades directly to the ready launcher",
+      '_startup_logo(), left=0, right=0, top=0, bottom=0' in _src_main
+      and "page.overlay.insert(0, _startup_cover)" in _src_main
+      and "_startup_cover.opacity = 0" in _reveal_body,
+      "the logo should stay over the ready shell until the fade starts")
 # Flet's Window.visible declares a DEFAULT of True, and its property setter
 # DROPS any write equal to the declared default (no store, no dirty flag,
 # nothing sent) - so a bare `page.window.visible = True` sends NOTHING and the

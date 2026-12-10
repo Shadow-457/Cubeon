@@ -50,6 +50,7 @@ from cubeon import e2ee
 from cubeon import friends
 from cubeon import p2p
 from cubeon import worldgate
+from cubeon.atomicio import write_json
 from cubeon.paths import CUBEON_HOME
 
 log = logging.getLogger(__name__)
@@ -72,13 +73,12 @@ _CHAT_PAGE = 40
 # the request is considered failed and will be retried on the next poll.
 _HISTORY_REQ_TIMEOUT = 10.0
 
-# Where the decrypted rings persist (chat_store.json). This is the disappearing-
-# messages fix: the rings live in memory only, and a launcher restart empties
-# them. The relay's stored history CANNOT restore your own sent messages - they
-# are E2EE-sealed to the recipient's key (a sender can't decrypt its own
-# envelope), so only the live echo ever files them. Without this file, every
-# message you ever sent vanished the moment you closed the launcher.
+# The decrypted rings outlive the relay's short history window.
 CHAT_STORE_PATH = os.path.join(CUBEON_HOME, "chat_store.json")
+
+
+def _message_order(message):
+    return int(message.get("ts") or 0), message["seq"]
 
 # Pending P2P invites we haven't accepted yet, keyed by friend. Bounded because
 # a friend who invites, cancels, invites again... used to add a dead room id per
@@ -313,16 +313,16 @@ class FriendsService:
         self._connect_gen = 0      # bumped on every (re)connect for history reseed
         # Hydrate the rings from chat_store.json BEFORE anything can append, so
         # a restart resumes every conversation exactly where it left off. The
-        # file is the only copy of your own sent messages (see CHAT_STORE_PATH).
+        # file also keeps messages that have aged out of relay history.
         self._hydrate_chat_store()
+        self._chat_save_lock = threading.Lock()
         self._chat_dirty = False
         self._chat_save_timer = None
         # Plaintext of messages we've sent, waiting on the relay's echo as the
-        # "it was stored" confirmation before they enter the ring. A sender can
-        # never decrypt its own envelope (the shared secret needs the *peer's*
-        # key, and only the peer's public half ever leaves its machine), so the
-        # echo is a signal, not a source of text. Keyed by (peer canon, ts).
+        # "it was stored" confirmation before they enter the ring. Keyed by
+        # (peer canon, ts).
         self._out_pending = {}
+        self._sent_history_lookups = set()
         # This machine's E2EE identity, loaded lazily off identity.json.
         self._e2ee_priv = None
         self._e2ee_lock = threading.RLock()
@@ -938,7 +938,7 @@ class FriendsService:
                 room = self._chat.get(conv)
                 msgs = list(room["msgs"]) if room else []
                 read = self._chat_read.get(conv, 0)
-            last = msgs[-1] if msgs else None
+            last = max(msgs, key=_message_order, default=None)
             meta = self._peer_metadata_now(
                 name, metadata, self_canon=my_canon,
                 self_uid=my_uid, self_username=my_username)
@@ -1230,7 +1230,8 @@ class FriendsService:
                         "msgs": collections.deque(maxlen=_MAX_CHAT)})
 
     def _chat_append(self, canon: str, direction: str, name: str,
-                     text: str, ts, mid: str = "", envelope: str = "") -> bool:
+                     text: str, ts, mid: str = "", envelope: str = "", *,
+                     restored: bool = False) -> bool:
         """One decrypted message into the peer's ring, with the next seq for
         that conversation. seq is per-conversation and monotonic for the life
         of the process, so the mod's poll cursor is a plain int compare.
@@ -1256,6 +1257,7 @@ class FriendsService:
             room["msgs"].append({
                 "seq": room["next_seq"], "dir": direction,
                 "name": name, "text": text, "ts": int(ts or 0),
+                **({"restored": True} if restored else {}),
                 **({"id": mid} if mid else {}),
                 **({"envelope": envelope} if envelope else {})})
             room["next_seq"] += 1
@@ -1392,6 +1394,7 @@ class FriendsService:
                     "name": m.get("name") or canon,
                     "text": m["text"],
                     "ts": int(m.get("ts") or 0),
+                    **({"restored": True} if m.get("restored") else {}),
                     **({"id": mid} if mid else {}),
                     **({"envelope": env} if env else {})})
             read = saved.get("read")
@@ -1404,13 +1407,14 @@ class FriendsService:
         burst of messages (a fetched history page, a paste) writes once. The
         timer is replaced rather than joined: the file write is small and the
         next burst supersedes it."""
-        self._chat_dirty = True
-        timer = self._chat_save_timer
-        if timer is not None:
-            timer.cancel()
-        timer = threading.Timer(1.0, self._write_chat_store)
-        timer.daemon = True
-        self._chat_save_timer = timer
+        with self._chat_lock:
+            self._chat_dirty = True
+            timer = self._chat_save_timer
+            if timer is not None:
+                timer.cancel()
+            timer = threading.Timer(1.0, self._write_chat_store)
+            timer.daemon = True
+            self._chat_save_timer = timer
         timer.start()
 
     def _write_chat_store(self) -> None:
@@ -1418,32 +1422,32 @@ class FriendsService:
         chat_store.json. Atomic-replace: write the sibling, then rename, so a
         crash mid-write can't corrupt the one copy of your sent messages.
         Never raises: losing a save must not kill whatever thread got here."""
-        try:
+        with self._chat_save_lock:
             with self._chat_lock:
-                peers = {}
-                for canon, room in self._chat.items():
-                    peers[canon] = {
-                        "next_seq": room["next_seq"],
-                        "read": self._chat_read.get(canon, 0),
-                        "msgs": list(room["msgs"])[-_MAX_CHAT:]}
-            tmp = CHAT_STORE_PATH + ".tmp"
-            os.makedirs(CUBEON_HOME, exist_ok=True)
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"peers": peers}, f)
-            os.replace(tmp, CHAT_STORE_PATH)
-            self._chat_dirty = False
-        except Exception:
-            log.debug("chat_store save failed", exc_info=True)
+                if not self._chat_dirty:
+                    return
+                peers = {canon: {
+                    "next_seq": room["next_seq"],
+                    "read": self._chat_read.get(canon, 0),
+                    "msgs": list(room["msgs"]),
+                } for canon, room in self._chat.items()}
+                self._chat_dirty = False
+            try:
+                write_json(CHAT_STORE_PATH, {"peers": peers}, indent=None)
+            except Exception:
+                with self._chat_lock:
+                    self._chat_dirty = True
+                log.debug("chat_store save failed", exc_info=True)
 
     def flush_chat_store(self) -> None:
         """Write any pending change now (the stop path). Cancel the debounce
         timer first so it can't fire again after the write."""
-        timer = self._chat_save_timer
-        if timer is not None:
-            timer.cancel()
-            self._chat_save_timer = None
-        if self._chat_dirty:
-            self._write_chat_store()
+        with self._chat_lock:
+            timer = self._chat_save_timer
+            if timer is not None:
+                timer.cancel()
+                self._chat_save_timer = None
+        self._write_chat_store()
 
     def _on_dm(self, p) -> None:
         """A DM frame arrived over the socket - either from a friend, or the
@@ -1453,11 +1457,9 @@ class FriendsService:
         GET /chat only ever serves decrypted text and the relay only ever held
         ciphertext.
 
-        Our own echo: a sender cannot decrypt its own envelope - the shared
-        secret is derived from the *recipient's* public key, which only the
-        recipient owns - so the echo is used purely as the relay's "stored"
-        confirmation, which is when the plaintext kept by send_chat() enters
-        the ring. Never raises: this runs on the socket thread."""
+        Our own echo confirms the exact pending envelope from send_chat().
+        The pending plaintext enters the ring after that confirmation.
+        This runs on the socket thread."""
         self._remember_event(p)
         try:
             raw = p.get("text")
@@ -1497,23 +1499,23 @@ class FriendsService:
                 self._notify(f"New message from {self.peer_label(sender)}.")
         self._changed()
 
-    def _file_own_echo(self, envelope: dict, recipient: str, *, mid: str = "") -> None:
+    def _file_own_echo(self, envelope: dict, recipient: str, *, mid: str = "") -> bool:
         """The relay confirmed it stored a message we sent. File the plaintext
         we remembered in send_chat() (keyed by peer + envelope ts) as an
         outbound line - only once, only after the echo proves it landed."""
         canon = friends.canonical_name(envelope.get("to", "")) or friends.canonical_name(recipient)
         if not canon:
-            return
+            return False
         mine = self._my_name() or ""
         key = (canon, envelope.get("ts"))
         with self._chat_lock:
             queue = self._out_pending.get(key)
             if not queue:
-                return   # nothing remembered (sent before this process, or replay)
+                return False
             fingerprint = json.dumps(envelope, sort_keys=True, separators=(",", ":"))
             pending = next((entry for entry in queue if entry["envelope"] == fingerprint), None)
             if pending is None:
-                return
+                return False
             queue.remove(pending)
             if not queue:
                 del self._out_pending[key]
@@ -1522,18 +1524,10 @@ class FriendsService:
         self._chat_append(canon, "out", mine, pending["text"], ts, mid=mid, envelope=env_str)
         pending["confirmed"].set()  # only after the shared launcher ring is visible
         self._changed()
+        return True
 
     def _on_history(self, p) -> None:
-        """Backfill a freshly opened conversation from the relay's stored
-        (ciphertext) history. Triggered by chat_payload() when a ring is empty;
-        the reply carries the relay's recent messages, each still an envelope
-        to decrypt before filing.
-
-        Only the *peer's* messages can be opened here: stored messages from
-        our own send path are sealed to the recipient's key (a sender can't
-        decrypt its own envelope), so those decrypt to nothing and are skipped -
-        an exact in-process pending envelope can instead be recovered as a
-        sender confirmation; other own-history rows remain unreadable."""
+        """Open retained relay history, including confirmed sends lost locally."""
         peer = p.get("peer")
         if not isinstance(peer, str) or not peer:
             return
@@ -1543,6 +1537,18 @@ class FriendsService:
         keypair = self._ensure_e2ee()
         if not mine or not keypair:
             return
+        mine_c = friends.canonical_name(mine)
+        my_uid = self._my_uid()
+        with self._chat_lock:
+            saved = tuple((self._chat.get(canon) or {}).get("msgs", ()))
+            generation = self._connect_gen
+        known_ids = {message["id"] for message in saved if message.get("id")}
+        with self._metadata_lock:
+            cached_key = (self._peer_pubkeys.get(canon) or (None,))[0]
+        peer_keys = {}
+        if cached_key:
+            peer_keys[cached_key] = None
+        pending_restore = []
         added = 0
         for m in (p.get("messages") or []):
             if not isinstance(m, dict):
@@ -1552,28 +1558,95 @@ class FriendsService:
                 continue
             try:
                 envelope = json.loads(raw)
-                if friends.canonical_name(envelope.get("from", "")) == friends.canonical_name(mine):
-                    # Existing backfill can recover an accepted send whose
-                    # live echo was lost. The same exact pending matcher files
-                    # it once; no additional history request is needed.
-                    self._file_own_echo(envelope, peer, mid=str(m.get("id") or ""))
+                sender = friends.canonical_name(envelope.get("from"))
+                mid = str(m.get("id") or "")
+                ts = int(envelope.get("ts") or (int(m.get("ts") or 0) * 1000))
+                if mine_c and sender == mine_c:
+                    if self._file_own_echo(envelope, peer, mid=mid):
+                        continue
+                    # History's outer sender is assigned by the relay. The
+                    # peer also knows the shared key and can set envelope headers.
+                    uid = friends.canonical_uid(m.get("from_uid"))
+                    ours = (uid == my_uid if uid and my_uid
+                            else friends.canonical_name(m.get("from")) == mine_c)
+                    if (ours and mid not in known_ids and envelope.get("spub") == keypair[1]
+                            and friends.canonical_name(envelope.get("to")) == canon):
+                        pending_restore.append((envelope, ts, mid))
                     continue
                 plain = e2ee.decrypt_dm(keypair[0], mine, envelope)
+                if sender == canon:
+                    peer_keys[envelope["spub"]] = None
             except Exception:
                 continue
             from_name = str(m.get("from") or peer)
-            ts = envelope.get("ts") or (int(m.get("ts") or 0) * 1000)
-            mid = str(m.get("id") or "")
             # Atomic dedupe+append under _chat_lock (inside _chat_append).
             # Uses relay's message id when present, else envelope fingerprint.
             if self._chat_append(canon, "in", from_name, plain, ts, mid=mid, envelope=raw):
                 added += 1
-        if added:
-            self._changed()
         # Mark this conversation as successfully seeded (relay replied, even if
         # it had no history). This prevents re-requesting on every poll.
         with self._chat_lock:
-            self._chat_seeded[canon] = "done"
+            if generation == self._connect_gen:
+                self._chat_seeded[canon] = "done"
+        if added:
+            self._changed()
+        if not pending_restore:
+            return
+        # Already-decrypted incoming messages can provide the historical key
+        # even after the peer rotates it or the current relay page is send-only.
+        for message in reversed(saved):
+            if message.get("dir") != "in" or not message.get("envelope"):
+                continue
+            try:
+                envelope = json.loads(message["envelope"])
+                if friends.canonical_name(envelope.get("from")) == canon:
+                    key = envelope.get("spub")
+                    if isinstance(key, str) and key:
+                        peer_keys[key] = None
+            except (ValueError, AttributeError, TypeError):
+                continue
+        remaining = self._restore_sent_history(canon, mine, keypair[0], pending_restore, peer_keys)
+        if remaining:
+            self._lookup_sent_history_key(peer, canon, generation, mine, keypair[0], remaining, peer_keys)
+
+    def _restore_sent_history(self, canon, mine, private_key, messages, peer_keys):
+        remaining = []
+        changed = False
+        for envelope, ts, mid in messages:
+            for public_key in peer_keys:
+                try:
+                    text = e2ee.decrypt_dm(private_key, mine, envelope, recipient_pub_b64=public_key)
+                except (ValueError, e2ee.InvalidTag, RuntimeError, TypeError):
+                    continue
+                wire = json.dumps(envelope, separators=(",", ":"))
+                changed |= self._chat_append(canon, "out", mine, text, ts, mid=mid,
+                                             envelope=wire, restored=True)
+                break
+            else:
+                remaining.append((envelope, ts, mid))
+        if changed:
+            self._changed()
+        return remaining
+
+    def _lookup_sent_history_key(self, peer, canon, generation, mine, private_key, messages, tried):
+        job = (canon, generation)
+        with self._chat_lock:
+            if job in self._sent_history_lookups or generation != self._connect_gen:
+                return
+            self._sent_history_lookups.add(job)
+
+        def restore():
+            try:
+                public_key = self._peer_pubkey(peer, refresh=True).get("pubkey")
+                with self._chat_lock:
+                    current = generation == self._connect_gen
+                if current and public_key and public_key not in tried and self._my_name() == mine:
+                    self._restore_sent_history(canon, mine, private_key, messages, (public_key,))
+            finally:
+                with self._chat_lock:
+                    self._sent_history_lookups.discard(job)
+
+        threading.Thread(target=restore, daemon=True, name="cubeon-sent-history-key").start()
 
     def _publish_async(self) -> None:
         """Fire-and-forget version of _ensure_pubkey_published().
@@ -1590,7 +1663,7 @@ class FriendsService:
         threading.Thread(target=self._ensure_pubkey_published, daemon=True,
                          name="cubeon-pubkey-publish").start()
 
-    def _peer_pubkey(self, name: str) -> dict:
+    def _peer_pubkey(self, name: str, *, refresh: bool = False) -> dict:
         """A friend's advertised E2EE public key, cached per TTL window.
 
         Returns {"ok", "pubkey"} on success or {"ok": False, "error"} with a
@@ -1603,7 +1676,7 @@ class FriendsService:
         if not canon:
             return {"ok": False, "error": "That doesn't look like a Cubeon name."}
         cached = self._peer_pubkeys.get(canon)
-        if cached:
+        if cached and not refresh:
             pubkey, cached_at = cached
             if time.monotonic() - cached_at <= _PUBKEY_TTL_S:
                 return {"ok": True, "pubkey": pubkey}
@@ -1646,13 +1719,10 @@ class FriendsService:
         return self.send_chat(to, text, confirm=True)
 
     def send_chat(self, to: str, text: str, *, confirm: bool = False) -> dict:
-        """POST /dm: encrypt `text` for the friend and hand the envelope to
-        the relay. The relay stores/forwards only ciphertext - and, crucially,
-        only the recipient can ever decrypt it (a sender's shared secret needs
-        the peer's key, which never leaves the peer). So the outbound line
-        enters the ring when the relay's *echo* confirms the message was
-        stored, not here: the transcript never shows a message that didn't
-        actually land."""
+        """Encrypt text for the friend and give the relay only ciphertext.
+
+        The outbound line enters confirmed history after the relay echoes it.
+        """
         to = (to or "").strip()
         text = (text or "").strip()
         if not to:
@@ -1824,9 +1894,18 @@ class FriendsService:
         if viewing and canon and msgs:
             self.mark_read(peer)
             self._report_seen(canon, msgs)
-        return {"friend": peer, "you": you,
-                "messages": [m for m in msgs if m["seq"] > after] if after >= 0 else msgs[-_CHAT_PAGE:],
-                "typing": typing, "seen_id": seen}
+        updates = [m for m in msgs if m["seq"] > after] if after >= 0 else msgs
+        payload = {"friend": peer, "you": you,
+                   "messages": updates if after >= 0 else updates[-_CHAT_PAGE:],
+                   "typing": typing, "seen_id": seen}
+        if viewer == "launcher" and any(m.get("restored") for m in updates):
+            # Arrival sequences stay monotonic for existing clients. The
+            # launcher can replace its view once to place backfilled lines
+            # among previously rendered messages by original send time.
+            ordered = sorted(msgs, key=_message_order)
+            payload["messages"] = ordered[-_CHAT_PAGE:] if after < 0 else ordered
+            payload["history_cursor"] = msgs[-1]["seq"]
+        return payload
 
     def close_bridge_chat(self, friend: str) -> dict:
         """Release only Minecraft's viewing lease; launcher viewing is independent."""

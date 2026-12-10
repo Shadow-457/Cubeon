@@ -29,7 +29,7 @@ FLEXIBLE INPUT (2026-09-07)
 Any image Pillow can read is accepted (PNG/JPEG/WebP/GIF/BMP...). The file
 only has to be a real, decodable image; shape is not a precondition:
 
-  * Already cape-shaped (2:1, sane width) -> kept as-is.
+  * Already cape-shaped (2:1, power-of-two width) -> kept as-is, up to 1024x512.
   * Anything else -> drawn onto a proper cape layout: the source is scaled
     to fit the visible back panel (the 10x16 region), everything else
     transparent. No user should ever have to learn what "64x32" means.
@@ -44,7 +44,9 @@ import uuid
 import tempfile
 import threading
 
-from PIL import Image, ImageSequence
+from math import isqrt
+
+from PIL import Image
 
 from .paths import CAPES_DIR, CSL_LOCAL_CAPES_DIR
 from .config import save_config
@@ -64,13 +66,17 @@ BUILTIN_CAPES_DIR = os.path.join(os.path.dirname(_DEFAULT_CAPE_PATH), "builtin")
 # up to a power-of-two width, so accept those too - the preview/sync math is
 # ratio-relative and handles any of them.
 _VALID_CAPE_WIDTHS = {64, 128, 256, 512, 1024}
+_MAX_CAPE_WIDTH = max(_VALID_CAPE_WIDTHS)
 
 # Hard input limit. Real capes are tiny; anything past this is either a
 # camera photo or an accident, and both are better rejected than decoded.
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
-MAX_GIF_FRAMES = 500
+MAX_ANIMATION_FRAMES = 500
 MAX_SOURCE_PIXELS = 16_000_000
 MAX_DECODED_PIXELS = 64_000_000
+MAX_ANIMATION_PIXELS = 16 * 1024 * 1024
+MAX_ANIMATION_BYTES = 32 * 1024 * 1024
+_MAX_PREVIEW_PIXELS = 1_500_000
 _LOCK = threading.RLock()
 
 
@@ -99,7 +105,9 @@ def _frame_sheet_size(w: int, h: int) -> tuple[int, int]:
     whole sheet, and honoring that keeps HD uploads crisp instead of crushing
     them to 64x32.
     """
-    if h > 0 and w == h * 2 and w in _VALID_CAPE_WIDTHS:
+    if w >= 64 and w == h * 2 and (w & (w - 1)) == 0:
+        if w > _MAX_CAPE_WIDTH:
+            raise ValueError("Cape sheets can be up to 1024×512.")
         return w, h
     return 64, 32
 
@@ -146,7 +154,7 @@ def validate_cape_file(path: str) -> tuple[bool, str]:
 
 
 def _decode_cape(path):
-    """Decode every composited GIF frame before publishing any library files."""
+    """Decode composited frames before publishing any library files."""
     try:
         if os.path.getsize(path) > MAX_SOURCE_BYTES:
             raise ValueError("That file is too large (over 8 MB).")
@@ -154,23 +162,35 @@ def _decode_cape(path):
             pixels = source.width * source.height
             if pixels > MAX_SOURCE_PIXELS:
                 raise ValueError("Choose an image with fewer than 16 million pixels.")
-            animated = source.format == "GIF" and source.n_frames > 1
-            count = source.n_frames if animated else 1
-            if count > MAX_GIF_FRAMES or pixels * count > MAX_DECODED_PIXELS:
-                raise ValueError("Choose a shorter GIF or one with smaller frames.")
+            count = source.n_frames if source.format in {"GIF", "PNG", "WEBP"} else 1
+            # APNG may contain a separate fallback image outside the animation.
+            start = int(source.format == "PNG" and bool(source.info.get("default_image")))
+            frame_count = count - start
+            if frame_count < 1:
+                raise ValueError("That cape has no readable frames.")
+            width, height = _frame_sheet_size(source.width, source.height)
+            limit = min(MAX_ANIMATION_FRAMES, MAX_ANIMATION_PIXELS // (width * height))
+            if frame_count > limit:
+                raise ValueError(f"A {width}×{height} cape can have up to {limit} frames. "
+                                 "Trim the animation or choose a smaller cape sheet.")
+            if pixels * count > MAX_DECODED_PIXELS:
+                raise ValueError("Choose a shorter animation or one with smaller source frames.")
             frames, durations = [], []
-            loop = source.info.get("loop")
-            for frame in ImageSequence.Iterator(source) if animated else (source,):
-                sheet = _to_cape_sheet(frame.convert("RGBA"))
-                if animated and sheet.width > 128:
-                    sheet = sheet.resize((128, 64), Image.Resampling.NEAREST)
-                frames.append(sheet)
-                durations.append(max(10, min(655350, int(frame.info.get("duration", 100) or 100))))
+            loop = source.info.get("loop") if frame_count > 1 else None
+            if source.format != "GIF" and loop:
+                # The manifest stores GIF repeat counts. APNG and WebP count plays.
+                loop = loop - 1 or None
+            if loop is not None and not 0 <= loop <= 65535:
+                raise ValueError("Choose an animation with at most 65,535 repeats.")
+            for index in range(start, count):
+                source.seek(index)
+                frames.append(_to_cape_sheet(source))
+                durations.append(max(10, min(655350, round(source.info.get("duration", 100) or 100))))
             return frames, durations, loop
     except ValueError:
         raise
     except Exception as error:
-        raise ValueError("Couldn't read that file as an image. Try another image or GIF.") from error
+        raise ValueError("Couldn't read that cape image.") from error
 
 
 def _write_bytes(path, data):
@@ -212,20 +232,22 @@ def animation_info(filename):
     path = get_cape_path(filename) + ".frames.json"
     try:
         if os.path.islink(path) or os.path.getsize(path) > 64 * 1024:
-            raise ValueError("That GIF cape needs to be imported again.")
+            raise ValueError("That animated cape needs to be imported again.")
         with open(path, encoding="utf-8") as stream:
             data = json.load(stream)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as error:
-        raise ValueError("That GIF cape needs to be imported again.") from error
+        raise ValueError("That animated cape needs to be imported again.") from error
     if (not isinstance(data, dict) or data.get("schema") != 1
-            or type(data.get("count")) is not int or not 2 <= data["count"] <= MAX_GIF_FRAMES
-            or data.get("width") not in (64, 128) or data.get("height") != data["width"] // 2
+            or type(data.get("count")) is not int or not 2 <= data["count"] <= MAX_ANIMATION_FRAMES
+            or type(data.get("width")) is not int or data["width"] not in _VALID_CAPE_WIDTHS
+            or type(data.get("height")) is not int or data["height"] != data["width"] // 2
+            or data["width"] * data["height"] * data["count"] > MAX_ANIMATION_PIXELS
             or not isinstance(data.get("durations"), list) or len(data["durations"]) != data["count"]
             or any(type(d) is not int or not 10 <= d <= 655350 for d in data["durations"])
             or data.get("loop") is not None and (type(data["loop"]) is not int or not 0 <= data["loop"] <= 65535)):
-        raise ValueError("That GIF cape needs to be imported again.")
+        raise ValueError("That animated cape needs to be imported again.")
     return data
 
 
@@ -289,6 +311,9 @@ def add_custom_cape(src_path: str, display_name: str, *, store_id: str | None = 
     os.makedirs(CAPES_DIR, exist_ok=True)
     dest = os.path.join(CAPES_DIR, filename)
     entry = {"filename": filename, "name": display_name.strip()[:80] or safe_name}
+    width, height = frames[0].size
+    if width > 64:
+        entry["width"] = width
     if store_id is not None:
         if (not re.fullmatch(r"[a-z][a-z0-9_-]{2,63}", store_id) or
                 not isinstance(store_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", store_sha256)):
@@ -296,7 +321,6 @@ def add_custom_cape(src_path: str, display_name: str, *, store_id: str | None = 
         entry.update(store_id=store_id, store_sha256=store_sha256)
     files = {dest: _png_bytes(frames[0])}
     if len(frames) > 1:
-        width, height = frames[0].size
         atlas = Image.new("RGBA", (width, height * len(frames)))
         for index, frame in enumerate(frames):
             atlas.paste(frame, (0, index * height))
@@ -304,8 +328,8 @@ def add_custom_cape(src_path: str, display_name: str, *, store_id: str | None = 
         files[dest + ".gif"] = _gif_bytes(frames, durations, loop)
         files[dest + ".frames.json"] = json.dumps({"schema": 1, "count": len(frames),
             "width": width, "height": height, "durations": durations, "loop": loop}).encode("utf-8")
-        if any(len(data) > MAX_SOURCE_BYTES for data in files.values()):
-            raise ValueError("Choose a shorter or simpler GIF (the saved cape must fit in 8 MB).")
+        if any(len(data) > MAX_ANIMATION_BYTES for data in files.values()):
+            raise ValueError("Choose a shorter or simpler animation (each saved cape file must fit in 32 MB).")
         entry["animated"] = True
     with _LOCK:
         try:
@@ -353,18 +377,18 @@ def set_active_cape(cfg: dict, filename: str | None) -> None:
         info = animation_info(filename)
         entry = next((entry for entry in list_capes() if entry.get("filename") == filename), {})
         if entry.get("animated") and info is None:
-            raise ValueError("That GIF cape needs to be imported again.")
+            raise ValueError("That animated cape needs to be imported again.")
         if info:
             atlas = path + ".frames.png"
             try:
-                if os.path.islink(atlas) or os.path.getsize(atlas) > MAX_SOURCE_BYTES:
+                if os.path.islink(atlas) or os.path.getsize(atlas) > MAX_ANIMATION_BYTES:
                     raise ValueError("Invalid animation atlas")
                 with Image.open(atlas) as image:
                     if image.format != "PNG" or image.size != (info["width"], info["height"] * info["count"]):
                         raise ValueError("Invalid animation atlas")
                     image.verify()
             except (OSError, ValueError) as error:
-                raise ValueError("That GIF cape needs to be imported again.") from error
+                raise ValueError("That animated cape needs to be imported again.") from error
     _set_selection(cfg, {"active_cape": filename, "hide_cubeon_cape": False})
 
 
@@ -517,6 +541,7 @@ def render_cape_preview(filename: str, out_path: str, scale: int = 10) -> str:
     src_path = get_cape_path(filename)
     info = animation_info(filename)
     if info:
+        scale = min(scale, max(1, isqrt(_MAX_PREVIEW_PIXELS // (160 * info["count"]))))
         with Image.open(src_path + ".frames.png") as source:
             frames = []
             n = info["width"] // 64
@@ -530,10 +555,6 @@ def render_cape_preview(filename: str, out_path: str, scale: int = 10) -> str:
         img = img.convert("RGBA")
         n = max(1, img.width // 64)  # HD scale factor (1 for a vanilla 64x32)
         back = img.crop((1 * n, 1 * n, 11 * n, 17 * n))
-        # Reduce an HD cape back to its logical 10x16 grid first, then blow it
-        # up at `scale` with nearest-neighbour so the pixels stay square.
-        if n > 1:
-            back = back.resize((10, 16), Image.NEAREST)
         back = back.resize((10 * scale, 16 * scale), Image.NEAREST)
         back.save(out_path)
     return out_path

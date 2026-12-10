@@ -249,6 +249,7 @@ DEFAULT_CONFIG = {
     # can never stop a version from launching. Cleared when a version is
     # deleted.
     "version_labels": {},
+    "instance_covers": {},
     # Discord Rich Presence - show a "Cubeon" activity on your Discord profile
     # (like TLauncher shows itself as a game). Requires the Discord desktop app
     # running on this machine AND discord_client_id set; see

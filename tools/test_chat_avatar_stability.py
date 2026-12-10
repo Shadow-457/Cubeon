@@ -101,14 +101,17 @@ with tempfile.TemporaryDirectory() as directory:
             refresh()
             check("polling an unchanged self PFP never reopens the file", reads.call_count == 0)
 
-        friend_rows = tuple(friends_list.controls)
+        def visible_friends():
+            return tuple(row for row in friends_list.controls if isinstance(row, ft.Container))
+
+        friend_rows = visible_friends()
         request_rows = tuple(requests_list.controls)
         avatars = tuple(avatar_image(row) for row in friend_rows + request_rows)
         self_image = you_avatar.content
         friend_rows[0].on_click(SimpleNamespace(control=friend_rows[0]))
         header_image = header_avatar.content
         check("selecting a conversation retains roster rows and avatars",
-              tuple(friends_list.controls) == friend_rows
+              visible_friends() == friend_rows
               and all(avatar_image(row) is image
                       for row, image in zip(friend_rows + request_rows, avatars)))
         check("avatars use gapless playback with separate header and roster controls",
@@ -132,7 +135,7 @@ with tempfile.TemporaryDirectory() as directory:
               friend_rows[0].content.controls[1].controls[1].value == "new message"
               and friend_rows[0].content.controls[2].controls[1].content.value == "99+")
         check("friend and request rows survive unrelated roster changes",
-              tuple(friends_list.controls) == friend_rows
+              visible_friends() == friend_rows
               and tuple(requests_list.controls) == request_rows)
 
         sources["Alice"] = base64.b64encode(b"changed face").decode("ascii")
@@ -152,7 +155,7 @@ with tempfile.TemporaryDirectory() as directory:
         sources["Bobby"] = base64.b64encode(b"renamed face").decode("ascii")
         refresh()
         check("renaming a friend retains the row and updates their face",
-              friends_list.controls[1] is friend_rows[1]
+              visible_friends()[1] is friend_rows[1]
               and friend_rows[1].content.controls[1].controls[0].value == "Bobby"
               and avatar_image(friend_rows[1]) is avatars[1]
               and avatars[1].src == sources["Bobby"])
@@ -167,7 +170,7 @@ with tempfile.TemporaryDirectory() as directory:
         query.on_change(SimpleNamespace(control=query))
         query.value = ""
         query.on_change(SimpleNamespace(control=query))
-        check("filtering restores cached friend rows", tuple(friends_list.controls) == friend_rows)
+        check("filtering restores cached friend rows", visible_friends() == friend_rows)
 
         picture.write_bytes(b"new uploaded profile picture")
         refresh()

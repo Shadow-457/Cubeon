@@ -80,6 +80,8 @@ check("retention keeps the most recent days", today.isoformat() in bounded)
 fixture = dict(legacy, sessions_played=4, activity={
     today.isoformat(): {"seconds_played": 7200, "sessions_played": 2, "sessions_hosted": 2},
     (today - timedelta(days=7)).isoformat(): {"seconds_played": 3600, "sessions_played": 1, "sessions_hosted": 1},
+    (today - timedelta(days=62)).isoformat(): {"seconds_played": 1800},
+    (today - timedelta(days=370)).isoformat(): {"seconds_played": 14400},
 })
 first = activity.period_summary(fixture, "recent_week", today=today)
 second = activity.period_summary(fixture, "previous_week", today=today)
@@ -144,16 +146,33 @@ check("the playtime timeline is the only series",
       len(histogram.cubeon_series) == 1)
 
 from ui.stats_tab import _chart_values
-month = activity.range_summary(fixture, 30)
-weekly, labels = _chart_values(month, True)
-check("weekly groups preserve all thirty days of playtime", abs(sum(weekly)-sum(month["hours"])) < .0001 and 4 <= len(weekly) <= 6)
+from ui.stats_chart import PlaytimeChart
+last_30_days = activity.range_summary(fixture, 30)
+weekly, labels = _chart_values(last_30_days, "Week")
+check("weekly groups preserve all thirty days of playtime",
+      abs(sum(weekly) - sum(last_30_days["hours"])) < .0001 and 4 <= len(weekly) <= 6)
 grouping = next(control for control in stats_controls if control.data == "stats-chart-grouping")
+range_label = next(control for control in stats_controls if control.data == "stats-chart-range")
+readout = next(control for control in stats_controls if control.data == "stats-chart-readout")
+plot = next(control for control in stats_controls if getattr(control, "content", None) is histogram)
+plot.on_tap_down(types.SimpleNamespace(local_position=ft.Offset(611, 100)))
+check("selecting today's point shows its exact duration", readout.value == "Today · 2h")
 grouping.selected_index = 1
 grouping.on_change(types.SimpleNamespace(control=grouping))
 check("Week toggle updates the actual timeline", len(histogram.cubeon_series[0][1]) == len(weekly))
+grouping.selected_index = 2
+grouping.on_change(types.SimpleNamespace(control=grouping))
+monthly = histogram.cubeon_series[0][1]
+check("Month paints twelve calendar buckets from recorded playtime",
+      len(monthly) == 12 and abs(sum(monthly) - 3.5) < .0001
+      and range_label.value == "Last 12 months" and readout.value == "3h 30m recorded in this range")
 grouping.selected_index = 0
 grouping.on_change(types.SimpleNamespace(control=grouping))
-check("Day toggle restores all thirty points", len(histogram.cubeon_series[0][1]) == 30)
+check("Day toggle restores all thirty points", len(histogram.cubeon_series[0][1]) == 30
+      and range_label.value == "Last 30 days")
+short_chart = PlaytimeChart("#46BA34", "#293023", "#9DB394")
+short_chart.set_values([1 / 120, 0], ["Yesterday", "Today"])
+check("short sessions use a minute-scale chart", 0 < short_chart.canvas.cubeon_chart_maximum < 1)
 check("four overview cards are present", len([control for control in stats_controls if str(control.data).startswith("stats-metric:")]) == 4)
 dashboard = next(control for control in stats_controls if control.data == "stats-dashboard")
 check("Stats has only overview, timeline and server activity",

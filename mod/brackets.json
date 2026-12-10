@@ -10,10 +10,9 @@
     "the standalone HUD mod that became Cubeon Client brought ~800 lines per era",
     "of HUD rendering that track Minecraft's own GUI classes closely - closer than",
     "the Cubeon button ever did - so a jar",
-    "per exact version is what the HUD can actually be tested against. The ranges",
-    "below are still consecutive and the newest is still open-ended, so a",
-    "Minecraft released after this launcher falls into the newest bracket instead",
-    "of silently losing both the button and the HUD.",
+    "per exact version is what the HUD can actually be tested against. Each",
+    "release series ends at the next minor version so a new API cannot load",
+    "a JAR built for the previous release.",
     "",
     "The line between the two halves of this table is not an API change - it is a",
     "NAMESPACE change. Minecraft up to 1.21.11 ships obfuscated, so a Fabric mod's",
@@ -53,10 +52,8 @@
     "build time). 'none' for 26.x and later, which ship unobfuscated - nothing has",
     "to be remapped, so nothing may ask for mappings.",
     "",
-    "depends mirrors the absorbed HUD mod's '~<version>' so a future patch release",
-    "of the same minor still loads the newest jar of that minor; the newest bracket",
-    "is left",
-    "open-ended ('>=26.3') so a 26.x released after this launcher still works.",
+    "depends uses '~<version>' so a patch release of the same minor loads",
+    "that minor's JAR until it needs a separate build.",
     "",
     "Fabric builds below 1.20 are deliberately absent: these sources use modern",
     "APIs. Forge 1.8.9 has a separate Java 8/SRG port in mod/forge189, built by",
@@ -791,8 +788,34 @@
       ],
       "java": ">=25",
       "min": "26.3",
-      "below": null,
-      "depends": ">=26.3"
+      "below": "26.4",
+      "depends": "~26.3"
+    },
+    {
+      "key": "26.4",
+      "compile_against": "26.4",
+      "jdk": 25,
+      "mappings": "none",
+      "fabric_api": "0.169.2+26.4",
+      "overlays": [
+        "api-mojang",
+        "zoom-26.3",
+        "hud-26.3",
+        "cosmetics-26",
+        "cubeon-emote-mojang",
+        "freelook-mojang",
+        "camera-blur-26.3",
+        "chat-mojang",
+        "live-skin-mojang",
+        "skin-native-mojang",
+        "name-tag-mojang",
+        "tab-logo-mojang",
+        "loading-pearl"
+      ],
+      "java": ">=25",
+      "min": "26.4",
+      "below": "26.5",
+      "depends": "~26.4"
     }
   ]
 }

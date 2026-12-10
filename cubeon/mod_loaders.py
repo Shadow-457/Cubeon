@@ -21,7 +21,7 @@ from . import local_cache, net
 from .atomicio import write_json
 from .paths import MINECRAFT_DIR
 from .storage import runtime_dir
-from .versions import (get_installed_versions, install_version, version_folder, _load_version_json,
+from .versions import (get_installed_versions, install_version, _load_version_json,
                        _InstallCancelBridge, _PatchedMllDownloads,
                        _DownloadCancelled, _active_install, _make_resilient_download_file)
 
@@ -319,45 +319,12 @@ def install_fabric(mc_version: str, progress_cb, status_cb, max_cb) -> str:
     return install_mod_loader("fabric", mc_version, progress_cb, status_cb, max_cb)
 
 
-def get_fabric_loader_versions(mc_version: str) -> list[dict]:
-    """Return compatible Fabric loader versions for *mc_version*, newest first."""
-    def _fetch() -> list[dict]:
-        url = f"{_FABRIC_LOADER_URL}/{quote(mc_version, safe='')}"
-        data = net.get_json(url, timeout=8, attempts=2)
-        if not isinstance(data, list):
-            raise ValueError("Invalid Fabric loader version catalogue")
-        out = []
-        for entry in data:
-            if not isinstance(entry, dict):
-                continue
-            loader_info = entry.get("loader")
-            if isinstance(loader_info, dict) and isinstance(loader_info.get("version"), str):
-                out.append({
-                    "version": loader_info["version"],
-                    "stable": bool(loader_info.get("stable", True)),
-                })
-        if not out:
-            raise ValueError(f"No Fabric loader versions found for {mc_version}")
-        return out
-
-    return list(local_cache.cached_call(
-        "fabric_loader_versions", {"mc_version": mc_version},
-        _fetch, max_age=3600, stale_ok=True, background_refresh=True,
-    ))
-
-
 def _fabric_library_version(profile: dict) -> str | None:
     for library in profile.get("libraries") or []:
         name = library.get("name") if isinstance(library, dict) else None
         if isinstance(name, str) and name.startswith("net.fabricmc:fabric-loader:"):
             return name.split(":")[2]
     return None
-
-
-def get_installed_fabric_loader_version(version_id: str) -> str | None:
-    """Read the active Fabric build from the profile's library coordinates."""
-    profile = _load_version_json(version_folder(version_id), f"{version_id}.json")
-    return _fabric_library_version(profile or {})
 
 
 def _fabric_profile(mc_version: str, loader_version: str) -> dict:
@@ -405,63 +372,3 @@ def _install_fabric_sibling(canonical_id, mc_version, loader_version, callback,
         if existing is None:
             write_json(str(folder / f"{instance}.json"), dict(profile, id=instance))
     return instance
-
-
-def change_fabric_loader_version(
-    version_id: str,
-    mc_version: str,
-    new_loader_version: str,
-    *,
-    status_cb=None,
-) -> str:
-    """Download Fabric's libraries, then atomically update one existing profile."""
-    from . import storage
-    from .watchdog import live_sessions
-    from .versions import dependents_of
-
-    with _active_install(version_id):
-        folder = version_folder(version_id)
-        filename = f"{version_id}.json"
-        profile = _load_version_json(folder, filename)
-        current = _fabric_library_version(profile or {})
-        if not current or profile.get("inheritsFrom") != mc_version:
-            raise ValueError("This instance needs a complete Fabric profile for the selected Minecraft version.")
-        if current == new_loader_version:
-            return current
-        affected = {version_id, *dependents_of(version_id)}
-        if any(session.get("version") in affected for session in live_sessions()):
-            raise RuntimeError("Quit Minecraft before changing this Fabric loader.")
-
-        previous = _fabric_profile(mc_version, current)
-        replacement = _fabric_profile(mc_version, new_loader_version)
-        libraries = replacement["libraries"]
-        replaced = {tuple(lib["name"].split(":")[:2])
-                    for source in (previous, replacement) for lib in source["libraries"]}
-        updated = dict(profile)
-        updated["libraries"] = [
-            lib for lib in profile["libraries"] if tuple(lib["name"].split(":")[:2]) not in replaced
-        ] + libraries
-        if not profile.get("mainClass") or profile["mainClass"] == previous.get("mainClass"):
-            updated["mainClass"] = replacement["mainClass"]
-
-        arguments = dict(profile.get("arguments") or {})
-        old_arguments = previous.get("arguments") or {}
-        new_arguments = replacement.get("arguments") or {}
-        for kind in old_arguments.keys() | new_arguments.keys():
-            custom = list(arguments.get(kind) or [])
-            for value in old_arguments.get(kind, []):
-                if value in custom:
-                    custom.remove(value)
-            arguments[kind] = list(new_arguments.get(kind, [])) + custom
-        if arguments or "arguments" in profile:
-            updated["arguments"] = arguments
-
-        callback = {"setStatus": status_cb} if status_cb else {}
-        _download_fabric_libraries(Path(folder).parent.parent, libraries, callback)
-
-        storage.assert_writable()
-        if (_load_version_json(folder, filename) != profile
-                or any(session.get("version") in affected for session in live_sessions())):
-            raise RuntimeError("This instance changed while Fabric was downloading. Try again.")
-        write_json(os.path.join(folder, filename), updated)
-    return new_loader_version

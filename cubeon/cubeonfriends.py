@@ -21,11 +21,8 @@ remaps nothing at runtime, so no single jar can hold both.
 
 The other is the HUD. Merging the Cubeon Client HUD in brought per-era rendering code that
 tracks Minecraft's own GUI classes closely - closer than the Cubeon button ever
-did - so a jar per exact version is what can actually be tested. The ranges stay
-consecutive and the newest stays open-ended, so a Minecraft released after this
-launcher falls into the newest bracket instead of silently losing the button and
-the HUD. mod/brackets.json is the table, shared with the Gradle build so the two
-can't disagree.
+did. Each JAR is scoped to its tested release series. mod/brackets.json is the
+table shared by the launcher and Gradle build.
 
 Fabric API is required for the HUD and the launcher installs it alongside this
 jar; the mod only *recommends* it, so a missing API costs the HUD and never the
@@ -124,14 +121,7 @@ def parse_mc_version(text: str | None) -> tuple[int, int, int] | None:
 
 
 def pick_bracket(mc_version: str | None) -> dict | None:
-    """The bracket whose range contains mc_version, or None if unsupported.
-
-    A bracket with no "below" is open-ended, which the newest one always is: a
-    Minecraft released after this launcher should still get the newest jar rather
-    than silently losing the Friends button. Being wrong about that costs the
-    button (the mixin is declared non-required); refusing to install costs it for
-    certain.
-    """
+    """The bracket whose range contains mc_version, or None if unsupported."""
     version = parse_mc_version(mc_version)
     if version is None:
         return None

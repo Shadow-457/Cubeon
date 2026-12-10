@@ -727,6 +727,25 @@ body.inapp .theme{display:none}
       </details>
     </div>
   </dialog>
+  <dialog class="workspace-drawer" id="skyDrawer" aria-labelledby="skyTitle">
+    <header class="drawer-heading">
+      <h2 id="skyTitle">Sky</h2>
+      <button class="ibtn drawer-close" type="button" data-close-drawer aria-label="Close Sky"><i data-i="close"></i></button>
+    </header>
+    <div class="drawer-content sky-content">
+      <p>Import a 360° panorama for the Overworld. A 2:1 image wraps best. Other shapes stretch to fit.</p>
+      <p class="mu">Enable the exported pack with OptiFine Custom Sky or Skyboxify on Fabric.</p>
+      <button class="gb" id="skyPick" type="button" autofocus><i data-i="upload"></i>Import image</button>
+      <input id="skyFile" type="file" accept=".hdr,.rgbe,.png,.jpeg,.jpg,.webp,.avif,image/png,image/jpeg,image/webp,image/avif" hidden>
+      <p class="mu">Radiance HDR (.hdr, .rgbe), PNG, JPEG, WebP, or AVIF</p>
+      <img id="skyPreview" alt="The six faces of the Minecraft sky texture" hidden>
+      <p class="mu" id="skyStatus" role="status"></p>
+    </div>
+    <footer class="drawer-actions">
+      <button class="gb" id="skyRemove" type="button" hidden>Remove sky</button>
+      <button class="btn guest" id="skyApply" type="button" disabled>Apply sky</button>
+    </footer>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="workspace-task" id="workspaceTask" hidden role="status" aria-live="polite"><div><span id="workspaceTaskLabel"></span><button type="button" id="workspaceTaskClose" hidden aria-label="Dismiss backup status">×</button></div><progress id="workspaceTaskProgress" max="1" value="0" aria-label="Workspace backup progress"></progress></div>
   <div class="app-drop-zone" id="dropZone" hidden>Drop a file to import<span>Resource-pack ZIP · 64×64 skin PNG · workspace backup</span></div>
@@ -782,6 +801,7 @@ body.inapp .theme{display:none}
             <div class="canvas-meta"><span id="edPath"></span><small id="canvasDocumentMeta"></small></div>
           </div>
           <button class="gb canvas-import" id="canvasImport" type="button" title="Import an image as this texture · Ctrl / ⌘ Shift I" aria-label="Import image as texture"><i data-i="upload"></i><span>Import image</span></button>
+          <button class="gb" id="canvasSky" type="button" aria-haspopup="dialog" aria-controls="skyDrawer" hidden><i data-i="sun"></i>Sky</button>
           <button class="gb canvas-animate" id="canvasAnimate" type="button" hidden><i data-i="pack"></i>Create animation</button>
           <button class="gb animation-rail-toggle" id="edFramesToggle" type="button" aria-label="Animation frames" aria-controls="edFrames" aria-expanded="false" title="Animation frames" hidden><i data-i="pack"></i>Frames</button>
         </div>
@@ -818,7 +838,18 @@ body.inapp .theme{display:none}
             <button class="canvas-control" type="button" id="edResetTexture" aria-label="Reset texture to default" title="Reset texture to vanilla default">Reset</button>
           </div></div>
         </div>
-        <div class="pv" id="edPv"><div class="pv-shadow" id="pvShadow"></div><div class="pvs" id="pvS"><div class="pvw" id="pvW"></div></div><div id="pvT"></div><div class="pvh">Click a face to edit its texture · drag to rotate · scroll to zoom</div><div class="pvc"><button class="gb" type="button" id="pvAuto">Auto-rotate: on</button><button class="gb" type="button" id="pvReset">Reset view</button></div></div>
+        <div class="pv" id="edPv">
+          <canvas id="pvSky" aria-hidden="true" hidden></canvas>
+          <div class="pv-shadow" id="pvShadow"></div>
+          <div class="pvs" id="pvS"><div class="pvw" id="pvW"></div></div>
+          <div id="pvT"></div>
+          <div class="pvh">Click a face to edit its texture · drag to rotate · scroll to zoom</div>
+          <div class="pvc">
+            <button class="gb" type="button" id="pvAuto">Auto-rotate: on</button>
+            <button class="gb" type="button" id="pvReset">Reset view</button>
+            <button class="gb" type="button" id="pvSkyToggle" aria-pressed="false" hidden>Show sky</button>
+          </div>
+        </div>
       </section>
       <aside class="animation-rail" id="edFrames" aria-label="Animation frames" hidden>
         <div class="animation-rail-content animation-studio" id="edAnimation">
@@ -1461,6 +1492,7 @@ body.inapp .theme{display:none}
 <script src="animation-controls.js"></script>
 <script src="image-import.js"></script>
 <script src="glow-brush.js"></script>
+<script src="sky.js"></script>
 <script src="editor.js"></script>
 <script src="editor-layout.js"></script>
 <script src="workspace.js"></script>

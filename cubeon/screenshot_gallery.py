@@ -21,7 +21,6 @@ and re-encoded per visit with no cache. Both are now cached:
 
 from __future__ import annotations
 
-import base64
 import io
 import os
 from datetime import datetime
@@ -152,11 +151,12 @@ def _bounded_render_cache_path(filename: str, max_size) -> str:
                         f"{stem}{ext}.{max_size[0]}x{max_size[1]}.png")
 
 
-def _read_cache_b64(path: str) -> str | None:
-    """base64 of a cached render, or None on any read failure."""
+def _read_cache(path: str, source_mtime: float) -> bytes | None:
+    """Read a current render, using the timestamp of the file we opened."""
     try:
         with open(path, "rb") as f:
-            return base64.b64encode(f.read()).decode("ascii")
+            if os.fstat(f.fileno()).st_mtime >= source_mtime:
+                return f.read()
     except OSError:
         return None
 
@@ -178,11 +178,11 @@ def _write_cache(path: str, data: bytes) -> None:
             pass
 
 
-def image_base64(filename: str, *, max_size=(960, 640), quality: int = 88) -> str:
-    """Decode and bound a screenshot, returning raw base64 for ``ft.Image``.
+def image_bytes(filename: str, *, max_size=(960, 640)) -> bytes:
+    """Decode and bound a screenshot, returning PNG bytes for ``ft.Image``.
 
     Render is disk-cached (keyed by the source's mtime + the size bucket),
-    so revisiting the gallery re-encodes a small cached PNG instead of
+    so revisiting the gallery reads a small cached PNG instead of
     re-decoding the full-resolution screenshot every time.
     """
     path = _safe_path(filename)
@@ -191,17 +191,23 @@ def image_base64(filename: str, *, max_size=(960, 640), quality: int = 88) -> st
     except OSError:
         raise FileNotFoundError(filename)
     cache_path = _bounded_render_cache_path(filename, max_size)
-    cached = _read_cache_b64(cache_path)
-    if cached is not None and os.path.getmtime(cache_path) >= source_mtime:
+    cached = _read_cache(cache_path, source_mtime)
+    if cached:
         return cached
     with Image.open(path) as source:
-        image = ImageOps.exif_transpose(source).convert("RGBA")
+        ImageOps.exif_transpose(source, in_place=True)
+        opaque_rgb = source.mode == "RGB" and "transparency" not in source.info
+        # Resize ordinary game captures before adding opaque alpha, so there
+        # is only one full-resolution pixel buffer.
+        image = source if source.mode == "RGBA" or opaque_rgb else source.convert("RGBA")
         image.thumbnail(max_size, Image.Resampling.LANCZOS)
+        if opaque_rgb:
+            image = image.convert("RGBA")
         out = io.BytesIO()
         image.save(out, format="PNG", optimize=True)
         out_bytes = out.getvalue()
     _write_cache(cache_path, out_bytes)
-    return base64.b64encode(out_bytes).decode("ascii")
+    return out_bytes
 
 
 def clipboard_path(filename: str) -> str:

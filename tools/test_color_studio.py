@@ -172,7 +172,8 @@ class StudioTests(unittest.TestCase):
         with patch.object(threading.Thread, 'start'), patch('builtins.open', wraps=open):
             driver = app_driver.build_headless()
             switch = inspect.getclosurevars(driver.tabs()['settings'].on_click).nonlocals['switch_tab']
-            root = inspect.getclosurevars(switch).nonlocals['tabs']['settings']
+            switch('settings')
+            root = inspect.getclosurevars(switch).nonlocals['tabs']['settings'].content
             studio = next(control for control in walk(root) if getattr(control, 'data', None) == 'color-studio')
             root.select_section('appearance')
             self.assertIn(studio, list(walk(root)))

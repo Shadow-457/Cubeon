@@ -31,7 +31,10 @@ function createElement(tag) {
     },
     putImageData(image) { pixels = image.data; },
   };
-  return Object.assign(element, {getContext: () => context, toDataURL: () => 'data:image/png,fixture'});
+  return Object.assign(element, {
+    getContext: () => context,
+    toDataURL: () => 'data:image/png;base64,' + Buffer.from(pixels || []).toString('base64'),
+  });
 }
 
 const codec = {
@@ -62,8 +65,9 @@ function textureDoc(id, changes) {
   data.data.set([220, 20, 40, 255, 20, 180, 40, 255], (2 * w + 1) * 4);
   const cv = Object.assign(createElement('canvas'), {width: w, height: h});
   cv.getContext('2d').putImageData(data);
-  const layer = {data, visible: true, opacity: 1, depth: 0, ...changes};
-  return {id, e, w, h, data, cv, layers: [layer]};
+  const layers = (Array.isArray(changes) ? changes : [changes])
+    .map(layer => ({data, visible: true, opacity: 1, depth: 0, ...layer}));
+  return {id, e, w, h, data, cv, layers};
 }
 
 async function build(id, changes) {
@@ -124,8 +128,8 @@ async function exportFiles(fixtures) {
     const doc = textureDoc(id, changes);
     const pixels = codec.encode(doc.data);
     project.edits[id] = pixels;
-    const {data, ...layer} = doc.layers[0];
-    project.textureLayers[id] = {layers: [{...layer, pixels, id: 'base'}]};
+    project.textureLayers[id] = {layers: doc.layers.map(({data, ...layer}, index) =>
+      ({...layer, pixels: codec.encode(data), id: index ? 'layer-' + index : 'base'}))};
   }
   await sandbox.window.ResourcePacks.buildZip(project);
   return files;
@@ -137,7 +141,7 @@ function itemFaceZ(face) {
   const css = face.style.transform;
   const center = Number(css.match(/translate3d\([^,]+,[^,]+,([\d.-]+)px/)[1]);
   const offset = Number(css.match(/translateZ\(([\d.-]+)px/)[1]);
-  return 8 + (center - offset) * 16 / 170;
+  return 8 + (center + (face.className.endsWith('pv-face-back') ? -offset : offset)) * 16 / 170;
 }
 
 const mixedMap = new Uint8Array(256);
@@ -170,10 +174,87 @@ assert.equal(grass.parent, 'minecraft:block/block');
 assert.ok(grass.elements.some(element => element.faces.down?.texture === '#cubeon_relief_grass_block_top_mirror_0'
   && element.from[1] === -1));
 assert.ok(grass.elements.some(element => element.faces.up?.texture === '#cubeon_relief_grass_block_top_0'
-  && element.faces.up.tintindex === 0 && element.from[1] === 15 && element.to[1] === 15));
+  && element.faces.up.tintindex === undefined && element.from[1] === 15 && element.to[1] === 15));
 assert.ok(grass.elements.some(element => element.faces.south?.texture === '#cubeon_relief_grass_block_side_0'));
 assert.ok(Object.keys(blockFiles).some(path => path.endsWith('/grass_block_top/mirror/base.png')));
 assert.ok(Object.keys(blockFiles).some(path => path.endsWith('/grass_block_side/base.png')));
 assert.equal((await build('block/stone', {depth: 1, mirrorDepth: true})).length,
   (await build('block/stone', {depth: 1})).length);
-console.log('Bench plant and cuboid previews, signed and mirrored relief, and block and item export passed.');
+
+function paint(predicate, color) {
+  const image = new ImageData(16, 16);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    if (predicate(x, y)) image.data.set(color(x, y), (y * 16 + x) * 4);
+  }
+  return image;
+}
+const checker = paint(() => true, (x, y) => {
+  const shade = (x + y) % 2 ? 255 : 0;
+  return [shade, shade, shade, 255];
+});
+const frame = paint((x, y) => x === 0 || y === 0 || x === 15 || y === 15, () => [131, 84, 50, 255]);
+const checkerLayers = [{depth: .25, data: checker}, {depth: .5, data: frame}];
+const grassStrips = paint((x, y) => (y === 1 && x >= 7 && x < 13) || (x === 7 && y >= 2 && y < 14),
+  () => [251, 218, 116, 255]);
+const seamFiles = await exportFiles([
+  ['block/white_concrete', checkerLayers],
+  ['block/grass_block_top', {depth: 1, data: grassStrips}],
+]);
+const concrete = model(seamFiles, 'block/white_concrete');
+assert.ok(concrete.elements.some(element => element.faces.up && element.to[1] === 16.25));
+assert.ok(concrete.elements.some(element => element.faces.up?.texture === '#cubeon_relief_white_concrete_1'
+  && element.from.join() === '-0.75,16.75,16' && element.to.join() === '0,16.75,16.75'));
+assert.ok(concrete.elements.some(element => element.faces.south?.texture === '#cubeon_relief_white_concrete_1'
+  && element.from.join() === '-0.75,16,16.75' && element.to.join() === '0,16.75,16.75'));
+assert.ok(concrete.elements.every(element => element.to[1] !== 16.25 || !element.faces.south
+  || element.faces.south.texture !== '#cubeon_relief_white_concrete_0'));
+const framed = await build('block/white_concrete', checkerLayers);
+assert.ok(framed.some(face => face.dataset.reliefPixel && face.className.endsWith('pv-face-top')
+  && face.style.transform.includes('translate3d(-88.984375px,-92.96875px,88.984375px)')));
+
+const strips = model(seamFiles, 'block/grass_block');
+assert.equal(strips.ambientocclusion, false);
+const upright = strips.elements.find(element => element.faces.up && element.from.join() === '7,16,2');
+assert.equal(upright.faces.west.rotation, 270);
+assert.equal(upright.faces.west.cullface, 'up');
+assert.equal(upright.faces.west.tintindex, undefined);
+assert.deepEqual(upright.faces.west.uv, [7.25, 2, 7.75, 14]);
+assert.ok(strips.elements.some(element => element.faces.south?.cullface === 'up'
+  && element.from.join() === '8,16,2' && element.to.join() === '13,17,2'));
+assert.ok(!strips.elements.find(element => element.from.join() === '7,16,1').faces.south);
+
+function capPixels(face) {
+  return Buffer.from(face.style.backgroundImage.match(/base64,([^"]+)/)[1], 'base64');
+}
+const grassId = 'block/grass_block_top';
+const previewStrips = await build(grassId, {depth: 4, data: grassStrips});
+const caps = previewStrips.filter(face => face.dataset.reliefPixel && face.className.endsWith('pv-face-top'));
+assert.equal(caps.length, 1, 'coplanar strips share one textured cap');
+assert.deepEqual(capPixels(caps[0]), Buffer.from(grassStrips.data), 'the cap keeps the painted colors and transparent gaps');
+assert.equal(caps[0].style.pointerEvents, 'none');
+assert.equal(caps[0].children[0].style.pointerEvents, 'auto');
+assert.match(caps[0].children[0].style.clipPath, /^path\("M.*Z M.*Z"\)$/, 'the two strips share the clipped hit area');
+assert.equal(strips.elements[0].faces.up.tintindex, 0, 'the grass itself still uses biome tint');
+
+const neutral = paint((x, y) => x === 7 && y >= 2 && y < 4, () => [128, 128, 128, 255]);
+const gray = await build(grassId, {depth: .001, data: neutral});
+const grayCap = gray.find(face => face.dataset.reliefPixel && face.className.endsWith('pv-face-top'));
+const grayWall = gray.find(face => face.dataset.reliefPixel && face.className.endsWith('pv-face-left'));
+const grayPixel = (2 * 16 + 7) * 4;
+assert.deepEqual([...capPixels(grayCap).subarray(grayPixel, grayPixel + 4)], [73, 95, 45, 255]);
+assert.ok(parseFloat(grayWall.style.height) < .02, 'raster overlap cannot overwhelm a very thin wall');
+const grayBlock = model(await exportFiles([[grassId, {depth: 1, data: neutral}]]), 'block/grass_block');
+const grayRelief = grayBlock.elements.find(element => element.to[1] === 17);
+assert.equal(grayRelief.faces.up.tintindex, 0);
+assert.equal(grayRelief.faces.west.tintindex, 0);
+
+for (const depth of [0.001, 0.037, 0.437]) {
+  const fine = await build('item/wooden_hoe', {depth});
+  const front = fine.find(face => face.dataset.reliefPixel && face.className.endsWith('pv-face-front'));
+  const files = await exportFiles([['item/wooden_hoe', {depth}]]);
+  const exported = model(files, 'item/wooden_hoe');
+  const raised = exported.elements.find(element => element.faces.south?.texture === '#cubeon_relief_0');
+  assert.ok(Math.abs(raised.to[2] - (8.5 + depth)) < 1e-6);
+  assert.ok(Math.abs(itemFaceZ(front) - raised.to[2]) < 1e-6);
+}
+console.log('Bench previews and exports passed for plant, signed, mirrored, fine, joined, and painted relief.');

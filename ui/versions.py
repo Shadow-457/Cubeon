@@ -184,8 +184,7 @@ class VersionPicker:
                  get_instances=None, get_pack_name=None, on_open=None,
                  loaders=None, instance_exists=None, get_icon=None, on_set_icon=None,
                  get_supported_versions=None, on_create=None, on_upload_icon=None,
-                 version_filters=None, get_reusable_versions=None, is_running=None,
-                 on_change_fabric_loader=None):
+                 version_filters=None, get_reusable_versions=None, is_running=None):
         self.page = page
         self.get_selected = get_selected
         self.label_for = label_for or (lambda _v: None)
@@ -197,7 +196,6 @@ class VersionPicker:
         self.instance_exists = instance_exists
         self.get_reusable_versions = get_reusable_versions or (lambda _loader: {})
         self.is_running = is_running or (lambda _vid: False)
-        self.on_change_fabric_loader = on_change_fabric_loader
         self._launch_choice = None
         self.get_icon = get_icon or (lambda _v: None)
         self.on_set_icon = on_set_icon
@@ -951,14 +949,6 @@ class VersionPicker:
             edit,
         ]
         running = self.is_running(vid)
-        if (loader == "fabric" and base and not inst.get("incomplete")
-                and self.on_change_fabric_loader and self._launch_choice is None):
-            art_controls.append(ft.IconButton(
-                icon=ft.Icons.TUNE_ROUNDED, icon_size=16, icon_color=TEXT_DIM,
-                tooltip=hover_hint(i18n.t("Change Fabric loader version")),
-                data=f"instance-fabric-loader-{vid}", left=4, top=4, disabled=running,
-                on_click=lambda e: self.on_change_fabric_loader(vid, base),
-            ))
         art = ft.Container(
             # Keep the card's square region while centering the smaller icon.
             aspect_ratio=1.0,

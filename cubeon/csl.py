@@ -80,6 +80,7 @@ CUBEON_SKIN_API_ROOT **must** keep its trailing slash. Only the first
 skin-type key in a profile is honored, which is why the Worker emits the skin
 key before the cape key.
 """
+import hashlib
 import json
 import os
 from .atomicio import write_json
@@ -113,6 +114,8 @@ CUBEON_API_BASE = (os.environ.get("CUBEON_SKIN_API")
 CUBEON_SKIN_API_ROOT = CUBEON_API_BASE + "/skins/"
 
 CSL_MODRINTH_SLUG = "customskinloader"
+_CSL_264_JAR = "CustomSkinLoader_Universal-15.1+cubeon.26.4.jar"
+_CSL_151_SHA256 = "c8769a38b3cc1da2a7b2f5827d1a53a24cd1ef6d0784b1eb545569f5882a2ffb"
 
 # CSL resolves a non-http Legacy path against its own data dir
 # (.minecraft/CustomSkinLoader), so this is the same folder the built-in
@@ -326,16 +329,16 @@ def is_installed(mc_version: str | None, loader: str | None,
     dropped in by hand still counts - re-downloading over someone's manual
     install would be rude and would double-load the mod.
     """
+    return bool(_enabled_csl_names(mc_version, loader, version_id))
+
+
+def _enabled_csl_names(mc_version, loader, version_id):
     if not mc_version or loader not in MOD_CAPABLE_LOADERS:
-        return False
+        return []
     from .mods import resolve_profile_dir
     directory = resolve_profile_dir(mc_version, loader, version_id)
-    for mod in list_mods(mc_version, loader, version_id=version_id):
-        if not mod.get("enabled", True):
-            continue
-        if _is_csl(mod, directory, loader):
-            return True
-    return False
+    return [mod["filename"] for mod in list_mods(mc_version, loader, version_id=version_id)
+            if mod.get("enabled", True) and _is_csl(mod, directory, loader)]
 
 
 def _is_csl(mod, directory, loader):
@@ -346,7 +349,8 @@ def _is_csl(mod, directory, loader):
         return True
     from .mods import read_mod_metadata
     metadata = read_mod_metadata(os.path.join(directory, mod["filename"]), loader) or {}
-    return str(metadata.get("id") or "").lower().replace("-", "").replace("_", "") == CSL_MODRINTH_SLUG
+    ident = str(metadata.get("id") or "").lower().replace("-", "").replace("_", "")
+    return ident in (CSL_MODRINTH_SLUG, CSL_MODRINTH_SLUG + "bootstrap")
 
 
 def disabled_by_setting(directory: str) -> bool:
@@ -524,6 +528,42 @@ def remove_pending_entries() -> list[str]:
     return removed
 
 
+def _bundled_264(mc_version, loader, version_id, *, previous=None):
+    """Install the compatible Fabric build, preserving a replaced official JAR."""
+    if (mc_version, loader) != ("26.4", "fabric"):
+        return None
+    from .cubeonfriends import _resource_path
+    from . import global_mod_cache
+    from .mods import disabled_backup_name, get_profile_dir
+
+    source = _resource_path("assets", "jars", _CSL_264_JAR)
+    if not os.path.isfile(source):
+        return None
+    backup = None
+    try:
+        profile = get_profile_dir(mc_version, loader, version_id)
+        if previous:
+            path = os.path.join(profile, disabled_backup_name(profile, previous))
+            os.rename(os.path.join(profile, previous), path)
+            backup = path
+        global_mod_cache.put_file(source, os.path.join(profile, _CSL_264_JAR))
+    except OSError:
+        if backup is not None and os.path.lexists(backup):
+            os.rename(backup, os.path.join(profile, previous))
+        return None
+    return "installed CustomSkinLoader 15.1 for Minecraft 26.4"
+
+
+def _is_unsupported_151(filename, loader, version_id):
+    from .mods import resolve_profile_dir
+    profile = resolve_profile_dir("26.4", loader, version_id)
+    try:
+        with open(os.path.join(profile, filename), "rb") as jar:
+            return hashlib.file_digest(jar, "sha256").hexdigest() == _CSL_151_SHA256
+    except OSError:
+        return False
+
+
 def install(mc_version: str, loader: str, progress_cb=None,
             version_id: str | None = None) -> str:
     """Downloads the CSL jar into this instance's mod profile.
@@ -538,10 +578,12 @@ def install(mc_version: str, loader: str, progress_cb=None,
             timeout=LAUNCH_LOOKUP_TIMEOUT, attempts=LAUNCH_LOOKUP_ATTEMPTS,
         )
     except Exception as ex:
-        return f"couldn't reach Modrinth ({ex.__class__.__name__})"
+        return (_bundled_264(mc_version, loader, version_id)
+                or f"couldn't reach Modrinth ({ex.__class__.__name__})")
 
     if not file_info:
-        return f"no CustomSkinLoader build for {loader} {mc_version}"
+        return (_bundled_264(mc_version, loader, version_id)
+                or f"no CustomSkinLoader build for {loader} {mc_version}")
 
     try:
         download_mod(
@@ -594,7 +636,16 @@ def ensure_ready(mc_version: str | None, loader: str | None,
         result["detail"] = "no mod loader selected - skins and capes need one"
         return result
 
-    if is_installed(mc_version, loader, version_id):
+    detail = None
+    if (mc_version, loader) == ("26.4", "fabric"):
+        from .mods import is_modpack_profile
+        names = _enabled_csl_names(mc_version, loader, version_id)
+        if (len(names) == 1 and _is_unsupported_151(names[0], loader, version_id)
+                and not is_modpack_profile(mc_version, loader, version_id)):
+            detail = _bundled_264(mc_version, loader, version_id, previous=names[0])
+    if detail:
+        result.update(installed=True, detail=detail)
+    elif is_installed(mc_version, loader, version_id):
         result["installed"] = True
         result["detail"] = "CustomSkinLoader already installed"
     else:

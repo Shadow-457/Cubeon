@@ -15,12 +15,16 @@ project_type:plugin, and the Minekube Connect tunnel (see minekube.py)
 is itself a Paper plugin - so vanilla support only ever meant a second,
 less capable code path.
 """
+from dataclasses import dataclass
+from ipaddress import ip_address
+import io
 import json
 import logging
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 
 from .winproc import hidden as _hidden
@@ -910,6 +914,102 @@ def is_server_running(version_id: str) -> bool:
     return world_lock_holder(version_id) is not None
 
 
+@dataclass(frozen=True)
+class ServerProcessUsage:
+    pid: int
+    started_at: float
+    ram_bytes: int
+
+
+def server_process_usage(version_id: str) -> ServerProcessUsage | None:
+    """Measure resident memory for the Java process this launcher started."""
+    import psutil
+
+    with _server_processes_lock:
+        process = _server_processes.get(version_id)
+        if process is None or process.poll() is not None:
+            return None
+    try:
+        java = psutil.Process(process.pid)
+        with java.oneshot():
+            usage = ServerProcessUsage(java.pid, java.create_time(), java.memory_info().rss)
+    except (OSError, psutil.Error):
+        return None
+    with _server_processes_lock:
+        if _server_processes.get(version_id) is process and process.poll() is None:
+            return usage
+    return None
+
+
+def _read_status_varint(read) -> int:
+    value = 0
+    for shift in range(0, 32, 7):
+        data = read(1)
+        if len(data) != 1:
+            raise ValueError("Truncated server status")
+        byte = data[0]
+        value |= (byte & 0x7f) << shift
+        if byte < 128:
+            return value
+    raise ValueError("Invalid server status length")
+
+
+def server_player_count(version_id: str) -> int | None:
+    """Read the local server's standard Java server-list status."""
+    properties = get_server_properties(version_id)
+    if properties.get("enable-status", "true").lower() == "false":
+        return None
+    endpoint = properties.get("server-ip", "").strip().lower()
+    endpoint = {"": "127.0.0.1", "localhost": "127.0.0.1", "0.0.0.0": "127.0.0.1", "::": "::1"}.get(endpoint, endpoint)
+    try:
+        address = ip_address(endpoint)
+        port = int(properties.get("server-port", "25565"))
+        host = str(address).encode("ascii")
+        if not 1 <= port <= 65535 or len(host) > 64:
+            return None
+        # Handshake with protocol -1 and next state 1 (Status), then request status.
+        handshake = b"\x00\xff\xff\xff\xff\x0f" + bytes([len(host)]) + host + port.to_bytes(2, "big") + b"\x01"
+        request = bytes([len(handshake)]) + handshake + b"\x01\x00"
+        family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
+        with socket.socket(family, socket.SOCK_STREAM) as connection:
+            # The configured address must belong to this machine.
+            connection.bind((str(address), 0))
+            connection.settimeout(.4)
+            deadline = time.monotonic() + .4
+            connection.connect((str(address), port))
+            connection.sendall(request)
+
+            def read(size):
+                data = bytearray()
+                while len(data) < size:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Server status timed out")
+                    connection.settimeout(remaining)
+                    chunk = connection.recv(size - len(data))
+                    if not chunk:
+                        raise ValueError("Truncated server status")
+                    data.extend(chunk)
+                return data
+
+            size = _read_status_varint(read)
+            if not 2 <= size <= 64 * 1024:
+                return None
+            response = io.BytesIO(read(size))
+        if _read_status_varint(response.read) != 0:
+            return None
+        json_size = _read_status_varint(response.read)
+        payload = response.read()
+        if len(payload) != json_size:
+            return None
+        status = json.loads(payload.decode("utf-8"))
+        players = status.get("players") if isinstance(status, dict) else None
+        online = players.get("online") if isinstance(players, dict) else None
+        return online if type(online) is int and 0 <= online <= 2**31 - 1 else None
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
 def is_server_orphaned(version_id: str) -> int | None:
     """PID of a server that's running but NOT tracked by this Cubeon, else None.
 
@@ -1560,7 +1660,6 @@ def download_plugin(version_id: str, download_url: str, filename: str,
 def get_local_lan_address() -> str:
     """Best-effort local network IP so the user can tell friends what to
     connect to. Doesn't actually send any traffic."""
-    import socket
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:

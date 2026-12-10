@@ -44,7 +44,18 @@ from cubeon.icon_loader import IconLoader
 from ui.modpack_detail import ModpackDetailPage
 from ui.install_feedback import InstallRegistry, compact_status
 from ui.content_states import loading_rows, empty_state
-from ui.content_tiles import tile_grid, tile_capacity, layout_tiles, style_tile, downloads_label, content_header, update_view_action
+from ui.content_tiles import (
+    catalogue_views, content_header, downloads_label, layout_tiles,
+    tile_capacity, tile_grid, update_view_action,
+)
+from ui.content_tiles import style_tile as _style_tile, GLASS_FIELD
+
+
+def style_tile(tile, surface, border, hover, **kw):
+    """Pack tiles are frosted glass over the blurred artwork."""
+    return _style_tile(tile, surface, border, hover, glass=True, **kw)
+
+
 from cubeon.paths import CUBEON_HOME
 from cubeon.fuzzy_search import search_items
 
@@ -686,17 +697,18 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
 
     search_field = ft.TextField(
         hint_text="Search modpacks…",
-        border_color=CARD_BORDER, focused_border_color=ACCENT_DIM, color=TEXT,
-        hint_style=ft.TextStyle(color=TEXT_FAINT), bgcolor=CARD_FILL,
-        border_radius=RADIUS, height=46,
-        content_padding=ft.padding.Padding.symmetric(horizontal=16, vertical=12),
+        border_color='transparent', focused_border_color=ACCENT_DIM, color=TEXT,
+        hint_style=ft.TextStyle(color=TEXT_DIM, size=13), text_style=ft.TextStyle(size=13),
+        bgcolor=GLASS_FIELD, dense=True,
+        border_radius=RADIUS, height=36,
+        content_padding=ft.padding.Padding.symmetric(horizontal=12, vertical=6),
         prefix_icon=ft.Icons.SEARCH_ROUNDED,
         on_submit=lambda e: run_search(),  # Enter = search immediately
         on_change=lambda e: _schedule_live_search(),  # typing = debounced search
         expand=True,
     )
 
-    results_view = tile_grid()
+    results_view = tile_grid(glass=True)
     browse_status = ft.Text("", size=12, color=TEXT_DIM)
     browse_title = ft.Text("Popular modpacks", size=12,
                            color=TEXT_DIM, font_family=FONT_MONO)
@@ -723,6 +735,9 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                               padding=8, border_radius=RADIUS, ink=False)
     pager_row = ft.Row([pager_prev, pager_label, pager_next],
                        alignment=ft.MainAxisAlignment.CENTER, spacing=4, visible=False)
+    pager_outer = ft.Row([ft.Container(browse_status, expand=True, alignment=ft.Alignment.CENTER_LEFT),
+                          pager_row, ft.Container(expand=True)],
+                         alignment=ft.MainAxisAlignment.CENTER, spacing=4, height=40)
 
     def _current_query() -> str:
         return search_field.value.strip()
@@ -905,7 +920,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
             layout_tiles(results_view, bool(results) and not browse_state['errors'].get(page_num))
             results_view.disabled = False
 
-            browse_status.value = f"{len(results)} packs" if results else ""
+            browse_status.value = ""
             if (results and page_num == 0 and not _current_query()
                     and not core.curseforge_enabled()):
                 # CurseForge classics (RLCraft, SkyFactory, ...) ARE included now,
@@ -1009,7 +1024,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
             labels = row.content.controls[1].controls
             labels[0].controls[0].value = pack["title"]
             labels[1].value = pack.get('author') or pack.get('author_name') or 'Community project'
-            labels[2].controls[1].value = downloads_label(pack.get('downloads'))
+            labels[2].value = downloads_label(pack.get('downloads'))
             row.tooltip = hover_hint(' · '.join(filter(None, _pack_presentation(pack))))
             sync_action(is_installed)
             return row
@@ -1017,16 +1032,16 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         install_btn_text = ft.Text(
             i18n.t("Installed") if is_installed else i18n.t("Install"),
             size=12.5, weight=ft.FontWeight.W_700,
-            color=TEXT_DIM if is_installed else ON_ACCENT,
+            color=TEXT_FAINT if is_installed else ACCENT,
         )
         install_btn = ft.Container(
             content=ft.Row(
                 [ft.Icon(ft.Icons.CHECK_ROUNDED if is_installed else ft.Icons.DOWNLOAD_ROUNDED,
-                         color=TEXT_DIM if is_installed else ON_ACCENT, size=15),
+                         color=TEXT_FAINT if is_installed else ACCENT, size=15),
                  install_btn_text],
                 spacing=8, tight=True,
             ),
-            bgcolor=None if is_installed else ACCENT,
+            bgcolor=None if is_installed else ACCENT_TINT,
             width=84, height=30, alignment=ft.Alignment.CENTER,
             border_radius=RADIUS,
             padding=ft.padding.Padding.symmetric(horizontal=12, vertical=8),
@@ -1137,13 +1152,12 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                         ft.Column(
                             [
                                 ft.Row([ft.Text(pack["title"], size=13.5, color=TEXT,
-                                                weight=ft.FontWeight.W_700, max_lines=1,
+                                                weight=ft.FontWeight.W_600, max_lines=1,
                                                 overflow=ft.TextOverflow.ELLIPSIS, expand=True, expand_loose=True),
                                         installed_badge], spacing=6),
                                 ft.Text(pack.get('author') or pack.get('author_name') or 'Community project',
                                         size=11.5, color=TEXT_DIM, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                                ft.Row([ft.Icon(ft.Icons.DOWNLOAD_OUTLINED, size=12, color=TEXT_FAINT),
-                                        ft.Text(downloads_label(pack.get('downloads')), size=10.5, color=TEXT_FAINT)], spacing=4),
+                                ft.Text(downloads_label(pack.get('downloads')), size=11, color=TEXT_FAINT),
                             ],
                             spacing=4, expand=True,
                         ),
@@ -1171,9 +1185,9 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
             install_btn.visible = not is_installed or job.busy
             icon.icon = ft.Icons.CHECK_ROUNDED if is_installed and not job.busy else ft.Icons.DOWNLOAD_ROUNDED
             install_btn_text.value = compact_status(job.text) if job.busy else i18n.t("Installed") if is_installed else 'Try again' if job.result == 'error' else i18n.t("Install")
-            install_btn_text.color = TEXT_DIM if job.busy or is_installed else DANGER if job.result == 'error' else ON_ACCENT
+            install_btn_text.color = TEXT_DIM if job.busy else TEXT_FAINT if is_installed else DANGER if job.result == 'error' else ACCENT
             icon.color = install_btn_text.color
-            install_btn.bgcolor = ROW_HOVER if job.busy else None if is_installed or job.result == 'error' else ACCENT
+            install_btn.bgcolor = ROW_HOVER if job.busy else None if is_installed or job.result == 'error' else ACCENT_TINT
             install_btn.disabled = job.busy or is_installed
             install_btn.tooltip = hover_hint(job.text if job.busy or job.result == "error" else None)
             install_btn.on_click = None if is_installed and not job.busy else on_install
@@ -1191,7 +1205,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
 
     # --- Installed packs -----------------------------------------------------
 
-    installed_view = tile_grid()
+    installed_view = tile_grid(glass=True)
     installed_count = ft.Text("", size=12, color=TEXT_DIM, font_family=FONT_MONO)
     delete_status = ft.Text("", size=12, color=TEXT_DIM)
 
@@ -1406,11 +1420,12 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
     # prefetch, delete dialog, hover handlers) for every installed pack there
     # was pure stall - measured at ~43 ms for 40 packs before this.
     installed_search = ft.TextField(
-        hint_text='Search installed modpacks...', expand=True, height=46,
-        border_color=CARD_BORDER, focused_border_color=ACCENT_DIM, color=TEXT,
-        hint_style=ft.TextStyle(color=TEXT_FAINT), bgcolor=CARD_FILL,
+        hint_text='Search installed modpacks...', expand=True, height=36, dense=True,
+        border_color='transparent', focused_border_color=ACCENT_DIM, color=TEXT,
+        hint_style=ft.TextStyle(color=TEXT_DIM, size=13), text_style=ft.TextStyle(size=13),
+        bgcolor=GLASS_FIELD,
         border_radius=RADIUS, prefix_icon=ft.Icons.SEARCH_ROUNDED,
-        content_padding=ft.padding.Padding.symmetric(horizontal=16, vertical=12),
+        content_padding=ft.padding.Padding.symmetric(horizontal=12, vertical=6),
         on_change=lambda event: _render_installed_rows(installed_cache['packs'] or []))
     installed_cache = {"packs": None}
     installed_limit = {"value": 25}
@@ -1465,39 +1480,30 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         with thread_safe_ui.TREE_LOCK:
             _apply_installed_packs(packs)
 
-    # --- Browse / Installed view tabs ---------------------------------------
-    # Same pattern as the Mods tab: the catalog and the installed list each
-    # get the whole screen, toggled by underline tabs. Both panes stay
-    # mounted; only visibility flips.
+    # The Browse and Installed lists share the retained catalogue viewport.
     active_view = {"value": "browse"}
 
     browse_pane = ft.Column(
         [
             install_card,
-            ft.Row([search_field], spacing=8),
-            ft.Row([browse_title, ft.Container(expand=True),
-                    browse_status],
-                   alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=12),
             results_view,
-            pager_row,
+            pager_outer,
         ],
-        spacing=12,
+        spacing=10,
         visible=True,
         expand=True,
     )
 
     installed_pane = ft.Column(
         [
-            ft.Row([section_label("Installed packs"), ft.Container(expand=True), installed_count],
-                   alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             delete_status,
-            installed_search,
             installed_view,
         ],
-        spacing=8,
+        spacing=10,
         visible=False,
         expand=True,
     )
+    viewport, _, _, select_view = catalogue_views(browse_pane, installed_pane, fill=ft.Colors.TRANSPARENT)
 
     view_segment_row = ft.Row(spacing=8)
 
@@ -1508,55 +1514,54 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                            data='modpacks-installed-toggle', color=TEXT_DIM)
 
     def on_view_change(new_view):
-        if active_view["value"] == new_view:
-            return
-        active_view["value"] = new_view
-        browse_pane.visible = (new_view == "browse")
-        installed_pane.visible = (new_view == "installed")
-        _build_view_segment()
+        ft.context.disable_auto_update()
+        with thread_safe_ui.TREE_LOCK:
+            if active_view["value"] == new_view:
+                return
+            active_view["value"] = new_view
+            select_view(new_view)
+            search_browse_host.visible = new_view == "browse"
+            search_installed_host.visible = new_view == "installed"
+            thread_safe_ui.refresh(search_port)
+            _build_view_segment()
         if new_view == "installed":
             refresh_installed_packs(background=True)
-        thread_safe_ui.refresh(browse_pane)
-        thread_safe_ui.refresh(installed_pane)
 
     _build_view_segment()
 
     # --- Assemble ------------------------------------------------------------
 
+    def _ghost_action(icon, label, on_click):
+        return attach_hover(ft.Container(
+            content=ft.Row([ft.Icon(icon, color=TEXT_DIM, size=14),
+                            ft.Text(label, color=TEXT_DIM, size=12, weight=ft.FontWeight.W_600)],
+                           spacing=6, tight=True),
+            border_radius=RADIUS, height=36, alignment=ft.Alignment.CENTER,
+            padding=ft.padding.Padding.symmetric(horizontal=12, vertical=6),
+            ink=False, on_click=on_click,
+        ), "transparent", ROW_HOVER)
+
+    # Same toolbar as Mods: search on the left, actions on the right. Both
+    # search fields stay mounted in one slot so switching views moves nothing.
+    search_browse_host = ft.Container(search_field, expand=True)
+    search_installed_host = ft.Container(installed_search, expand=True, visible=False)
+    search_port = ft.Stack([search_browse_host, search_installed_host],
+                           width=320, height=36, fit=ft.StackFit.EXPAND)
+    toolbar = ft.Row(
+        [ft.Row([search_port], tight=True),
+         ft.Row([view_segment_row,
+                 _ghost_action(ft.Icons.ADD_ROUNDED, "Create modpack", open_create_dialog),
+                 _ghost_action(ft.Icons.UPLOAD_FILE_ROUNDED, "Import pack", open_mrpack_picker)],
+                spacing=8, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)],
+        wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=16, run_spacing=8,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    # Context labels stay mounted (their updates keep working) but are not shown.
+    hidden_labels = ft.Container(ft.Column([browse_title, installed_count]), visible=False)
+
     catalogue_host = ft.Column(
-        [
-            content_header(
-                    ft.Text("Packs install as separate instances.", size=13, color=TEXT_DIM),
-                    view_segment_row,
-                    attach_hover(ft.Container(
-                        content=ft.Row(
-                            [ft.Icon(ft.Icons.ADD_ROUNDED, color=TEXT_DIM, size=14),
-                             ft.Text("Create modpack", color=TEXT_DIM, size=12, weight=ft.FontWeight.W_600)],
-                            spacing=8,
-                        ),
-                        border=ft.border.Border.all(1, BORDER), border_radius=RADIUS,
-                        padding=ft.padding.Padding.symmetric(horizontal=12, vertical=8),
-                        ink=False, on_click=open_create_dialog,
-                    ), None, SURFACE_HI),
-                    attach_hover(ft.Container(
-                        content=ft.Row(
-                            [ft.Icon(ft.Icons.UPLOAD_FILE_ROUNDED, color=TEXT_DIM, size=14),
-                             ft.Text("Import pack", color=TEXT_DIM, size=12, weight=ft.FontWeight.W_600)],
-                            spacing=8,
-                        ),
-                        border=ft.border.Border.all(1, BORDER), border_radius=RADIUS,
-                        padding=ft.padding.Padding.symmetric(horizontal=12, vertical=8),
-                        ink=False, on_click=open_mrpack_picker,
-                    ), None, SURFACE_HI),
-            ),
-            ft.Container(height=16),
-            # View tabs: Browse (catalog) and Installed (your packs) share
-            # the screen one at a time - the installed list no longer lives
-            # a full catalog-scroll below the search results.
-            browse_pane,
-            installed_pane,
-        ],
-        spacing=0,
+        [toolbar, hidden_labels, viewport],
+        spacing=10,
         expand=True,
         data="modpacks-catalogue",
     )

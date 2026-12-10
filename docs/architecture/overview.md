@@ -48,13 +48,34 @@ parent Stack sends visibility without traversing retained libraries or
 transcripts. Content changes repaint their own controls or hosts. Ordinary
 full-page updates retain normal traversal for existing handlers; the isolation
 scope is applied during the actual diff, including queued worker updates.
+`ui.chrome.TabReveal` keeps the launcher panes in fixed Stack slots. The rail
+icon projects a center onto the adjacent pane edge. A 400 ms native circular
+clip reveals the next page as a matching cutout uncovers it through the
+outgoing page. Both pages keep their layout bounds. A scoped shell update starts
+the transition and a second update settles it. Reduced Motion and Server chip
+switches select immediately. Server chips keep a fixed overlay position and
+reserve space only in Server panes. Settings sections retain their slide and tint.
 `ui.chrome.TabEntryQueue` prepares native tab entries on one page-context worker.
-First visits paint a lightweight loading pane before mounting the completed
-content; later visits reuse it. Rapid navigation keeps the latest pending entry,
+First visits reveal a loading cover while the worker prepares the tab. The
+cover is replaced when the content is ready and the reveal has settled. Warm
+navigation refreshes wait for the reveal to settle.
+Server forms first appear once the initial snapshot or load error has been
+applied. Same-server refreshes keep the form editable and preserve values
+that differ from the last snapshot. Settings and Screenshots use deferred
+entry too. An Account shortcut
+selects its section when Settings is ready. Later visits reuse the mounted
+controls. The screenshot gallery retains its cards and selected preview.
+One worker loads thumbnail PNG bytes for the current viewport, nearby rows
+and the first screen that Flet shows on re-entry. It releases artwork beyond
+those rows and drops late loads for cards that have left the window.
+Rapid navigation keeps the latest pending entry,
 and generation checks keep hidden completions from changing the visible tab.
-Do not prebuild heavy tabs on the UI event loop after startup. Mods builds the
-embedded Modpacks view only when its category is opened, and fresh cached Mods
-navigation skips unchanged installed-list rendering.
+Do not prebuild heavy tabs on the UI event loop after startup. Mods queues the
+embedded Modpacks build on its first category visit, and fresh cached Mods
+navigation skips unchanged installed-list rendering. Mods, Modpacks and
+Plugins share the retained Browse and Installed viewport and its pane slide.
+Entering embedded Modpacks uses the same movement. The Mods category selector
+shifts its selected icon within the button while the tint clears.
 The 64px sidebar uses Flet icons and a slim accent marker. `ui.chrome.NavSlider`
 moves the marker using native offset animation inside a separate, noninteractive
 paint viewport, so animation frames do not relayout the rail or repaint tab
@@ -67,6 +88,13 @@ focus has a neutral outline. Server sub-tabs share the Servers position, and
 Settings remains pinned below the rail.
 Mods' content selectors retain the supplied Mods, Modpacks, Resource Packs and
 Shaders SVGs and their original artwork colors.
+
+Feature pages share the current version's bundled blurred artwork. The sidebar
+and title bar add a darker tint to the same artwork. Play keeps the sharp
+cover with the instance heading and tools at the top. Its footer crops the
+pre-blurred artwork at the window's coordinates and contains the instance
+picker, FPS Boost and native launch buttons. Settings → Account owns username
+editing.
 
 `ui/mods_tab.py::ModsView` loads the selected content pane through
 `_load_visible_content()`. Browse starts the first provider page, then requests

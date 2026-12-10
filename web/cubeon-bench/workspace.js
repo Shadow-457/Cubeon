@@ -16,7 +16,7 @@
     if (window.Ed) window.Ed.prepareExport();
     // A backup can rescue unsaved data when browser storage is full.
     var state = structuredClone(CB.D), files = Object.create(null), assets = [];
-    var identifiers = Array.from(new Set(all(state).map(function (p) { return p.assetId; }).filter(Boolean)));
+    var identifiers = Array.from(new Set(all(state).flatMap(LocalStore.assetIds)));
     for (var i = 0; i < identifiers.length; i++) {
       var original = identifiers[i], stored = await LocalStore.getFiles(original), directory = 'packs/' + i + '/';
       assets.push({id: original, directory: directory, paths: Object.keys(stored)});
@@ -66,6 +66,11 @@
       if (!entry || !/^[a-z0-9_./:-]+$/.test(entry.id) || !archive.safePath(entry.path) || !/^assets\/[a-z0-9_.-]+\/textures\/[a-z0-9_./-]+\.png$/.test(entry.path) || entry.src !== entry.path || typeof entry.n !== 'string' || typeof entry.folder !== 'string') throw new Error('The backup contains an invalid imported texture.');
       if (!Number.isInteger(entry.w) || !Number.isInteger(entry.h) || entry.w < 1 || entry.h < 1 || entry.w * entry.h > 67108864 || entry.url) throw new Error('The backup contains invalid texture dimensions.');
     });
+    if (p.sky && (p.type !== 'pack' || !/^p[a-z0-9.-]+$/i.test(p.sky.assetId || '')
+        || typeof p.sky.name !== 'string' || p.sky.name.length > 120
+        || !Number.isInteger(p.sky.size) || p.sky.size < 16 || p.sky.size > 1024)) {
+      throw new Error('The backup contains an invalid sky.');
+    }
     ['thumb', 'icon'].forEach(function (key) { if (p[key] && !/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(p[key])) throw new Error('The backup contains an invalid image.'); });
     return p;
   }
@@ -89,6 +94,7 @@
     all(state).forEach(function (p) {
       if (p.assetId && !assets[p.assetId]) throw new Error('The backup is missing imported pack files.');
       (p.textures || []).forEach(function (entry) { if (!p.assetId || !assets[p.assetId][entry.path]) throw new Error('The backup is missing an imported texture.'); });
+      if (p.sky && !assets[p.sky.assetId]?.[window.BenchSky.assetPath]?.byteLength) throw new Error('The backup is missing a sky image.');
     });
     return {state: state, assets: assets};
   }
@@ -96,7 +102,13 @@
     if (window.Ed && document.getElementById('ed').classList.contains('show')) window.Ed.close();
     var next = structuredClone(CB.D), assets = Object.create(null), mapping = Object.create(null);
     Object.keys(backup.assets).forEach(function (old) { mapping[old] = id(); assets[mapping[old]] = backup.assets[old]; });
-    function copy(p) { var result = structuredClone(p); result.id = id(); if (result.assetId) result.assetId = mapping[result.assetId]; return result; }
+    function copy(p) {
+      var result = structuredClone(p);
+      result.id = id();
+      if (result.assetId) result.assetId = mapping[result.assetId];
+      if (result.sky) result.sky.assetId = mapping[result.sky.assetId];
+      return result;
+    }
     next.projects = backup.state.projects.map(copy).concat(next.projects);
     next.trash = (backup.state.trash || []).map(copy).concat(next.trash || []);
     if (preferences) {

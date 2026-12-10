@@ -58,15 +58,24 @@ class DeferredThread:
 
 record = {"pid": 987654, "session_id": "recovered-game", "version": "1.20.1"}
 live = {"record": record}
+
+
+def restore_game():
+    live["record"] = record
+    state["running_sessions"] = {record["version"]: record}
+    state["running_version"] = record["version"]
+
+
 def finish(*args):
     live["record"] = None
     return True
 
 
 with (patch("main.threading.Thread", DeferredThread),
-      patch.object(watchdog, "stale_session", side_effect=lambda: live["record"]),
+      patch.object(watchdog, "live_sessions",
+                   side_effect=lambda: [live["record"]] if live["record"] else []),
       patch.object(watchdog, "terminate", side_effect=finish) as terminate):
-    state["running_version"] = "1.20.1"
+    restore_game()
     quit_game()
     check("Quit immediately shows disabled ENDING", button.disabled and button_text.value == "ENDING...")
     scope["set_button_mode"]("play")
@@ -78,8 +87,7 @@ with (patch("main.threading.Thread", DeferredThread),
     check("termination uses the exact session identity", terminate.call_args.args == (987654, "recovered-game"))
 
     for outcome in (False, RuntimeError("permission denied")):
-        live["record"] = record
-        state["running_version"] = "1.20.1"
+        restore_game()
         terminate.side_effect = outcome if isinstance(outcome, Exception) else None
         terminate.return_value = False
         quit_game()
@@ -90,5 +98,6 @@ with (patch("main.threading.Thread", DeferredThread),
 
     live["record"] = None
     quit_game()
+    jobs.pop()()
     check("a game already gone also leaves ENDING", state["running_version"] is None and not button.disabled)
 print("Quit game checks passed")

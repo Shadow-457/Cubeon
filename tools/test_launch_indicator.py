@@ -160,7 +160,7 @@ def find(page, pred):
 
 def texts(page):
     out = []
-    for root in page.controls:
+    for root in list(page.controls) + list(page.overlay):
         for c in walk(root):
             v = getattr(c, "value", None)
             if isinstance(v, str) and v.strip():
@@ -170,7 +170,7 @@ def texts(page):
 
 def bars(page):
     out = []
-    for root in page.controls:
+    for root in list(page.controls) + list(page.overlay):
         out += [c for c in walk(root) if type(c).__name__ == "ProgressBar"]
     return out
 
@@ -200,7 +200,7 @@ def _drain_new_threads(before, timeout):
 def click_play(page):
     """Press Play with the saved username and wait for its launch worker."""
     btn = find(page, lambda c: getattr(c, "on_click", None) is not None
-               and type(c).__name__ == "Container"
+               and type(c).__name__ in ("Container", "FilledButton")
                and any(getattr(t, "value", None) == "PLAY"
                        for t in walk(c)))
     assert btn is not None, "no Play button"
@@ -241,7 +241,7 @@ check("the crash explanation survives to the label",
       f"expected {explained[:40]!r} in {[t for t in shown if 'crash' in t or 'memory' in t]!r}")
 check("the crash is reported as out-of-memory (the real cause)",
       any("out of memory" in t for t in shown))
-check("a failed launch has a CRASHED stage", "crashed" in shown)
+check("a failed launch has a crash title", "minecraft crashed" in shown)
 check("a genuine failure still opens its report", "_open_async" in page.tasks)
 
 # NOTE: the sidebar's READY/CRASHED label is deliberately not asserted here.
@@ -256,7 +256,7 @@ check("no progress bar is left pulsing after the crash",
       f"visible bars values={[getattr(b, 'value', 'n/a') for b in visible_bars]}")
 
 # --------------------------------------------------------------------------
-print("\n2. a game that actually starts DOES show the running indicator")
+print("\n2. a successful launch posts a notification and hides progress")
 
 
 saved_exit = {}
@@ -271,12 +271,16 @@ def launch_stays_up(*a, on_exit=None, status_cb=None, **kw):
 
 core.launch_game = launch_stays_up
 page2 = build()
-click_play(page2)
+with patch.object(app.cubeon_toast, "show") as notify:
+    click_play(page2)
+    check("a successful launch posts one success notification",
+          notify.call_count >= 1
+          and notify.call_args.kwargs.get("title") == "Minecraft started"
+          and notify.call_args.kwargs.get("kind") == "ok")
 
 shown2 = texts(page2)
-check("the running indicator is shown while the game is up",
-      any("minecraft is running" in t for t in shown2),
-      f"got {[t for t in shown2 if 'running' in t or 'launch' in t]!r}")
+check("the Play footer has no progress card",
+      find(page2, lambda c: getattr(c, "data", None) == "instance-install-progress") is None)
 check("no crash text while the game is up",
       not any("out of memory" in t for t in shown2))
 check("the loading bar is GONE once the game is running",
@@ -296,15 +300,15 @@ REALMS_LINES = [
 ]
 saved_exit["callback"](143, REALMS_LINES)
 ended = texts(page2)
-check("a later SIGTERM replaces RUNNING with STOPPED",
-      "stopped" in ended and "running" not in ended)
+check("a later SIGTERM reports a stopped game",
+      "minecraft stopped" in ended and "running" not in ended)
 check("SIGTERM gives a termination explanation without blaming Realms or Java",
       any("termination signal" in t for t in ended)
       and not any("realms" in t or "java" in t for t in ended if "game stopped" in t))
 check("an external stop does not open a false crash report", "_open_async" not in page2.tasks)
 check("a stopped game returns the button to PLAY", "play" in ended)
-check("the stopped card stays visible so its explanation is readable",
-      find(page2, lambda c: getattr(c, "data", None) == "instance-install-progress").visible)
+check("the stopped notification stays visible so its explanation is readable",
+      any("minecraft stopped" in t for t in ended))
 
 # --------------------------------------------------------------------------
 print("\n3. a clean quit clears the indicator instead of stranding it")
@@ -326,8 +330,8 @@ check("no 'Minecraft is running' left over after a clean quit",
 check("no bar left pulsing after a clean quit",
       not any(getattr(b, "value", 0) is None and getattr(b, "visible", False)
               for b in bars(page3)))
-check("a clean quit hides the progress card",
-      not find(page3, lambda c: getattr(c, "data", None) == "instance-install-progress").visible)
+check("a clean quit leaves no progress card in the Play footer",
+      find(page3, lambda c: getattr(c, "data", None) == "instance-install-progress") is None)
 
 # --------------------------------------------------------------------------
 print("\n4. the bar never carries state from the previous launch")
@@ -354,8 +358,9 @@ check("no visible bar sits frozen at a determinate 0%",
 with patch.object(app.thread_safe_ui, "refresh", side_effect=[RuntimeError("fixture: repaint failed")] + [None] * 20):
     saved_exit["callback"](-15, REALMS_LINES)
 fallback = texts(page4)
-check("a failed exit repaint still leaves STOPPED, never RUNNING",
-      "stopped" in fallback and "running" not in fallback)
+check("a failed exit repaint still leaves the stop in notification history",
+      app.cubeon_toast._history[id(page4)].find("launch").title == "Minecraft stopped"
+      and "running" not in fallback)
 check("the fallback still returns to PLAY", "play" in fallback)
 check("the fallback leaves no pulsing bar",
       not any(getattr(b, "visible", False) for b in bars(page4)))
@@ -366,15 +371,15 @@ core.launch_game = lambda *a, on_exit=None, **kw: on_exit(143, REALMS_LINES)
 with patch("cubeon.watchdog.consume_intentional_stop", return_value=True):
     page5 = build()
     click_play(page5)
-check("intentional Quit hides the card without a crash report",
-      not find(page5, lambda c: getattr(c, "data", None) == "instance-install-progress").visible
+check("intentional Quit leaves no progress card and no crash report",
+      find(page5, lambda c: getattr(c, "data", None) == "instance-install-progress") is None
       and "_open_async" not in page5.tasks)
 
 core.launch_game = lambda *a, on_exit=None, **kw: on_exit(-11, ["Fatal error: native renderer failed"])
 page6 = build()
 click_play(page6)
 check("SIGSEGV remains a crash with a report",
-      "crashed" in texts(page6) and "_open_async" in page6.tasks)
+      "minecraft crashed" in texts(page6) and "_open_async" in page6.tasks)
 
 print("\n6. unrelated Realms output never replaces a genuine crash cause")
 for code in (-15, 143):
