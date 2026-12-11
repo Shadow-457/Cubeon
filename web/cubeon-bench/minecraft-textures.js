@@ -104,6 +104,28 @@
     width = width || e.w; height = height || e.h;
     var a = e.animation;
     if (!a || width / height !== e.w / e.h) return {x: 0, y: 0, w: width, h: height, index: 0};
+    var animation = window.TextureAnimation;
+    if (animation) {
+      var layout;
+      try { layout = animation.layout(e); }
+      catch (_) { return {x: 0, y: 0, w: width, h: height, index: 0, step: 0, mix: 0}; }
+      if (!layout) return {x: 0, y: 0, w: width, h: height, index: 0};
+      var tick = (Number.isFinite(time) ? Math.max(0, time) : 0) / 50 % layout.duration, step = 0;
+      while (step < layout.steps.length - 1 && tick >= layout.steps[step].time) {
+        tick -= layout.steps[step].time;
+        step++;
+      }
+      var current = layout.steps[step], next = layout.steps[(step + 1) % layout.steps.length];
+      var sx = width / e.w, sy = height / e.h;
+      function rect(index) {
+        var source = animation.physicalRect(layout, index);
+        return {x: source.x * sx, y: source.y * sy, w: source.w * sx, h: source.h * sy};
+      }
+      var selected = rect(current.index), result = Object.assign(selected, {index: current.index, step: step,
+        mix: a.interpolate ? tick / current.time : 0});
+      if (a.interpolate) result.next = rect(next.index);
+      return result;
+    }
     var fw = a.width || (a.height ? e.w : Math.min(e.w, e.h));
     var fh = a.height || (a.width ? e.h : Math.min(e.w, e.h));
     var columns = Math.max(1, Math.floor(e.w / fw)), count = columns * Math.floor(e.h / fh);
@@ -613,6 +635,51 @@
     return heights;
   }
 
+  function uniformVectorDepth(layer) {
+    return layer.vector && layer.visible && layer.opacity > 0 && layer.depth > 0 &&
+      !layer.depthMap?.some(Boolean) && !layer.recessMap?.some(Boolean);
+  }
+
+  function hasNegativeRelief(layers) {
+    return layers?.some(layer => {
+      if (!layer.visible || !layer.opacity || !(layer.recessMap?.some(Boolean) || layer.reliefDepths)) return false;
+      var depths = layerDepths(layer);
+      if (!depths.some(depth => depth < 0)) return false;
+      var pixels = reliefGrid(layer.data, layer.opacity).data;
+      return depths.some((depth, index) => depth < 0 && pixels[index * 4 + 3]);
+    });
+  }
+
+  function vectorReliefElevations(layers, allowed) {
+    var elevations = new Map(), support = new Float32Array(256);
+    if (!layers?.some(uniformVectorDepth)) return elevations;
+    // Keep depth-brush edits on the pixel mesh. A vector stays at one height over its supports.
+    var profiles = (layers || []).filter(layer => layer.visible && layer.opacity > 0 && layer.depth > 0)
+      .map(layer => ({layer, depths: layerDepths(layer), pixels: reliefGrid(layer.data, layer.opacity).data}));
+    var rasterAbove = new Uint8Array(256);
+    for (var i = profiles.length - 1; i >= 0; i--) {
+      var profile = profiles[i], layer = profile.layer;
+      profile.contour = uniformVectorDepth(layer) && (!allowed || allowed.has(layer.id)) &&
+        !rasterAbove.some((used, index) => used && profile.pixels[index * 4 + 3]);
+      if (!profile.contour) {
+        profile.depths.forEach((depth, index) => {
+          if (depth > 0 && profile.pixels[index * 4 + 3]) rasterAbove[index] = 1;
+        });
+      }
+    }
+    profiles.forEach(({layer, pixels, depths, contour}) => {
+      var base = 0;
+      if (contour) {
+        for (var i = 0; i < 256; i++) if (pixels[i * 4 + 3]) base = Math.max(base, support[i]);
+        elevations.set(layer.id, base + layer.depth);
+      }
+      depths.forEach((depth, index) => {
+        if (depth > 0 && pixels[index * 4 + 3]) support[index] = contour ? base + layer.depth : support[index] + depth;
+      });
+    });
+    return elevations;
+  }
+
   function catalog(source) {
     var byId = Object.create(null), folders = Object.create(null);
     source.forEach(function (e) {
@@ -633,7 +700,8 @@
   window.MinecraftTextures = Object.assign(vanilla, {catalog: catalog, load: load, bytes: bytes, release: release,
     blockReliefEdges: blockReliefEdges, blockReliefWalls: blockReliefWalls, reliefWallPlane: reliefWallPlane,
     reliefUsesBiomeTint: reliefUsesBiomeTint, reliefPixelRect: reliefPixelRect, reliefGrid: reliefGrid,
-    reliefSize: reliefSize, maskRelief: maskRelief,
+    reliefSize: reliefSize, maskRelief: maskRelief, hasNegativeRelief: hasNegativeRelief,
+    uniformVectorDepth: uniformVectorDepth, vectorReliefElevations: vectorReliefElevations,
     blockReliefRim: blockReliefRim, blockReliefRimPieces: blockReliefRimPieces,
     frame: frame, draw: draw, matches: matches, search: search, within: within, blockModel: blockModel, blockPreviewKind: blockPreviewKind, clipFaceRect: clipFaceRect, blockFaceBounds: blockFaceBounds,reliefModel:reliefModel,reliefItem:reliefItem,itemReliefBounds:itemReliefBounds,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,mirroredReliefLayers:mirroredReliefLayers,blockReliefFaces:blockReliefFaces,tintColor:tintColor,tintImage:tintImage});
 })();

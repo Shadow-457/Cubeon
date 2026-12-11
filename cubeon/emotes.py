@@ -10,7 +10,13 @@ import uuid
 
 DURATIONS = {"wave": 3.0, "dance": 6.0, "bow": 3.0,
              "salute": 3.0, "shrug": 2.5, "point": 3.0,
-             "clap": 4.0, "laugh": 4.0, "sit": 6.0, "celebrate": 4.5}
+             "clap": 4.0, "laugh": 4.0, "sit": 6.0, "celebrate": 4.5,
+             "nod": 2.5, "shake": 2.5, "think": 4.0, "cry": 4.0,
+             "angry": 3.0, "love": 3.5, "cheer": 4.0, "flex": 4.0,
+             "facepalm": 3.5, "surprise": 3.0, "sleep": 6.0,
+             "yawn": 4.0, "shuffle": 6.0, "spin": 4.0, "wink": 3.0,
+             "pray": 4.0, "freeze": 3.0, "greet": 3.0, "surrender": 3.0,
+             "victory": 3.5}
 ROOM_RE = re.compile(r"[0-9a-f]{64}\Z")
 NAME_RE = re.compile(r"[A-Za-z0-9_]{3,16}\Z")
 

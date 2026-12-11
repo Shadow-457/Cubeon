@@ -210,6 +210,41 @@ class FastClientImports(unittest.TestCase):
         self.loader_install.assert_not_called()
         self.assert_clean()
 
+    def test_logging_config_is_optional_and_copied_when_present(self):
+        from minecraft_launcher_lib.command import get_minecraft_command
+        content = b"<Configuration/>"
+        filename = "client-1.21.2.xml"
+        manifest = self.fast_runtime / "versions/26.3/26.3.json"
+        data = json.loads(manifest.read_text())
+        logging = {"client": {"argument": "-Dlog4j.configurationFile=${path}",
+                              "file": {"id": filename, "size": len(content),
+                                       "sha1": hashlib.sha1(content).hexdigest()}}}
+        data["logging"] = logging
+        manifest.write_text(json.dumps(data))
+        relative = Path("assets/log_configs") / filename
+        source = self.fast_runtime / relative
+        dest = self.runtime.parent / relative
+        options = {"username": "Fixture", "uuid": "0", "token": "0", "enableLoggingConfig": True}
+        for present in (False, True):
+            with self.subTest(present=present):
+                if present:
+                    source.parent.mkdir()
+                    source.write_bytes(content)
+                vid = importer.import_review(self.plan())["version_id"]
+                base = storage.manifest(vid)["source_version_id"]
+                imported = json.loads((self.runtime / base / f"{base}.json").read_text())
+                command = get_minecraft_command(vid, self.runtime.parent, options)
+                log_args = [arg for arg in command if arg.startswith("-Dlog4j.configurationFile=")]
+                if present:
+                    self.assertEqual(dest.read_bytes(), content)
+                    self.assertEqual(imported["logging"], logging)
+                    self.assertEqual(log_args, [f"-Dlog4j.configurationFile={dest}"])
+                else:
+                    self.assertFalse(dest.exists())
+                    self.assertNotIn("logging", imported)
+                    self.assertEqual(log_args, [])
+                self.assertEqual(json.loads(manifest.read_text()), data)
+
     def test_unused_overridden_base_library_is_not_required(self):
         path = self.fast_runtime / "versions/26.3/26.3.json"
         data = json.loads(path.read_text())

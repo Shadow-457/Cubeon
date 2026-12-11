@@ -103,7 +103,10 @@ const T = {
 };
 
 const EMOTE_DURATIONS = Object.freeze({ wave: 3, dance: 6, bow: 3, salute: 3, shrug: 2.5, point: 3,
-  clap: 4, laugh: 4, sit: 6, celebrate: 4.5 });
+  clap: 4, laugh: 4, sit: 6, celebrate: 4.5, nod: 2.5, shake: 2.5, think: 4, cry: 4,
+  angry: 3, love: 3.5, cheer: 4, flex: 4, facepalm: 3.5, surprise: 3, sleep: 6,
+  yawn: 4, shuffle: 6, spin: 4, wink: 3, pray: 4, freeze: 3, greet: 3,
+  surrender: 3, victory: 3.5 });
 
 const MAX_TEXT = 2000;        // one chat message
 const MAX_DM_ENVELOPE_CHARS = 2000;

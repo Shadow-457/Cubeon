@@ -106,20 +106,28 @@ def _runtime_inventory(profile, event=None):
     asset_names = {}
     virtual_assets = False
 
-    def file_entry(slot, rel, info=None):
+    def file_entry(slot, rel, info=None, *, missing_ok=False):
         rel = _relative(rel)
-        root = roots[slot]
-        source = root / rel
-        if source.resolve() != source.absolute() or not source.is_file():
-            raise ValueError(f"FastClient is missing a regular local runtime file: {slot}/{rel.as_posix()}. Nothing will be downloaded.")
+        relative = f"{slot}/{rel.as_posix()}"
+        source = roots[slot] / rel
+        source_stat = None
+        if source.resolve() == source.absolute():
+            try:
+                source_stat = source.lstat()
+            except FileNotFoundError:
+                if missing_ok:
+                    return None
+            except NotADirectoryError:
+                pass
+        if source_stat is None or not stat.S_ISREG(source_stat.st_mode):
+            raise ValueError(f"FastClient is missing a regular local runtime file: {relative}. Nothing will be downloaded.")
         expected = info or {}
         size, sha1 = expected.get("size"), expected.get("sha1")
-        if size is not None and (type(size) is not int or size < 0 or source.stat().st_size != size):
-            raise ValueError(f"FastClient's local runtime file is incomplete: {slot}/{rel.as_posix()}")
+        if size is not None and (type(size) is not int or size < 0 or source_stat.st_size != size):
+            raise ValueError(f"FastClient's local runtime file is incomplete: {relative}")
         if sha1 is not None and (not isinstance(sha1, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", sha1)):
             raise ValueError("Invalid runtime checksum.")
-        return {"source": str(source), "relative": f"{slot}/{rel.as_posix()}",
-                "stamp": _stamp(source.stat()), "sha1": sha1}
+        return {"source": str(source), "relative": relative, "stamp": _stamp(source_stat), "sha1": sha1}
 
     def add_shared(slot, rel, info=None, *, destination=None):
         entry = file_entry(slot, rel, info)
@@ -144,7 +152,6 @@ def _runtime_inventory(profile, event=None):
             if path.is_file() and path.name not in (f"{ident}.json", "_cubeon_instance.json"):
                 client_info = (data.get("downloads") or {}).get("client") if path.name == f"{ident}.jar" else None
                 files.append(file_entry("versions", path.relative_to(versions_root).as_posix(), client_info))
-        version_entries.append({"id": ident, "data": data, "json": json_entry, "files": files})
         for ref in (data.get("inheritsFrom"), data.get("jar")):
             if ref and ref != ident:
                 _identity(ref, "inherited runtime")
@@ -209,7 +216,14 @@ def _runtime_inventory(profile, event=None):
                                destination=f"assets/virtual/{alias}/{logical}")
         logging_file = ((data.get("logging") or {}).get("client") or {}).get("file")
         if logging_file:
-            add_shared("assets", "log_configs/" + _identity(logging_file.get("id"), "logging config"), logging_file)
+            log_id = _identity(logging_file.get("id"), "logging config")
+            entry = file_entry("assets", f"log_configs/{log_id}", logging_file, missing_ok=True)
+            if entry is None:
+                # Minecraft can use its bundled logging configuration.
+                data.pop("logging")
+            else:
+                shared.setdefault(entry["relative"], entry)
+        version_entries.append({"id": ident, "data": data, "json": json_entry, "files": files})
     if mc not in seen:
         raise ValueError("FastClient's loader does not reference the selected Minecraft version.")
     return {"source_id": source_id, "roots": {k: str(v) for k, v in roots.items()},

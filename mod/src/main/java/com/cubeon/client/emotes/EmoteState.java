@@ -12,8 +12,11 @@ import java.util.UUID;
 public final class EmoteState {
     // Append only: stored wheel choices and existing clients retain the original IDs.
     public static final String[] NAMES = {"wave", "dance", "bow", "salute", "shrug", "point",
-            "clap", "laugh", "sit", "celebrate"};
-    private static final float[] DURATIONS = {3, 6, 3, 3, 2.5f, 3, 4, 4, 6, 4.5f};
+            "clap", "laugh", "sit", "celebrate", "nod", "shake", "think", "cry", "angry",
+            "love", "cheer", "flex", "facepalm", "surprise", "sleep", "yawn", "shuffle",
+            "spin", "wink", "pray", "freeze", "greet", "surrender", "victory"};
+    private static final float[] DURATIONS = {3, 6, 3, 3, 2.5f, 3, 4, 4, 6, 4.5f,
+            2.5f, 2.5f, 4, 4, 3, 3.5f, 4, 4, 3.5f, 3, 6, 4, 6, 4, 3, 4, 3, 3, 3, 3.5f};
     private record Active(String username, int emote, int serial, float start, boolean local) { }
     private static final Map<String, Active> ACTIVE = new HashMap<>();
     private static final Map<String, Integer> LOCAL_SERIAL = new HashMap<>();

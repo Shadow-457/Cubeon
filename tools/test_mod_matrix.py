@@ -662,7 +662,8 @@ def test_shipped_jars(matrix):
                     for file in Path(MOD, "src/main/resources/assets/cubeon-client/textures/ui").iterdir()}
     for path in jars:
         name = os.path.basename(path)
-        error = verify(path, expected.get(name), allow_retained_release=True)
+        error = verify(path, expected.get(name), allow_retained_release=True,
+                       require_catalog_resources=True)
         ok(error is None, f"{name}: current required client classes and resources ({error})")
         try:
             with zipfile.ZipFile(path) as jar:

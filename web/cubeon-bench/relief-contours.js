@@ -23,8 +23,8 @@
     var {data, width, height} = image, nodes = new Map(), peak = 0;
     for (var i = 3; i < data.length; i += 4) peak = Math.max(peak, data[i]);
     if (!peak) return [];
-    // Trace faint shapes as well as the usual antialiased edge of opaque artwork.
-    var threshold = Math.min(16.5, peak / 2);
+    // Follow the body of the art instead of extruding its antialiased fringe.
+    var threshold = peak / 2;
     function alpha(x, y) {
       return x >= 0 && y >= 0 && x < width && y < height ? data[(y * width + x) * 4 + 3] : 0;
     }
@@ -69,11 +69,64 @@
       }
       if (current === start && points.length >= 4) rings.push(points.concat([start.point]));
     });
-    var output = rings.map(points => simplify(points, .65));
+    function reduceRing(points, tolerance) {
+      var simplified = simplify(points, tolerance);
+      return simplified.length >= 4 ? simplified : points;
+    }
+    var output = rings.map(points => reduceRing(points, .65));
     if (output.reduce((count, points) => count + points.length - 1, 0) > 384)
-      output = rings.map(points => simplify(points, 1.5));
-    return output.filter(points => points.length >= 4);
+      output = rings.map(points => reduceRing(points, 1.5));
+    return output;
   }
 
-  window.BenchReliefContours = contours;
+  function contains(points, x, y) {
+    var inside = false;
+    for (var i = 1; i < points.length; i++) {
+      var [ax, ay] = points[i - 1], [bx, by] = points[i];
+      if ((ay > y) !== (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)) inside = !inside;
+    }
+    return inside;
+  }
+
+  function edgeColor(image, a, b, opacity) {
+    var x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+    var length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // The interior is to the left of the oriented edge.
+    x -= (b[1] - a[1]) / length;
+    y += (b[0] - a[0]) / length;
+    var strongest = 0, best = -1;
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+      var px = Math.floor(x) + dx, py = Math.floor(y) + dy;
+      if (px < 0 || py < 0 || px >= image.width || py >= image.height) continue;
+      var p = (py * image.width + px) * 4;
+      if (image.data[p + 3] > strongest) { strongest = image.data[p + 3]; best = p; }
+    }
+    return best < 0 ? null : [image.data[best], image.data[best + 1], image.data[best + 2], Math.round(opacity * 255)];
+  }
+
+  function trace(image, view, opacity) {
+    var scale = Math.min(1, 128 / Math.max(view.w, view.h));
+    var sample = new ImageData(Math.max(1, Math.round(view.w * scale)), Math.max(1, Math.round(view.h * scale)));
+    for (var y = 0; y < sample.height; y++) for (var x = 0; x < sample.width; x++) {
+      var u = view.x + Math.floor((x + .5) * view.w / sample.width);
+      var v = view.y + Math.floor((y + .5) * view.h / sample.height);
+      var index = (v * image.width + u) * 4;
+      sample.data.set(image.data.subarray(index, index + 4), (y * sample.width + x) * 4);
+    }
+    var rings = contours(sample), walls = [];
+    rings.forEach(function (ring) {
+      var nested = rings.reduce((count, other) => count + (other !== ring && contains(other, ...ring[0])), 0);
+      var area = 0;
+      for (var i = 1; i < ring.length; i++) area += ring[i - 1][0] * ring[i][1] - ring[i][0] * ring[i - 1][1];
+      var reverse = (area > 0) === (nested % 2 === 1);
+      for (var i = 1; i < ring.length; i++) {
+        var a = ring[reverse ? i : i - 1], b = ring[reverse ? i - 1 : i];
+        var color = edgeColor(sample, a, b, opacity);
+        if (color?.[3]) walls.push({a, b, color});
+      }
+    });
+    return {rings, walls, width: sample.width, height: sample.height};
+  }
+
+  window.BenchReliefContours = {trace: trace};
 })();

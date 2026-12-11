@@ -643,7 +643,7 @@ body.inapp .theme{display:none}
         </div>
         <div class="card" data-settings-page="editor" hidden><h4>Editor defaults</h4>
           <div class="fr"><div><b>In-game colors</b><br><small class="mu">Show grass, leaves, and water with their natural Minecraft tint.</small></div><button class="tg" type="button" role="switch" aria-checked="true" data-k="naturalColors" aria-label="Show natural Minecraft colors by default"></button></div>
-          <div class="fr"><b>Texture scale</b><div class="sgs" data-k="size"><button class="sg" type="button" data-v="16" aria-pressed="false">Original</button><button class="sg" type="button" data-v="32" aria-pressed="false">2×</button><button class="sg" type="button" data-v="64" aria-pressed="false">4×</button></div></div>
+          <div class="fr"><b>Texture scale</b><div class="sgs" data-k="size"><button class="sg" type="button" data-v="16" aria-pressed="false">Original</button><button class="sg" type="button" data-v="32" aria-pressed="false">2×</button><button class="sg" type="button" data-v="64" aria-pressed="false">4×</button><button class="sg" type="button" data-v="128" aria-pressed="false">8×</button></div></div>
           <div class="fr"><b>Show pixel grid</b><button class="tg" type="button" role="switch" aria-checked="false" data-k="grid" aria-label="Show pixel grid"></button></div>
         </div>
         <div class="card" data-settings-page="workspace" hidden><h4>Workspace</h4>
@@ -700,7 +700,7 @@ body.inapp .theme{display:none}
         </div>
       </div>
       <div class="lb" id="msizeLabel">Texture scale</div>
-      <div class="sgs" id="msize"><button class="sg" type="button" data-v="16" aria-pressed="true">Original</button><button class="sg" type="button" data-v="32" aria-pressed="false">2×</button><button class="sg" type="button" data-v="64" aria-pressed="false">4×</button></div>
+      <div class="sgs" id="msize"><button class="sg" type="button" data-v="16" aria-pressed="true">Original</button><button class="sg" type="button" data-v="32" aria-pressed="false">2×</button><button class="sg" type="button" data-v="64" aria-pressed="false">4×</button><button class="sg" type="button" data-v="128" aria-pressed="false">8×</button></div>
     </div>
     <p class="drawer-error" id="projectError" role="alert" hidden></p>
     <footer class="drawer-actions"><button class="link" type="button" data-close-drawer>Cancel</button><button class="btn guest" type="button" id="mcreate">Create project</button></footer>
@@ -1393,7 +1393,7 @@ body.inapp .theme{display:none}
     pressed($('#mtype'),'',M.type);pressed($('#msize'),'',M.size);
     $('#packFields').hidden=M.type!=='pack';
     $('#mtype').hidden=$('#mtypeLabel').hidden=!!M.editId;
-    $('#msize').hidden=$('#msizeLabel').hidden=!!M.editId;
+    $('#msize').hidden=$('#msizeLabel').hidden=!!M.editId||M.type==='skin';
   }
   function renderIcon(){
     $('#miconPreview').style.backgroundImage=M.icon?'url("'+M.icon+'")':'';

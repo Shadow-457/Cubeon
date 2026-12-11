@@ -159,7 +159,10 @@ def native_wheel():
             controls.append(ft.Container(content, width=300, height=420))
         page.add(ft.Row(controls))
 
-        async def wheel(name, *args, settle=0.3):
+        def peak_step(positions):
+            return max((abs(b - a) for a, b in zip(positions, positions[1:])), default=0)
+
+        async def wheel(name, *args, settle=0.45):
             positions = offsets[name]
             start, index = positions[-1], len(positions)
             await xdotool(*args)
@@ -173,16 +176,20 @@ def native_wheel():
             single = await wheel("list", "click", "5")
             notch = single[-1] - single[0]
             check("one wheel notch moves through intermediate positions",
-                  len(set(single)) >= 3 and single == sorted(single) and notch > 0)
+                  len(set(single)) >= 6 and single == sorted(single) and notch > 0)
+            check("a single notch eases in and out in small steps",
+                  peak_step(single) <= 0.23 * notch)
 
             burst = await wheel("list", "click", "--repeat", "4", "--delay", "18", "5")
             check("rapid notches keep their full travel",
                   isclose(burst[-1] - burst[0], 4 * notch, abs_tol=0.05))
             check("rapid notches spread travel across small steps",
-                  max(b - a for a, b in zip(burst, burst[1:])) <= 0.48 * notch)
-            fast = await wheel("list", "click", "--repeat", "12", "--delay", "4", "5", settle=0.65)
+                  peak_step(burst) <= 0.39 * notch)
+            fast = await wheel("list", "click", "--repeat", "12", "--delay", "4", "5", settle=0.85)
             check("an extended burst delivers all travel without bouncing",
                   isclose(fast[-1] - fast[0], 12 * notch, abs_tol=0.05) and fast == sorted(fast))
+            check("a fast spin avoids large jumps while clearing its travel",
+                  peak_step(fast) <= 0.66 * notch)
             reversal = await wheel("list", "click", "--delay", "1", "5", "sleep", "0.04", "click", "4")
             check("reversing before the wheel settles preserves net travel",
                   len(set(reversal)) >= 3 and isclose(reversal[-1], reversal[0], abs_tol=0.05))
@@ -203,7 +210,7 @@ def native_wheel():
             stalled = [start, *offsets["list"][index:]]
             check("a missed frame keeps the wheel travel in small steps",
                   isclose(stalled[-1] - start, notch, abs_tol=0.05)
-                  and max((b - a for a, b in zip(stalled, stalled[1:])), default=0) <= 0.28 * notch)
+                  and peak_step(stalled) <= 0.23 * notch)
 
             await xdotool("mousemove", "--window", window, "420", "175")
             column = await wheel("column", "click", "5")

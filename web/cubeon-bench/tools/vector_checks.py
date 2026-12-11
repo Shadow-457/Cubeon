@@ -23,21 +23,21 @@ def run(browser, url, artifacts, read_pixel, texture):
         canvas.wait_for()
         texture(page, 'block/stone')
 
-    for size in (16, 32):
+    for size in (16, 32, 64):
         project(f'{size}px pack', size)
         assert canvas.evaluate('cv=>cv.width') == size
         assert vector_tab.is_hidden()
         page.locator('#editTab').focus()
         page.keyboard.press('End')
         assert page.evaluate('document.activeElement.id') == 'layersTab'
-        if size == 16:
+        if size == 64:
             page.evaluate('''async()=>{
               const pack=CB.D.projects[0],id='block/stone',cv=document.querySelector('#ec');
               const ctx=document.createElement('canvas').getContext('2d');
               const vector={kind:'rect',points:[[1,1],[5,5]],fill:'#c13129ff',stroke:null,strokeWidth:1,clip:null};
               BenchVectorPaths.paint(ctx,vector);
-              const pixels=TextureCodec.encode(ctx.getImageData(0,0,16,16));
-              pack.edits[id]=TextureCodec.encode(cv.getContext('2d').getImageData(0,0,16,16));
+              const pixels=TextureCodec.encode(ctx.getImageData(0,0,cv.width,cv.height));
+              pack.edits[id]=TextureCodec.encode(cv.getContext('2d').getImageData(0,0,cv.width,cv.height));
               pack.textureLayers={[id]:{activeLayerId:'base',layers:[{id:'base',name:'Saved shape',visible:true,opacity:1,pixels,vector}]}};
               await Ed.open(pack);
             }''')
@@ -47,11 +47,28 @@ def run(browser, url, artifacts, read_pixel, texture):
             page.locator('#layerRasterize').click()
             assert page.locator('#layerRasterize').is_hidden() and page.locator('#vectorView').is_hidden()
             assert read_pixel(page, 2, 2) == [193, 49, 41, 255]
+            texture(page, 'block/water_flow')
+            assert canvas.evaluate('cv=>[cv.width,cv.height]') == [128, 128]
+            assert vector_tab.is_hidden()
         page.locator('#edBack').click()
 
-    project('Vector studio', 64)
-    scale = 4
-    assert canvas.evaluate('cv=>[cv.width,cv.height]') == [64, 64]
+    page.evaluate('CB.go("settings")')
+    page.locator('[data-settings="editor"]').click()
+    page.locator('[data-k="size"] [data-v="128"]').click()
+    assert page.evaluate('CB.D.set.size') == 128
+    page.evaluate('CB.go("home")')
+    page.locator('#homeNew').click()
+    assert page.locator('#msize [data-v="128"]').get_attribute('aria-pressed') == 'true'
+    page.locator('#mtype [data-v="skin"]').click()
+    assert page.locator('#msize').is_hidden()
+    page.locator('#mcreate').click()
+    canvas.wait_for()
+    assert canvas.evaluate('cv=>[cv.width,cv.height]') == [64, 64] and vector_tab.is_hidden()
+    page.locator('#edBack').click()
+
+    project('Vector studio', 128)
+    scale = 8
+    assert canvas.evaluate('cv=>[cv.width,cv.height]') == [128, 128]
     project_id = page.evaluate('CB.D.projects[0].id')
 
     def pixel(page, x=0, y=0):
@@ -259,9 +276,9 @@ def run(browser, url, artifacts, read_pixel, texture):
       const png=await createImageBitmap(new Blob([files['assets/minecraft/textures/block/stone.png']],{type:'image/png'}));
       const canvas=document.createElement('canvas');canvas.width=png.width;canvas.height=png.height;
       const ctx=canvas.getContext('2d');ctx.drawImage(png,0,0);png.close();
-      return {size:[canvas.width,canvas.height],pixel:Array.from(ctx.getImageData(24,24,1,1).data)};
+      return {size:[canvas.width,canvas.height],pixel:Array.from(ctx.getImageData(canvas.width*6/16,canvas.height*6/16,1,1).data)};
     }''', project_id)
-    assert exported == {'size': [64, 64], 'pixel': png_color}
+    assert exported == {'size': [128, 128], 'pixel': png_color}
 
     pack_layers = layers()
     page.evaluate('''async id=>{
@@ -277,10 +294,12 @@ def run(browser, url, artifacts, read_pixel, texture):
     }''', project_id)
     restored = page.evaluate('''async()=>{
       const backup=await Workspace.inspectBackup(await Workspace.buildBackup());
-      await Workspace.restoreBackup(backup,false);
-      return CB.D.projects[0].textureLayers['block/stone'].layers;
+      CB.D.set.size=64;
+      await Workspace.restoreBackup(backup,true);
+      const pack=CB.D.projects[0];
+      return {layers:pack.textureLayers['block/stone'].layers,size:pack.size,defaultSize:CB.D.set.size};
     }''')
-    assert restored == pack_layers
+    assert restored == {'layers': pack_layers, 'size': 128, 'defaultSize': 128}
     assert page.evaluate('LocalStore.flush()')
     page.wait_for_function('navigator.serviceWorker.controller && document.querySelector("#connectionBadge").dataset.ready==="true"')
     context.set_offline(True)
@@ -298,7 +317,7 @@ def run(browser, url, artifacts, read_pixel, texture):
     tool('rect')
     drag((1.25, 1.25), (5, 5))
     frame_shape = layers('block/water_still')[-1]['vector']
-    assert frame_shape['clip'] == {'x': 0, 'y': 64, 'w': 64, 'h': 64}
+    assert frame_shape['clip'] == {'x': 0, 'y': 128, 'w': 128, 'h': 128}
     page.locator('#animationTab').click()
     animation = page.locator('#animPreview.vector-texture')
     animation.wait_for()
@@ -313,7 +332,7 @@ def run(browser, url, artifacts, read_pixel, texture):
     page.locator('#previewTab').click()
     animated_face = page.locator('#pvW .pv-texture.vector-texture').first
     animated_face.wait_for()
-    assert animated_face.evaluate('c=>c.width>64&&c.height>64')
+    assert animated_face.evaluate('c=>c.width>128&&c.height>128')
     page.locator('#textureTabs [data-id="block/water_still"]').click()
     canvas.wait_for()
     page.locator('#vectorTab').click()
@@ -327,13 +346,13 @@ def run(browser, url, artifacts, read_pixel, texture):
     depth(relief_layer, '1.5')
     page.locator('#editTab').click()
     page.locator('#edHex').fill('#C13129')
-    click((1.625, 5.625))
+    click((1.6875, 5.6875))
     page.locator('#edHex').fill('#26ADDD')
-    click((1.875, 5.625))
+    click((1.9375, 5.6875))
     page.locator('#previewTab').click()
     block_cap = page.locator('#pvW .pv-face-top[data-relief-pixel]:has(> div)').first
     block_cap.wait_for()
-    assert preview_pixels(block_cap, [(1.625, 5.625), (1.875, 5.625)]) == [[193, 49, 41, 255], blue]
+    assert preview_pixels(block_cap, [(1.6875, 5.6875), (1.9375, 5.6875)]) == [[193, 49, 41, 255], blue]
     relief = page.evaluate('''async id=>{
       const zip=await ResourcePacks.buildZip(CB.find(id));
       const files=fflate.unzipSync(new Uint8Array(await zip.arrayBuffer()));
@@ -343,9 +362,10 @@ def run(browser, url, artifacts, read_pixel, texture):
       const image=await createImageBitmap(new Blob([files['assets/'+location+'.png']],{type:'image/png'}));
       const cv=document.createElement('canvas');cv.width=image.width;cv.height=image.height;
       const ctx=cv.getContext('2d');ctx.drawImage(image,0,0);image.close();
-      return {height:top.to[1],uv:top.faces.up.uv,size:[cv.width,cv.height],pixels:Array.from(ctx.getImageData(6,22,2,1).data)};
+      const pixels=[13,15].flatMap(x=>Array.from(ctx.getImageData(x,45,1,1).data));
+      return {height:top.to[1],uv:top.faces.up.uv,size:[cv.width,cv.height],pixels};
     }''', project_id)
-    assert relief == {'height': 17.5, 'uv': [1, 5, 2, 6], 'size': [64, 64], 'pixels': [193, 49, 41, 255, *blue]}
+    assert relief == {'height': 17.5, 'uv': [1, 5, 2, 6], 'size': [128, 128], 'pixels': [193, 49, 41, 255, *blue]}
     page.screenshot(path=str(artifacts / 'high-res-block-relief.png'), scale='css')
 
     texture(page, 'block/grass_block_top')
@@ -380,6 +400,27 @@ def run(browser, url, artifacts, read_pixel, texture):
       const m=new DOMMatrix(getComputedStyle(e).transform);
       return Math.abs(m.m11)>.1&&Math.abs(m.m13)>.1;
     })'''), 'The extrusion walls did not follow the diagonal path'
+    exported = page.evaluate('''async ([id, layer]) => {
+      const pack=CB.find(id);
+      async function unpack(project) {
+        const blob=await ResourcePacks.buildZip(project);
+        const files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+        const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/block/grass_block.json']));
+        const top=await createImageBitmap(new Blob([files['assets/minecraft/textures/block/grass_block_top.png']],{type:'image/png'}));
+        const canvas=Object.assign(document.createElement('canvas'),{width:top.width,height:top.height});
+        const ctx=canvas.getContext('2d');ctx.drawImage(top,0,0);top.close();
+        const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+        const gray=Array.from({length:data.length/4},(_,i)=>i*4).every(i=>data[i]===data[i+1]&&data[i]===data[i+2]);
+        const elements=model.elements;
+        const cap=elements.find(e=>e.faces.up?.texture.endsWith('_vector_'+layer));
+        const walls=elements.filter(e=>Object.values(e.faces).some(f=>f.texture.includes('_wall_')));
+        return {gray,height:cap?.to[1],walls:walls.length,diagonal:walls.some(e=>e.rotation&&e.rotation.axis==='y'),
+          validUV:walls.every(e=>Object.values(e.faces).every(f=>f.uv.every(v=>v>=0&&v<=16)))};
+      }
+      return {current:await unpack(pack),legacy:await unpack({...pack,minecraftVersion:'1.21.1'})};
+    }''', [project_id, grass_layer])
+    assert exported['current'] == {'gray': True, 'height': 16.912, 'walls': walls.count(), 'diagonal': True, 'validUV': True}
+    assert exported['legacy']['gray'] and not exported['legacy']['diagonal'], exported['legacy']
     page.screenshot(path=str(artifacts / 'vectors-grass-relief.png'), scale='css')
     page.locator(f'[data-layer-mirror="{grass_layer}"]').check()
     underside = page.locator(f'#pvW .pv-face-bottom[data-vector-relief="{grass_layer}"]')
@@ -420,6 +461,25 @@ def run(browser, url, artifacts, read_pixel, texture):
     sword_base = page.locator('#pvW .pv-face-front:not([data-relief-pixel])').first
     assert preview_pixels(sword_base, [(8.625, 7.625)]) == [[193, 49, 41, 255]]
     page.screenshot(path=str(artifacts / 'vectors-item-relief.png'), scale='css')
+    item_walls = page.locator(f'#pvW .pv-vector-wall[data-vector-relief="{vector_layer}"]')
+    count = item_walls.count()
+    sword_back = page.locator(f'#pvW .pv-face-back[data-vector-relief="{vector_layer}"]')
+    def back_planes():
+        return sword_back.evaluate_all('items=>items.map(e=>new DOMMatrix(getComputedStyle(e).transform).m43)')
+    assert all(z > 0 for z in back_planes())
+    page.locator(f'[data-layer-mirror="{vector_layer}"]').check()
+    assert any(z < 0 for z in back_planes())
+    assert item_walls.count() == 2 * count
+    item = page.evaluate('''async ([id,layer])=>{
+      const blob=await ResourcePacks.buildZip(CB.find(id));
+      const files=fflate.unzipSync(new Uint8Array(await blob.arrayBuffer()));
+      const model=JSON.parse(new TextDecoder().decode(files['assets/minecraft/models/item/diamond_sword.json']));
+      function planes(direction) {
+        return model.elements.filter(e=>e.faces[direction]?.texture.endsWith('_vector_'+layer)).map(e=>e.to[2]);
+      }
+      return [Math.max(...planes('south')),Math.min(...planes('north'))];
+    }''', [project_id, vector_layer])
+    assert all(abs(a - b) < .001 for a, b in zip(item, [10.834, 5.166])), item
 
     work = 'block/andesite'
     texture(page, work)

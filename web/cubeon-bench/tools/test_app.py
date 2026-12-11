@@ -1080,6 +1080,27 @@ def run_animation_frames(browser, url, artifacts):
     page.locator('#animationTab').click()
     assert page.locator('#animFrames [data-frame="2"] small').inner_text() == '0.35 s'
     assert pixel(page) == [34, 51, 221, 255]
+    # Existing 3D depth must not silently disappear when animation is created.
+    page.locator('.animation-options').evaluate('e=>{if(!e.open)e.querySelector("summary").click()}')
+    page.locator('#animToggle').click()
+    assert page.locator('#animCreate').is_visible()
+    page.locator('#layersTab').click()
+    depth_value = page.locator('[data-layer-depth-value]').first
+    depth_value.fill('1')
+    depth_value.press('Tab')
+    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 1
+    page.locator('#animationTab').click()
+    page.locator('#animCreate').click()
+    assert page.locator('#animCreate').is_visible()
+    assert not page.evaluate('id=>!!CB.find(id).animations["block/stone"]?.frames', project_id)
+    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 1
+    page.locator('#edUndo').click()
+    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 0
+    assert not page.evaluate('id=>!!CB.find(id).animations["block/stone"]?.frames', project_id)
+    page.locator('#edUndo').click()
+    assert page.locator('#animFrames [data-frame="2"] small').inner_text() == '0.35 s'
+    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 0
+    print('PASS: animation creation is blocked rather than silently discarding 3D depth; undo restores both states', flush=True)
     for width in (1101, 950):
         page.set_viewport_size({'width': width, 'height': 900})
         canvas = page.locator('#edC').bounding_box()
@@ -1096,7 +1117,7 @@ def run_animation_frames(browser, url, artifacts):
     page.keyboard.press('Escape')
     assert page.locator('#edR').get_attribute('aria-expanded') == 'false'
     page.locator('#edR').click()
-    page.locator('.animation-options summary').click()
+    page.locator('.animation-options').evaluate('e=>{if(!e.open)e.querySelector("summary").click()}')
     page.locator('#animToggle').click()
     assert page.locator('#animBody').is_hidden() and page.locator('#animCreate').is_visible()
     assert page.locator('#ec').evaluate('e=>e.width===16&&e.height===16')

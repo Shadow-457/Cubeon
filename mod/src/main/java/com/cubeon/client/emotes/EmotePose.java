@@ -114,6 +114,26 @@ public final class EmotePose {
                 pose.set(1, -.04f, sway*.05f, pump*.025f);
                 pose.set(4, pump*.06f, 0, 0); pose.set(5, -pump*.06f, 0, 0);
             }
+            case 10 -> { pose.set(0, .08f+sway*.04f, 0, 0); pose.set(1, .03f, 0, 0); }
+            case 11 -> { pose.set(0, -.08f-sway*.04f, 0, 0); pose.set(1, -.03f, 0, 0); }
+            case 12 -> { pose.set(2, -1.0f, -.45f, .15f); pose.set(3, -.45f, .35f, -.1f); pose.set(0, -.12f, 0, 0); }
+            case 13 -> { pose.set(2, -.25f, -.2f, .35f); pose.set(3, -.8f, .2f, -.25f); pose.set(0, .2f+sway*.03f, 0, 0); }
+            case 14 -> { pose.set(2, .55f, -.6f, .65f); pose.set(3, .55f, .6f, - .65f); pose.set(0, -.22f, 0, 0); }
+            case 15 -> { pose.set(2, -1.15f, -.2f, .25f); pose.set(3, -1.15f, .2f, -.25f); pose.set(0, -.08f, 0, 0); }
+            case 16 -> { pose.set(2, -2.65f, -.1f, .35f); pose.set(3, -2.65f, .1f, -.35f); pose.set(0, -.18f, 0, 0); }
+            case 17 -> { pose.set(2, -1.5f, -.8f, .1f); pose.set(3, -1.5f, .8f, -.1f); pose.set(1, .12f, 0, 0); }
+            case 18 -> { pose.set(2, -1.7f, -.4f, .2f); pose.set(3, -1.7f, .4f, -.2f); pose.set(0, -.2f, 0, 0); }
+            case 19 -> { pose.set(2, -2.2f, -.35f, .2f); pose.set(3, -.4f, .45f, -.2f); pose.set(0, -.32f, 0, 0); }
+            case 20 -> { pose.drop = 10 * weight; pose.set(4, -1.4f, -.1f, .05f); pose.set(5, -1.4f, .1f, -.05f); pose.set(2, -.3f, -.1f, 0); pose.set(3, -.3f, .1f, 0); }
+            case 21 -> { pose.set(0, .3f+sway*.04f, 0, 0); pose.set(2, -.4f, -.2f, .15f); pose.set(3, -.4f, .2f, -.15f); }
+            case 22 -> { float other = (float)Math.cos(age*8); pose.set(1, -.08f+beat*.08f, 0, other*.06f); pose.set(2, -1.3f-other*.5f, -.25f, .3f); pose.set(3, -1.3f+other*.5f, .25f, -.3f); }
+            case 23 -> { pose.set(2, -1.1f, -.7f, .2f); pose.set(3, -1.1f, .7f, -.2f); pose.set(0, .1f, 0, sway*.03f); }
+            case 24 -> { pose.set(2, -1.2f, -.15f, .45f); pose.set(3, -.2f, .15f, -.2f); pose.set(0, -.05f, 0, 0); }
+            case 25 -> { pose.set(2, -1.3f, -.45f, .25f); pose.set(3, -1.3f, .45f, -.25f); pose.set(0, .16f, 0, 0); }
+            case 26 -> { pose.set(2, -.8f, -.6f, .1f); pose.set(3, -.8f, .6f, -.1f); pose.set(0, -.1f, 0, 0); }
+            case 27 -> { pose.set(2, -2.0f, -.2f, .25f); pose.set(3, -2.0f, .2f, -.25f); pose.set(0, .04f, 0, 0); }
+            case 28 -> { pose.set(2, -.2f, -.9f, .15f); pose.set(3, -.2f, .9f, -.15f); pose.set(0, -.16f, 0, 0); }
+            case 29 -> { pose.set(2, -2.5f, -.18f, .3f); pose.set(3, -2.5f, .18f, -.3f); pose.set(0, -.1f, 0, 0); }
             default -> { }
         }
         return pose;

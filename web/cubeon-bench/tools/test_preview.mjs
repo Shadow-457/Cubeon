@@ -17,23 +17,66 @@ class ImageData {
 }
 
 function createElement(tag) {
-  const element = {style: {}, dataset: {}, children: [], setAttribute() {}, appendChild(child) { this.children.push(child); }};
+  const element = {style: {}, dataset: {}, children: [], setAttribute() {}, appendChild(child) {
+    child.parentElement = this;
+    this.children.push(child);
+  }, remove() {
+    if (this.parentElement) this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1);
+  }};
   if (tag !== 'canvas') return element;
-  let pixels;
+  let width = 0, height = 0, pixels = new Uint8ClampedArray();
+  Object.defineProperties(element, {
+    width: {get: () => width, set(value) { width = value; pixels = new Uint8ClampedArray(width * height * 4); }},
+    height: {get: () => height, set(value) { height = value; pixels = new Uint8ClampedArray(width * height * 4); }},
+  });
   const context = {
     save() {}, restore() {},
-    clearRect() { pixels = undefined; },
-    drawImage(source) { pixels = source.getContext('2d').getImageData(0, 0, source.width, source.height).data; },
+    clearRect(x, y, w, h) {
+      for (let row = Math.max(0, y); row < Math.min(height, y + h); row++) {
+        pixels.fill(0, (row * width + Math.max(0, x)) * 4, (row * width + Math.min(width, x + w)) * 4);
+      }
+    },
+    drawImage(source, ...args) {
+      const sourceWidth = source.width, sourceHeight = source.height;
+      let sx = 0, sy = 0, sw = sourceWidth, sh = sourceHeight, dx = 0, dy = 0, dw = sourceWidth, dh = sourceHeight;
+      if (args.length === 2) [dx, dy] = args;
+      else if (args.length === 4) [dx, dy, dw, dh] = args;
+      else if (args.length === 8) [sx, sy, sw, sh, dx, dy, dw, dh] = args;
+      const data = source.getContext('2d').getImageData(0, 0, sourceWidth, sourceHeight).data;
+      for (let y = Math.max(0, Math.floor(dy)); y < Math.min(height, Math.ceil(dy + dh)); y++) {
+        for (let x = Math.max(0, Math.floor(dx)); x < Math.min(width, Math.ceil(dx + dw)); x++) {
+          const sourceX = Math.max(0, Math.min(sourceWidth - 1, Math.floor(sx + (x - dx) * sw / dw)));
+          const sourceY = Math.max(0, Math.min(sourceHeight - 1, Math.floor(sy + (y - dy) * sh / dh)));
+          const from = (sourceY * sourceWidth + sourceX) * 4, to = (y * width + x) * 4;
+          pixels.set(data.subarray(from, from + 4), to);
+        }
+      }
+    },
     getImageData(x, y, width, height) {
       const image = new ImageData(width, height);
-      if (pixels) image.data.set(pixels.subarray(0, image.data.length));
+      for (let row = 0; row < height; row++) {
+        const sourceY = y + row;
+        if (sourceY < 0 || sourceY >= element.height) continue;
+        const start = Math.max(0, x), end = Math.min(element.width, x + width);
+        if (end > start) image.data.set(pixels.subarray((sourceY * element.width + start) * 4,
+          (sourceY * element.width + end) * 4), (row * width + start - x) * 4);
+      }
       return image;
     },
-    putImageData(image) { pixels = image.data; },
+    putImageData(image, x = 0, y = 0) {
+      for (let row = 0; row < image.height; row++) {
+        const targetY = y + row;
+        if (targetY < 0 || targetY >= height) continue;
+        const start = Math.max(0, x), end = Math.min(width, x + image.width);
+        if (end > start) pixels.set(image.data.subarray((row * image.width + start - x) * 4,
+          (row * image.width + end - x) * 4), (targetY * width + start) * 4);
+      }
+    },
   };
+  element.context = context;
   return Object.assign(element, {
     getContext: () => context,
-    toDataURL: () => 'data:image/png;base64,' + Buffer.from(pixels || []).toString('base64'),
+    toDataURL: () => 'data:image/png;base64,' + Buffer.from(pixels).toString('base64'),
   });
 }
 
@@ -45,6 +88,9 @@ const codec = {
 const sandbox = vm.createContext({
   window: {TextureCodec: codec}, document: {createElement}, ImageData, Blob,
   TextDecoder, TextEncoder, structuredClone, setTimeout,
+  performance: {now: () => 0},
+  requestAnimationFrame(callback) { const id = (sandbox.frames ||= []).length + 1; sandbox.frames.push({id, callback}); return id; },
+  cancelAnimationFrame(id) { sandbox.frames = (sandbox.frames || []).filter(frame => frame.id !== id); },
   async createImageBitmap(blob) {
     const bitmap = Object.assign(createElement('canvas'), {width: 16, height: 16, close() {}});
     const data = new Uint8ClampedArray(await blob.arrayBuffer());
@@ -80,6 +126,71 @@ async function build(id, changes) {
   assert.equal(preview.title.textContent, doc.e.n);
   return preview.world.children;
 }
+
+const animationEntry = {...textures.resolve('item/wooden_hoe'), w: 16, h: 32,
+  animation: {width: 16, height: 16, frametime: 1, frames: [0, 1]}};
+const animationPixels = new ImageData(16, 32);
+animationPixels.data.set([240, 40, 40, 255], (1 * 16 + 1) * 4);
+animationPixels.data.set([40, 240, 40, 255], (16 * 16 + 14 * 16 + 14) * 4);
+const animationCanvas = Object.assign(createElement('canvas'), {width: 16, height: 32});
+animationCanvas.getContext('2d').putImageData(animationPixels, 0, 0);
+const animatedDoc = {id: animationEntry.id, source: animationEntry, e: animationEntry,
+  w: 16, h: 32, data: animationPixels, cv: animationCanvas, viewTint: false, version: 0,
+  layers: [{id: 'base', data: animationPixels, visible: true, opacity: 1, depth: 0}]};
+const animatedPreview = Object.assign(Object.create(Preview.prototype), {
+  world: createElement('div'), title: {}, host: {classList: {contains: () => true}},
+  getDoc: textureDoc, stop() {}, syncAuto() {}, transform() {}, token: 0, auto: false,
+  start() { Preview.prototype.start.call(this); },
+});
+await animatedPreview.build(animatedDoc, false, true);
+const initialEdges = animatedPreview.world.children.filter(face => face.className === 'pv-face pv-face-left pv-item-edge');
+assert.equal(initialEdges.length, 1, 'the first frame creates its left silhouette wall');
+assert.ok(initialEdges[0].style.cssText.includes('translate3d(-74.375px,'));
+const firstTick = sandbox.frames.shift();
+firstTick.callback(0);
+const secondTick = sandbox.frames.shift();
+secondTick.callback(50);
+const nextEdges = animatedPreview.world.children.filter(face => face.className === 'pv-face pv-face-left pv-item-edge');
+assert.equal(nextEdges.length, 1, 'the next frame replaces the prior silhouette wall');
+assert.ok(nextEdges[0].style.cssText.includes('translate3d(63.75px,'), 'animated 3D edges follow the current frame');
+assert.deepEqual([...animatedPreview.materials[0].canvas.getContext('2d').getImageData(14, 14, 1, 1).data], [40, 240, 40, 255]);
+
+const crossEntry = {...textures.resolve('block/rose_bush_top'), w: 16, h: 32,
+  animation: {width: 16, height: 16, frametime: 1, frames: [0, 1]}};
+const crossPixels = new ImageData(16, 32);
+crossPixels.data.set([240, 40, 40, 255], (1 * 16 + 1) * 4);
+crossPixels.data.set([40, 240, 40, 255], (16 * 16 + 14 * 16 + 14) * 4);
+const crossCanvas = Object.assign(createElement('canvas'), {width: 16, height: 32});
+crossCanvas.getContext('2d').putImageData(crossPixels, 0, 0);
+const crossDoc = {id: crossEntry.id, source: crossEntry, e: crossEntry, w: 16, h: 32,
+  data: crossPixels, cv: crossCanvas, viewTint: false, version: 0,
+  layers: [{id: 'base', data: crossPixels, visible: true, opacity: 1, depth: 0}]};
+const crossPreview = Object.assign(Object.create(Preview.prototype), {
+  world: createElement('div'), title: {}, host: {classList: {contains: () => true, remove() {}}},
+  getDoc: textureDoc, token: 0, auto: false, syncAuto() {}, transform() {},
+  start() { Preview.prototype.start.call(this); }, stop() { Preview.prototype.stop.call(this); },
+});
+sandbox.frames = [];
+await crossPreview.build(crossDoc, false, true);
+crossPreview.sheetEdges(crossPreview.materials[0], 170, 170, 2, {angle: 45});
+crossPreview.sheetEdges(crossPreview.materials[0], 170, 170, 2, {angle: -45});
+assert.equal(crossPreview.materials[0].edgeBuilds.length, 2, 'crossed planes retain both silhouette builders');
+assert.equal(crossPreview.world.children.filter(face => face.className === 'pv-face pv-face-left pv-item-edge').length, 2);
+const crossFirstTick = sandbox.frames.shift();
+crossFirstTick.callback(0);
+const crossSecondTick = sandbox.frames.shift();
+crossSecondTick.callback(50);
+assert.equal(crossPreview.world.children.filter(face => face.className === 'pv-face pv-face-left pv-item-edge').length, 2,
+  'all crossed-plane silhouette walls follow the active animation frame');
+
+const animationFixture = {...animationEntry, h: 64,
+  animation: {width: 16, height: 16, frametime: 2, frames: [0, {index: 2, time: 5}, 1, {index: 0, time: 3}]}};
+assert.equal(textures.frame(animationFixture, 100, 16, 64).index, 2,
+  '3D playback uses the same variable-duration frame sequence as the animation editor');
+const invalidAnimation = {...animationFixture, animation: {width: 16, height: 16, frames: [{index: 8}]}};
+const safeFrame = textures.frame(invalidAnimation, 50, 16, 64);
+assert.deepEqual([safeFrame.x, safeFrame.y, safeFrame.w, safeFrame.h, safeFrame.index], [0, 0, 16, 64, 0],
+  'invalid frame metadata falls back to the intact sheet instead of indexing outside the image');
 
 for (const id of ['rose_bush_top', 'rose_bush_bottom', 'lilac_top', 'peony_bottom', 'large_fern_top', 'oxeye_daisy']) {
   const entry = textures.resolve('block/' + id);
@@ -172,10 +283,12 @@ const blockFiles = await exportFiles([
 const grass = model(blockFiles, 'block/grass_block');
 assert.equal(grass.parent, 'minecraft:block/block');
 const grassOverlay = grass.elements.find(element => element.faces.north?.texture === '#cubeon_overlay_north');
-assert.ok(grassOverlay.from[0] < 0 && grassOverlay.to[0] > 16, 'grass keeps its offset side overlay');
-for (const face of Object.values(grassOverlay.faces)) {
-  assert.deepEqual(face.uv, [0, 0, 16, 16], 'offset grass overlay samples within the sprite');
+assert.deepEqual(grassOverlay.from, grass.elements[0].from, 'grass side overlays line up with the block');
+assert.deepEqual(grassOverlay.to, grass.elements[0].to);
+for (const [direction, face] of Object.entries(grassOverlay.faces)) {
+  assert.deepEqual(face.uv, [0, 0, 16, 16]);
   assert.equal(face.tintindex, 0);
+  assert.equal(face.cullface, direction);
 }
 assert.ok(grass.elements.some(element => element.faces.down?.texture === '#cubeon_relief_grass_block_top_mirror_0'
   && element.from[1] === -1));
@@ -254,6 +367,15 @@ const grayRelief = grayBlock.elements.find(element => element.to[1] === 17);
 assert.equal(grayRelief.faces.up.tintindex, 0);
 assert.equal(grayRelief.faces.west.tintindex, 0);
 
+const sharedCut = new Uint8Array(256);
+sharedCut[33] = 2;
+const overlappingDepth = [{depth: 1}, {recessMap: sharedCut}];
+const combined = model(await exportFiles([['block/stone', overlappingDepth]]), 'block/stone');
+assert.ok(combined.elements.some(element => element.faces.up?.uv?.[0] === 1 && element.to[1] === 16.5),
+  'a recess on an overlapping layer subtracts from a raised surface');
+const combinedPreview = await build('block/stone', overlappingDepth);
+assert.ok(combinedPreview.some(face => face.dataset.reliefPixel && face.style.transform.includes('translate3d(0px,-90.3125px,0px)')));
+
 for (const depth of [0.001, 0.037, 0.437]) {
   const fine = await build('item/wooden_hoe', {depth});
   const front = fine.find(face => face.dataset.reliefPixel && face.className.endsWith('pv-face-front'));
@@ -263,4 +385,4 @@ for (const depth of [0.001, 0.037, 0.437]) {
   assert.ok(Math.abs(raised.to[2] - (8.5 + depth)) < 1e-6);
   assert.ok(Math.abs(itemFaceZ(front) - raised.to[2]) < 1e-6);
 }
-console.log('Bench previews and exports passed for plant, signed, mirrored, fine, joined, and painted relief.');
+console.log('Bench previews and exports passed for animation timing/edges, plant, signed, mirrored, fine, joined, and painted relief.');

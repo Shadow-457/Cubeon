@@ -1,6 +1,8 @@
 """Relay lifecycle and production Java poses for two Cubeon clients."""
+import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -58,14 +60,26 @@ class RelayTests(unittest.TestCase):
         names=re.findall(r'"([a-z]+)"', re.search(r'NAMES = \{(.*?)\};',java,re.S).group(1))
         values=re.search(r'DURATIONS = \{(.*?)\};',java,re.S).group(1)
         durations=[float(item.strip().rstrip('f')) for item in values.split(',')]
+        self.assertEqual(names[:10],['wave','dance','bow','salute','shrug','point','clap','laugh','sit','celebrate'])
+        self.assertEqual(names,list(DURATIONS))
         self.assertEqual(dict(zip(names,durations)),DURATIONS)
+        rust=(ROOT/'native/cubeon-rust/crates/cubeon-client/src/cubeon_emotes.rs').read_text()
+        rust_names=re.findall(r'"([a-z]+)"', re.search(r'pub const NAMES: \[&str; \d+\] = \[(.*?)\];',rust,re.S).group(1))
+        rust_values=re.search(r'pub const DURATIONS: \[f32; \d+\] = \[(.*?)\];',rust,re.S).group(1)
+        rust_durations=[float(item.strip()) for item in rust_values.split(',')]
+        self.assertEqual(rust_names,names)
+        self.assertEqual(dict(zip(rust_names,rust_durations)),DURATIONS)
         worker=(ROOT/'worker/cubeon-friends.js').read_text()
         values=re.search(r'EMOTE_DURATIONS = Object.freeze\(\{(.*?)\}\)',worker,re.S).group(1)
         self.assertEqual({name:float(value) for name,value in re.findall(r'(\w+): ([\d.]+)',values)},DURATIONS)
+        labels=json.loads((ROOT/'mod/src/main/resources/assets/cubeon-client/lang/en_us.json').read_text())
+        self.assertTrue(all(labels.get(f'cubeonclient.emote.{name}') for name in names))
+        atlas=(ROOT/'mod/src/main/resources/assets/cubeon-client/textures/ui/icons.png').read_bytes()
+        self.assertEqual(struct.unpack('>II',atlas[16:24]),(31*128,128))
 
     def test_new_catalogue_relay_and_expiry(self):
         from cubeon.emotes import DURATIONS
-        for emote in ('clap', 'laugh', 'sit', 'celebrate'):
+        for emote in DURATIONS:
             with self.subTest(emote=emote):
                 self.relay.receive(self.frame(emote=emote))
                 self.assertEqual(self.relay.snapshot()['active'][0]['emote'], emote)
@@ -110,7 +124,8 @@ public class EmoteTest {
     var sitting=EmotePose.sample(e,1,6);
     check(sitting.drop==10 && sitting.blend(4,0,0)<-1.5f,"Sit lowers the model and folds legs forward");
    }
-   var start=EmotePose.sample(e,0,3); var end=EmotePose.sample(e,3,3);
+    var start=EmotePose.sample(e,0,3); var end=EmotePose.sample(e,3,3);
+    check(start.mask!=0,"Every catalogue id has a production pose");
    check(start.weight==0&&end.weight==0,"Smooth start and end");
   }
   System.out.println("Emote poses, identity, instant local start, authoritative echo, delayed stop, late join, expiry and room hashing passed.");

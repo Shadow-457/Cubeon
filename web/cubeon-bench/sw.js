@@ -1,6 +1,6 @@
 /* Bump the version whenever a shipped application asset changes. */
 'use strict';
-var VERSION = 'cubeon-bench-v2-20261210-27';
+var VERSION = 'cubeon-bench-v2-20261211-29';
 var DEVELOPMENT = ['localhost','127.0.0.1','[::1]'].includes(self.location.hostname);
 var ROOT = new URL('./', self.location.href);
 function cleanResponse(response) {

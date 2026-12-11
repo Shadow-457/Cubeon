@@ -421,7 +421,7 @@ svg.i{width:19px;height:19px}
 .project-fields .field input {height:var(--control-height);font-size:14px}
 .project-fields .pkb {display:flex;align-items:center;justify-content:center;gap:var(--space-2);padding:var(--space-2)}
 .project-fields .pkb svg {width:16px;height:16px;margin:0}
-#msize {display:inline-flex}
+#msize:not([hidden]) {display:inline-flex}
 
 .shortcut-filter {flex:none;padding:var(--space-4) var(--panel-gutter) var(--space-2)}
 #shortcutContent {padding-block:0 calc(var(--panel-gutter) + env(safe-area-inset-bottom,0px))}

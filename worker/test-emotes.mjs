@@ -57,8 +57,13 @@ hub=new Hub(ctx,{});
 await send(viewer,{t:'emote_room',room});
 assert.equal(viewer.frames.at(-1).emote,'dance','hibernation preserves active pose');
 clear();
-for (const [index, emote] of ['clap','laugh','sit','celebrate'].entries()) {
- await send(actor,{t:'emote',uuid,emote:'stop',serial:10+index*2});
+for (const [index, emote] of ['wave','dance','bow','salute','shrug','point','clap','laugh','sit',
+  'celebrate','nod','shake','think','cry','angry','love','cheer','flex','facepalm','surprise',
+  'sleep','yawn','shuffle','spin','wink','pray','freeze','greet','surrender','victory'].entries()) {
+  // Exercise every catalogue entry without consuming the production per-account
+  // burst budget; rate limiting is covered by the earlier rapid-repeat check.
+  hub.rl.clear();
+  await send(actor,{t:'emote',uuid,emote:'stop',serial:10+index*2});
  clear();
  await send(actor,{t:'emote',uuid,emote,serial:11+index*2});
  assert.equal(viewer.frames.at(-1).emote,emote,'new emote relays to Cubeon viewers');

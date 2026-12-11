@@ -107,6 +107,7 @@ pub(super) struct Companion {
     pub focus: Option<usize>,
     pub field: Option<usize>,
     pub search: EditBox,
+    pub emote_search: EditBox,
     pub composer: EditBox,
     pub add: EditBox,
     pub hex: EditBox,
@@ -194,6 +195,7 @@ impl Companion {
             focus: None,
             field: None,
             search: field(40, "Search features"),
+            emote_search: field(24, "Search emotes"),
             composer: field(1000, "Message"),
             add: field(32, "Cubeon ID"),
             hex: field(6, "Hex color"),
@@ -393,10 +395,15 @@ impl Companion {
                 field.reset_blink();
             }
         }
+        self.emote_search.focused = id == Some(4);
+        if self.emote_search.focused {
+            self.emote_search.reset_blink();
+        }
     }
     pub fn active_field(&mut self) -> Option<&mut EditBox> {
         match self.field? {
             0 => Some(&mut self.search),
+            4 => Some(&mut self.emote_search),
             1 => Some(&mut self.composer),
             2 => Some(&mut self.add),
             3 => Some(&mut self.hex),
@@ -449,6 +456,9 @@ impl Companion {
             {
                 self.set_scale(i, self.position(i).2 + d.signum() * 0.1);
                 self.save();
+            } else if self.tab == 8 {
+                self.page = self.page.saturating_add_signed(-d.signum() as isize)
+                    .min(self.emote_page_count().saturating_sub(1));
             } else if matches!(self.tab, 2 | 3) {
                 if art::contains(cursor, self.friend_rail) {
                     self.friend_offset = self
@@ -785,6 +795,9 @@ impl Game<'_> {
             self.companion.remember_draft();
             if self.companion.tab == 0 {
                 self.companion.page = 0;
+            } else if self.companion.tab == 8 {
+                self.companion.page = 0;
+                self.companion.wheel_focus = -2;
             }
             return true;
         }
@@ -846,6 +859,9 @@ impl Game<'_> {
             self.companion.remember_draft();
             if self.companion.tab == 0 {
                 self.companion.page = 0;
+            } else if self.companion.tab == 8 {
+                self.companion.page = 0;
+                self.companion.wheel_focus = -2;
             }
         }
     }

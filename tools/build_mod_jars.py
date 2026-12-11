@@ -324,7 +324,8 @@ def build_with_gradle(bracket, jar_name, gradle, jvm_home):
     return path, None
 
 
-def verify(jar_path, bracket=None, *, allow_retained_release=False):
+def verify(jar_path, bracket=None, *, allow_retained_release=False,
+           require_catalog_resources=False):
     """Checks a built jar is one Fabric will actually load. Returns an error."""
     required = list(REQUIRED_ENTRIES)
     if allow_retained_release:
@@ -452,6 +453,12 @@ def verify(jar_path, bracket=None, *, allow_retained_release=False):
     if not labels.get("key.cubeon-client.wing_flare"):
         return "dragon wing control label is missing"
     with zipfile.ZipFile(jar_path) as jar:
+        if require_catalog_resources:
+            for entry in ("assets/cubeon-client/lang/en_us.json",
+                          "assets/cubeon-client/textures/ui/icons.png"):
+                source = Path(MOD_DIR, "src/main/resources", entry)
+                if jar.read(entry) != source.read_bytes():
+                    return "emote catalogue resource is stale: " + entry
         if b"wingDepth" not in jar.read("com/cubeon/client/hud/CubeonHudConfig.class"):
             return "3D wing setting is missing"
         if b"fullBright" not in jar.read("com/cubeon/client/hud/CubeonHudConfig.class"):
@@ -570,7 +577,7 @@ def main(argv=None):
             failed.append(key)
             continue
 
-        error = verify(path, bracket)
+        error = verify(path, bracket, require_catalog_resources=True)
         if error:
             print("      " + error)
             failed.append(key)

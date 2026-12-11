@@ -85,7 +85,7 @@ public class UiTest {
  public static void main(String[] args)throws Exception {
   Font font=Font.createFont(Font.TRUETYPE_FONT,new File(args[1])).deriveFont(10f);
   Properties labels=new Properties();try(var reader=new InputStreamReader(new FileInputStream(args[0]),StandardCharsets.UTF_8)){labels.load(reader);}
-  check(HudMenu.featureCount()==22&&HudMenu.overlayIndex(49)==-1,"Render controls add no stale overlay actions");
+  check(HudMenu.featureCount()==23&&HudMenu.overlayIndex(49)==-1,"Render controls add no stale overlay actions");
   Canvas rim=new Canvas(120,80,font,labels);
   MenuUi.panel(rim,20,16,80,48,10,0xC0202020,0xCCFFFFFF,1);
   check((rim.image.getRGB(60*3+1,16*3+1)&255)>80,"Rounded panel has a visible border");
@@ -102,8 +102,8 @@ public class UiTest {
   };
   int[] featureActions=new int[HudMenu.featureCount()];
   for(int i=0;i<13;i++)featureActions[i]=HudMenu.toggleAction(i);
-  int[] extras={HudMenu.SPRINT,HudMenu.CAMERA_BLUR,HudMenu.FULL_BRIGHT,HudMenu.HEALTH,HudMenu.ANIMATIONS,HudMenu.WING_DEPTH,
-                HudMenu.OTHER_COSMETICS,HudMenu.MENU_ANIMATIONS,HudMenu.OWN_NAME_TAG};
+   int[] extras={HudMenu.SPRINT,HudMenu.CAMERA_BLUR,HudMenu.FULL_BRIGHT,HudMenu.HEALTH,HudMenu.ANIMATIONS,HudMenu.WING_DEPTH,
+                 HudMenu.OTHER_COSMETICS,HudMenu.MENU_ANIMATIONS,HudMenu.OWN_NAME_TAG,HudMenu.REMOVE_FOG};
   System.arraycopy(extras,0,featureActions,13,extras.length);
   for(int[] size:new int[][]{{320,240},{520,304},{640,360},{960,540}}) {
    int w=size[0],h=size[1];HudMenu menu=new HudMenu();menu.layout(w,h);
@@ -250,8 +250,15 @@ public class UiTest {
 }
 ''', encoding="utf-8")
             shared = ROOT / "mod/src/main/java/com/cubeon/client"
+            fog_stub = folder / "com/cubeon/client/hud/RemoveFog.java"
+            fog_stub.parent.mkdir(parents=True)
+            fog_stub.write_text(
+                "package com.cubeon.client.hud; public final class RemoveFog { "
+                "public static boolean available() { return true; } }\n",
+                encoding="utf-8",
+            )
             sources = [harness, shared / "Json.java", shared / "Bridge.java", shared / "hud/HudFeatures.java",
-                       *sorted((shared / "ui").glob("*.java")), *sorted((shared / "emotes").glob("*.java"))]
+                       fog_stub, *sorted((shared / "ui").glob("*.java")), *sorted((shared / "emotes").glob("*.java"))]
             sources.extend(sorted((shared / "skins").glob("*.java")))
             sources.extend(shared / "cosmetics" / name for name in (
                 "CosmeticCatalog.java", "CosmeticGeometry.java", "CosmeticSelection.java", "CosmeticSkinCoverage.java"))

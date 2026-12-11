@@ -52,8 +52,8 @@ the same sidebar to edit the description, creator, version, Minecraft
 compatibility, and an optional PNG icon.
 
 The library contains 3,964 original Minecraft PNGs with native proportions,
-transparency, and animation sheets. New packs support original, 2×, and 4× scale;
-imports retain their resolution. Block previews use companion faces, items show
+transparency, and animation sheets. New packs support Original, 2×, 4×, and 8×.
+Imports retain their resolution. Block previews use companion faces, items show
 pixel edges, and skins use Minecraft's 64×64 layout. Rose bushes and other crossed
 textures preview on two diagonal planes. Crops such as wheat and aquatic plants
 such as seagrass use four inset planes. Layer depth follows those surfaces in the
@@ -101,10 +101,11 @@ and natural Minecraft colors. This changes the display; saved/exported pixels
 retain their original values.
 
 **Edit** holds color and brush settings, **Animation** holds the frame controls,
-and **3D** holds layers and depth. **Vector** opens shape and path tools once a
-library texture or animation frame reaches its 4× dimensions. It also appears
-on 64×64 skins and on imported pack textures or frames at least 64 pixels wide
-and tall. On narrow screens, open **Editor tools** in the header to reach the tabs.
+and **3D** holds layers and depth. **Vector** opens shape and path tools for
+pack textures and animation frames at exactly 8× their original Minecraft
+dimensions. For a custom pack texture without a Minecraft original, the
+shorter side must be 128 pixels. On narrow screens, open **Editor tools** in
+the header to reach the tabs.
 
 Choose **Vector → Pen** to draw a custom path. Click to place a corner, or drag
 to pull out Bézier handles. Click the first anchor to close the shape, or press
@@ -137,7 +138,7 @@ The pixel grid starts off when a vector shape is visible and can be turned on
 from the footer. PNG and resource-pack exports use the texture's configured
 dimensions. Workspace backups preserve the editable shapes. **Rasterize**
 converts a shape to a pixel layer for painting or merging. Saved shapes on
-lower-resolution textures still render and can be converted with
+other texture sizes and skins still render and can be converted with
 **3D → Rasterize layer**. Shapes drawn in the one-frame view are clipped
 to that frame. Rasterize and merge layers before resizing the animation sheet.
 
@@ -162,7 +163,11 @@ Switch between **Edit** and **Animation** with **Shift+F**. Mobile frame
 selection closes the drawer so you can paint.
 **More options** provides native tick timing (20 ticks = 1 second), shared timing,
 blending, moving/removing frames, the full sheet view, and disabling animation.
-Saved frame/sheet view preferences are respected.
+Saved frame/sheet view preferences are respected. In 3D preview, animated faces
+and item silhouettes follow the active frame. Raised or recessed layer relief
+remains static-only because Minecraft model geometry cannot change with animation
+metadata; creating an animation is blocked while such depth exists, so it cannot
+be discarded accidentally.
 
 Activity counts distinct project textures whose pixels or animation metadata
 changed on each local calendar day. Repeated edits count once per texture that

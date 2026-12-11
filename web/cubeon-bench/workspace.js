@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   var CB = window.CB, archive = window.BenchArchive, busy = false;
+  var textureSizes = [16, 32, 64, 128];
   function id() { return 'p' + crypto.randomUUID().replace(/-/g, ''); }
   function all(state) { return state.projects.concat(state.trash || []); }
   function encode(value) { return new TextEncoder().encode(JSON.stringify(value)); }
@@ -38,7 +39,7 @@
   }
   function validateProject(p) {
     if (!p || typeof p !== 'object' || !/^p[a-z0-9.-]+$/i.test(p.id) || typeof p.name !== 'string' || !['skin', 'pack'].includes(p.type)) throw new Error('The backup contains an invalid project.');
-    if (![16, 32, 64].includes(p.size)) throw new Error('The backup contains an invalid texture scale.');
+    if (!textureSizes.includes(p.size)) throw new Error('The backup contains an invalid texture scale.');
     if (!Number.isFinite(p.created) || !Number.isFinite(p.edited)) throw new Error('The backup contains an invalid project date.');
     p.name = p.name.slice(0, 40);
     var edits = p.edits || {};
@@ -123,7 +124,7 @@
       next.profile = {name: String(source.name || 'Builder').slice(0, 18), color: /^#[a-f0-9]{6}$/i.test(source.color) ? source.color : '#A4D168', picture: /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(source.picture || '') ? source.picture : ''};
       ['remember', 'calm', 'grid', 'naturalColors'].forEach(function (key) { if (typeof settings[key] === 'boolean') next.set[key] = settings[key]; });
       if (['system', 'light', 'dark'].includes(settings.theme)) next.set.theme = settings.theme;
-      if ([16, 32, 64].includes(settings.size)) next.set.size = settings.size;
+      if (textureSizes.includes(settings.size)) next.set.size = settings.size;
     }
     var activity = backup.state.textureActivity || {};next.textureActivity=next.textureActivity||{};
     Object.keys(activity).forEach(function (key) { if (/^\d{4}-\d{2}-\d{2}$/.test(key) && Array.isArray(activity[key])) {next.textureActivity[key]=Array.from(new Set((next.textureActivity[key]||[]).concat(activity[key].filter(function(item){return typeof item==='string'&&item.length<300}))));next.activity[key]=next.textureActivity[key].length;} });

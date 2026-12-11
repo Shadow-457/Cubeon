@@ -9,9 +9,11 @@
 #define FIRST_STEP_US 8000
 #define MAX_STEP_US 18000
 #define TARGET_TOLERANCE 12
-#define RESPONSE 42.0
+#define RESPONSE 34.0
 #define FINISH_DISTANCE 0.003
-#define BASE_SPEED 26.0
+#define BASE_SPEED 20.0
+#define BACKLOG_GAIN 8.0
+#define MAX_ACCELERATION 950.0
 
 typedef struct {
     double distance;
@@ -63,11 +65,16 @@ static double advance_axis(Axis *axis, double seconds, double decay) {
     double step = distance - next;
     double velocity = (axis->velocity + RESPONSE * acceleration_term * seconds) * decay;
 
-    /* Keep ordinary bursts from jumping, while a fast wheel can clear a larger backlog. */
-    double speed = BASE_SPEED + 4.0 * MAX(0.0, fabs(distance) - 4.0);
-    if (fabs(step) > speed * seconds) {
-        step = copysign(speed * seconds, distance);
-        velocity = copysign(speed, distance);
+    /* Let fast spins clear more travel with a gradually rising speed limit. */
+    double backlog = MAX(0.0, fabs(distance) - 4.0);
+    double speed = BASE_SPEED + BACKLOG_GAIN * (sqrt(1.0 + backlog) - 1.0);
+    double start_speed = MIN(speed, fabs(axis->velocity));
+    double ramp = MIN(seconds, (speed - start_speed) / MAX_ACCELERATION);
+    /* Integrate the capped acceleration before any time spent at the speed limit. */
+    double max_step = (start_speed + 0.5 * MAX_ACCELERATION * ramp) * ramp + speed * (seconds - ramp);
+    if (fabs(step) > max_step) {
+        step = copysign(max_step, distance);
+        velocity = copysign(start_speed + MAX_ACCELERATION * ramp, distance);
     }
     if (fabs(distance) - fabs(step) <= FINISH_DISTANCE) {
         *axis = (Axis){0, 0};

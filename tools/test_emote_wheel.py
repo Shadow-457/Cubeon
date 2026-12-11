@@ -75,9 +75,18 @@ public class WheelTest {
    Canvas library=new Canvas(width,height,labels);wheel.render(library,width,height,cx,cy,true,true);
    ImageIO.write(library.image,"png",new File("/tmp/cubeon-emote-library-"+height+".png"));
    int row=Math.min(32,(height-94)/5), cell=Math.min(148,(width-32)/2), top=cy-row*5/2;
-   for(int i=0;i<EmoteState.NAMES.length;i++) {
-    check(wheel.hit(cx-cell+(i%2)*cell+cell/2,top+(i/2)*row+row/2)==i,"Every library choice is reachable");
+   check(wheel.pageCount()==3&&wheel.choices()==10,"Library is paged in ten-item results");
+   for(int page=0;page<wheel.pageCount();page++) {
+    check(wheel.page()==page,"Page navigation reaches every page");
+    for(int i=0;i<wheel.choices();i++) {
+     int id=wheel.choiceAt(i);
+     check(wheel.hit(cx-cell+(i%2)*cell+cell/2,top+(i/2)*row+row/2)==id,"Every visible library choice is reachable");
+    }
+    if(page+1<wheel.pageCount()) wheel.page(1);
    }
+   wheel.page(-10); check(wheel.type('s')&&wheel.type('i')&&wheel.type('t'),"Search accepts text");
+   check(wheel.choices()==1&&wheel.choiceAt(0)==8,"Search narrows the library");
+   wheel.clearSearch(); check(wheel.choices()==10&&wheel.page()==0,"Clearing search restores the first page");
    check(!wheel.toggleFavorite(7),"Full wheel refuses ninth favorite");
    check(wheel.toggleFavorite(0)&&wheel.toggleFavorite(7),"Removing frees a slot for Laugh");
    check(wheel.favorite(7),"Laugh is now a favorite");
@@ -93,7 +102,7 @@ public class WheelTest {
    Canvas disabled=new Canvas(width,height,labels);wheel.render(disabled,width,height,cx,cy,false,false);
    wheel.layout(width+80,height);check(wheel.hit((width+80)/2,cy)==EmoteWheel.STOP,"Resize updates center even when radius is unchanged");
   }
-  System.out.println("Eight favorites, ten library choices, saved names, limits, dead zones, stop/toggle, keyboard/mouse switching, resize, small windows and bounded drawing passed.");
+   System.out.println("Eight favorites, paged and searchable library, saved names, limits, dead zones, stop/toggle, keyboard/mouse switching, resize, small windows and bounded drawing passed.");
  }
 }
 ''')

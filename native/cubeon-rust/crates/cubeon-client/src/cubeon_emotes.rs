@@ -1,7 +1,7 @@
 //! Cubeon analytic poses, applied only after vanilla player model animation.
 use crate::mobs::{Mob, anim::Poses};
 use std::{cell::RefCell, collections::HashMap, time::Instant};
-pub const NAMES: [&str; 10] = [
+pub const NAMES: [&str; 30] = [
     "wave",
     "dance",
     "bow",
@@ -12,8 +12,29 @@ pub const NAMES: [&str; 10] = [
     "laugh",
     "sit",
     "celebrate",
+    "nod",
+    "shake",
+    "think",
+    "cry",
+    "angry",
+    "love",
+    "cheer",
+    "flex",
+    "facepalm",
+    "surprise",
+    "sleep",
+    "yawn",
+    "shuffle",
+    "spin",
+    "wink",
+    "pray",
+    "freeze",
+    "greet",
+    "surrender",
+    "victory",
 ];
-pub const DURATIONS: [f32; 10] = [3., 6., 3., 3., 2.5, 3., 4., 4., 6., 4.5];
+pub const DURATIONS: [f32; 30] = [3., 6., 3., 3., 2.5, 3., 4., 4., 6., 4.5,
+    2.5, 2.5, 4., 4., 3., 3.5, 4., 4., 3.5, 3., 6., 4., 6., 4., 3., 4., 3., 3., 3., 3.5];
 #[derive(Clone)]
 struct Active {
     id: usize,
@@ -140,8 +161,28 @@ impl Pose {
             6=>{let close=0.5-0.5*(age*9.5).cos();let hands=0.12+0.34*smooth(close);p.set(2,-1.35-close*0.08,-hands,-0.04);p.set(3,-1.35-close*0.08,hands,0.04);p.set(0,0.05+close*0.025,0.,0.);p.set(1,-0.015+close*0.02,0.,0.);}
             7=>{let chuckle=(age*12.).sin();p.set(2,-2.55+chuckle*0.035,-0.5,-0.14);p.set(3,-0.65,0.55,0.18);p.set(0,-0.16+chuckle*0.045,-0.04,sway*0.02);p.set(1,0.075+chuckle*0.025,0.,chuckle*0.018);}
             8=>{p.drop=10.*weight;p.set(4,-std::f32::consts::FRAC_PI_2,-0.12,0.06);p.set(5,-std::f32::consts::FRAC_PI_2,0.12,-0.06);p.set(2,-0.48,-0.08,-0.06);p.set(3,-0.48,0.08,0.06);p.set(1,0.04,0.,0.);p.set(0,0.06+sway*0.012,0.,0.);}
-            9=>{let pump=(age*7.).sin();p.set(2,-2.8+pump*0.15,-0.12,0.3);p.set(3,-2.8-pump*0.15,0.12,-0.3);p.set(0,-0.13+pump*0.02,sway*0.04,0.);p.set(1,-0.04,sway*0.05,pump*0.025);p.set(4,pump*0.06,0.,0.);p.set(5,-pump*0.06,0.,0.);}
-            _=>{}
+             9=>{let pump=(age*7.).sin();p.set(2,-2.8+pump*0.15,-0.12,0.3);p.set(3,-2.8-pump*0.15,0.12,-0.3);p.set(0,-0.13+pump*0.02,sway*0.04,0.);p.set(1,-0.04,sway*0.05,pump*0.025);p.set(4,pump*0.06,0.,0.);p.set(5,-pump*0.06,0.,0.);}
+             10=>{p.set(0,0.08+sway*0.04,0.,0.);p.set(1,0.03,0.,0.);}
+             11=>{p.set(0,-0.08-sway*0.04,0.,0.);p.set(1,-0.03,0.,0.);}
+             12=>{p.set(2,-1.0,-0.45,0.15);p.set(3,-0.45,0.35,-0.1);p.set(0,-0.12,0.,0.);}
+             13=>{p.set(2,-0.25,-0.2,0.35);p.set(3,-0.8,0.2,-0.25);p.set(0,0.2+sway*0.03,0.,0.);}
+             14=>{p.set(2,0.55,-0.6,0.65);p.set(3,0.55,0.6,-0.65);p.set(0,-0.22,0.,0.);}
+             15=>{p.set(2,-1.15,-0.2,0.25);p.set(3,-1.15,0.2,-0.25);p.set(0,-0.08,0.,0.);}
+             16=>{p.set(2,-2.65,-0.1,0.35);p.set(3,-2.65,0.1,-0.35);p.set(0,-0.18,0.,0.);}
+             17=>{p.set(2,-1.5,-0.8,0.1);p.set(3,-1.5,0.8,-0.1);p.set(1,0.12,0.,0.);}
+             18=>{p.set(2,-1.7,-0.4,0.2);p.set(3,-1.7,0.4,-0.2);p.set(0,-0.2,0.,0.);}
+             19=>{p.set(2,-2.2,-0.35,0.2);p.set(3,-0.4,0.45,-0.2);p.set(0,-0.32,0.,0.);}
+             20=>{p.drop=10.*weight;p.set(4,-1.4,-0.1,0.05);p.set(5,-1.4,0.1,-0.05);p.set(2,-0.3,-0.1,0.);p.set(3,-0.3,0.1,0.);}
+             21=>{p.set(0,0.3+sway*0.04,0.,0.);p.set(2,-0.4,-0.2,0.15);p.set(3,-0.4,0.2,-0.15);}
+             22=>{let other=(age*8.).cos();p.set(1,-0.08+beat*0.08,0.,other*0.06);p.set(2,-1.3-other*0.5,-0.25,0.3);p.set(3,-1.3+other*0.5,0.25,-0.3);}
+             23=>{p.set(2,-1.1,-0.7,0.2);p.set(3,-1.1,0.7,-0.2);p.set(0,0.1,0.,sway*0.03);}
+             24=>{p.set(2,-1.2,-0.15,0.45);p.set(3,-0.2,0.15,-0.2);p.set(0,-0.05,0.,0.);}
+             25=>{p.set(2,-1.3,-0.45,0.25);p.set(3,-1.3,0.45,-0.25);p.set(0,0.16,0.,0.);}
+             26=>{p.set(2,-0.8,-0.6,0.1);p.set(3,-0.8,0.6,-0.1);p.set(0,-0.1,0.,0.);}
+             27=>{p.set(2,-2.0,-0.2,0.25);p.set(3,-2.0,0.2,-0.25);p.set(0,0.04,0.,0.);}
+             28=>{p.set(2,-0.2,-0.9,0.15);p.set(3,-0.2,0.9,-0.15);p.set(0,-0.16,0.,0.);}
+             29=>{p.set(2,-2.5,-0.18,0.3);p.set(3,-2.5,0.18,-0.3);p.set(0,-0.1,0.,0.);}
+             _=>{}
         } p
     }
     pub fn apply(&self, poses: &mut Poses) {
@@ -189,10 +230,11 @@ pub fn apply(m:&Mob,poses:&mut Poses) {
     use super::*;
     #[test]
     fn poses_end_and_stay_finite() {
-        for id in 0..10 {
+        for id in 0..30 {
             for age in [0., 0.1, 1., DURATIONS[id]] {
                 let p = Pose::sample(id, age);
                 assert!(p.angles.iter().flatten().all(|v| v.is_finite()));
+                assert_ne!(p.mask, 0, "catalogue id {id} has no pose");
                 if age == DURATIONS[id] {
                     assert_eq!(p.weight, 0.);
                 }

@@ -9,7 +9,9 @@ import java.util.Arrays;
 /** Shared wheel drawing and hit testing; the eight screens only adapt native APIs. */
 public final class EmoteWheel {
     public interface Canvas extends ClientUi.Canvas { }
-    public static final int STOP = -1, NONE = -2, TOGGLE = -3, EDIT = -4, DONE = -5;
+    public static final int STOP = -1, NONE = -2, TOGGLE = -3, EDIT = -4, DONE = -5,
+            SEARCH = -6, PREVIOUS = -7, NEXT = -8;
+    public static final int PAGE_SIZE = 10;
     private static final int CENTER = 8, GUTTER = 9, RIM = 10;
     private static final int TEXT=0xFFF5F5F5,DIM=0xFFC5C5C5,FAINT=0xFF939393,
             GLASS=0x66343434,GLASS_HI=0xA0787878,BORDER=0x608A8A8A,BORDER_HI=0xB8CCCCCC;
@@ -17,7 +19,9 @@ public final class EmoteWheel {
     private final List<Span> spans = new ArrayList<>();
     private final float[] glow = new float[EmoteFavorites.MAX];
     private int cx, cy, radius, selection = NONE, cachedSlots, cellWidth, rowHeight;
+    private int page;
     private String[] favorites;
+    private String search = "";
     private boolean editing;
     private long noticeUntil;
     private String notice = "";
@@ -29,11 +33,20 @@ public final class EmoteWheel {
     public EmoteWheel(String[] names) { favorites = EmoteFavorites.normalize(names); }
     public String[] favorites() { return favorites.clone(); }
     public int slots() { return favorites.length; }
-    public int choices() { return editing ? EmoteState.NAMES.length : slots(); }
+    public int choices() { return editing ? visibleIds().length : slots(); }
+    public int choiceAt(int index) {
+        int[] ids = visibleIds();
+        return index >= 0 && index < ids.length ? ids[index] : NONE;
+    }
+    public int page() { return page; }
+    public int pageCount() { return Math.max(1, (filteredCount() + PAGE_SIZE - 1) / PAGE_SIZE); }
+    public String search() { return search; }
+    public boolean searchFocused() { return editing; }
     public int emote(int slot) { return slot >= 0 && slot < slots() ? EmoteState.id(favorites[slot]) : STOP; }
     public boolean editing() { return editing; }
     public void edit(boolean value) {
         editing = value; selection = NONE; noticeUntil = 0; lastX = lastY = Double.NaN;
+        if (value) { search = ""; page = 0; }
     }
     public boolean favorite(int emote) {
         return emote >= 0 && emote < EmoteState.NAMES.length
@@ -55,6 +68,52 @@ public final class EmoteWheel {
         return true;
     }
     private boolean notice(String key) { notice = key; noticeUntil = System.nanoTime()+2_000_000_000L; return false; }
+    public boolean type(char value) {
+        if (!editing || !(Character.isLetterOrDigit(value) || Character.isWhitespace(value))) return false;
+        if (search.length() >= 24) return true;
+        search += Character.toLowerCase(value);
+        page = 0; selection = NONE; lastX = lastY = Double.NaN;
+        return true;
+    }
+    public boolean backspace() {
+        if (!editing || search.isEmpty()) return false;
+        search = search.substring(0, search.length() - 1);
+        page = 0; selection = NONE; lastX = lastY = Double.NaN;
+        return true;
+    }
+    public void clearSearch() {
+        if (!editing) return;
+        search = ""; page = 0; selection = NONE; lastX = lastY = Double.NaN;
+    }
+    public boolean page(int direction) {
+        if (!editing) return false;
+        int next = Math.max(0, Math.min(pageCount() - 1, page + direction));
+        if (next == page) return true;
+        page = next; selection = NONE; lastX = lastY = Double.NaN;
+        return true;
+    }
+    private int filteredCount() {
+        int count = 0;
+        String needle = search.trim().toLowerCase();
+        for (String name : EmoteState.NAMES) if (needle.isEmpty() || name.contains(needle)
+                || label(name).toLowerCase().contains(needle)) count++;
+        return count;
+    }
+    private int[] visibleIds() {
+        String needle = search.trim().toLowerCase();
+        int start = page * PAGE_SIZE, seen = 0;
+        int[] result = new int[Math.min(PAGE_SIZE, Math.max(0, filteredCount() - start))];
+        int at = 0;
+        for (int i = 0; i < EmoteState.NAMES.length; i++) {
+            String name = EmoteState.NAMES[i];
+            if (!needle.isEmpty() && !name.contains(needle) && !label(name).toLowerCase().contains(needle)) continue;
+            if (seen++ < start) continue;
+            if (at == result.length) break;
+            result[at++] = i;
+        }
+        return result;
+    }
+    private String label(String name) { return name; }
     private double stepAngle() { return Math.PI*2/slots(); }
     private int libraryTop() { return cy-rowHeight*5/2; }
     private int centerWidth() {
@@ -101,12 +160,20 @@ public final class EmoteWheel {
     }
     public int hit(double x, double y) {
         if (editing) {
-            for (int i=0; i<EmoteState.NAMES.length; i++) {
-                int left = cx-cellWidth+(i%2)*cellWidth, top = libraryTop()+(i/2)*rowHeight;
-                if (x >= left+3 && x < left+cellWidth-3 && y >= top+2 && y < top+rowHeight-2) return i;
+            int top = libraryTop();
+            int[] ids = visibleIds();
+            int searchWidth = Math.min(300, Math.max(120, cellWidth * 2 - 8));
+            if (x >= cx-searchWidth/2 && x < cx+(searchWidth+1)/2 && y >= top-16 && y < top-2) return SEARCH;
+            for (int i=0; i<ids.length; i++) {
+                int left = cx-cellWidth+(i%2)*cellWidth, rowTop = top+(i/2)*rowHeight;
+                if (x >= left+3 && x < left+cellWidth-3 && y >= rowTop+2 && y < rowTop+rowHeight-2)
+                    return ids[i];
             }
-            int bottom = libraryTop()+rowHeight*5+20;
-            return x >= cx-65 && x <= cx+65 && y >= bottom && y < bottom+20 ? DONE : NONE;
+            int bottom = top+rowHeight*5+20;
+            if (x >= cx-65 && x <= cx+65 && y >= bottom && y < bottom+20) return DONE;
+            if (x >= cx-132 && x < cx-74 && y >= bottom && y < bottom+20) return PREVIOUS;
+            if (x >= cx+74 && x < cx+132 && y >= bottom && y < bottom+20) return NEXT;
+            return NONE;
         }
         if(centerButton(x,y,-20)) return TOGGLE;
         if(centerButton(x,y,8)) return EDIT;
@@ -116,8 +183,21 @@ public final class EmoteWheel {
         return NONE;
     }
     public int selection() { return selection; }
-    public void focus(int slot) { selection = slot >= 0 && slot < choices() ? slot : STOP; }
-    public void step(int direction) { focus(selection < 0 ? 0 : Math.floorMod(selection + direction, choices())); }
+    public void focus(int slot) {
+        if (editing) { selection = choiceAt(slot); return; }
+        selection = slot >= 0 && slot < choices() ? slot : STOP;
+    }
+    public void step(int direction) {
+        if (editing) {
+            int[] ids = visibleIds();
+            if (ids.length == 0) { selection = NONE; return; }
+            int index = 0;
+            for (int i=0; i<ids.length; i++) if (ids[i] == selection) { index = i; break; }
+            selection = ids[Math.floorMod(index + direction, ids.length)];
+            return;
+        }
+        focus(selection < 0 ? 0 : Math.floorMod(selection + direction, choices()));
+    }
     public void render(Canvas canvas, int width, int height, int mouseX, int mouseY,
                        boolean enabled, boolean synced) {
         render(canvas, width, height, mouseX, mouseY, enabled, synced, true);
@@ -174,20 +254,33 @@ public final class EmoteWheel {
     private void library(Canvas canvas, float fade, long now) {
         int top = libraryTop();
         canvas.text(canvas.translate("cubeonclient.emotes.edit"), cx, top-27, alpha(TEXT, fade));
-        canvas.text(favorites.length+" / "+EmoteFavorites.MAX, cx, top-13, alpha(DIM, fade));
-        for (int i=0; i<EmoteState.NAMES.length; i++) {
+        canvas.text((page+1)+" / "+pageCount()+"   ·   "+favorites.length+" / "+EmoteFavorites.MAX,
+                cx, top-13, alpha(DIM, fade));
+        int searchWidth = Math.min(300, Math.max(120, cellWidth * 2 - 8));
+        ClientUi.panel(canvas, cx-searchWidth/2, top-16, searchWidth, 14, 5,
+                GLASS, selection == SEARCH ? BORDER_HI : BORDER, fade);
+        String query = search.isEmpty() ? canvas.translate("cubeonclient.emotes.search") : search;
+        canvas.text(ClientUi.fit(canvas, query, searchWidth-12), cx, top-14,
+                alpha(search.isEmpty() ? FAINT : TEXT, fade));
+        int[] ids = visibleIds();
+        for (int i=0; i<ids.length; i++) {
+            int id = ids[i];
             int left = cx-cellWidth+(i%2)*cellWidth, y = top+(i/2)*rowHeight;
-            boolean chosen = favorite(i), hover = selection == i;
+            boolean chosen = favorite(id), hover = selection == id;
             ClientUi.panel(canvas, left+3, y+2, cellWidth-6, rowHeight-4, 5,
                     hover ? GLASS_HI : GLASS,
                     chosen ? BORDER_HI : hover ? BORDER_HI : BORDER, fade);
-            icon(canvas, left+18, y+rowHeight/2, .5f, i, alpha(chosen ? TEXT : DIM, fade));
-            canvas.text(canvas.translate("cubeonclient.emote."+EmoteState.NAMES[i]),
+            icon(canvas, left+18, y+rowHeight/2, .5f, id, alpha(chosen ? TEXT : DIM, fade));
+            canvas.text(canvas.translate("cubeonclient.emote."+EmoteState.NAMES[id]),
                     left+cellWidth/2+8, y+rowHeight/2-4, alpha(chosen ? TEXT : DIM, fade));
         }
-        canvas.text(canvas.translate(now < noticeUntil ? notice : "cubeonclient.emotes.favorites_hint"),
+        String footer = now < noticeUntil ? notice : (ids.length == 0
+                ? "cubeonclient.emotes.no_results" : "cubeonclient.emotes.favorites_hint");
+        canvas.text(canvas.translate(footer),
                 cx, top+rowHeight*5+6, alpha(now < noticeUntil ? TEXT : DIM, fade));
+        button(canvas, cx-132, top+rowHeight*5+20, 58, 20, PREVIOUS, "‹", fade);
         button(canvas, cx-65, top+rowHeight*5+20, 130, 20, DONE, "cubeonclient.emotes.done", fade);
+        button(canvas, cx+74, top+rowHeight*5+20, 58, 20, NEXT, ">", fade);
     }
     private int color(int kind, boolean enabled, float fade) {
         int color;
@@ -226,12 +319,22 @@ public final class EmoteWheel {
                 {-2,0,-8,4,4,0,10,4}, {-4,-3,-8,5,4,-3,4,-10},
                 {-4,-3,-11,-5,4,-3,11,-5}, {-4,-3,-8,5,4,-3,14,-3},
                 {-4,-3,0,-1,4,-3,0,-1}, {-4,-3,1,-7,4,-3,2,3},
-                {-4,-3,-7,6,4,-3,7,6}, {-4,-3,-8,-14,4,-3,8,-14}};
+                {-4,-3,-7,6,4,-3,7,6}, {-4,-3,-8,-14,4,-3,8,-14},
+                {-4,-3,-6,-2,4,-3,6,2}, {-4,-3,-7,2,4,-3,7,-2},
+                {-4,-3,-9,-6,4,-3,7,5}, {-4,-3,-8,4,4,-3,8,-6},
+                {-4,-3,-11,-4,4,-3,11,-4}, {-4,-3,-8,-9,4,-3,8,-9},
+                {-4,-3,-2,-12,4,-3,2,-12}, {-4,-3,-12,-2,4,-3,12,-2},
+                {-4,-3,-4,-8,4,-3,4,8}, {-4,-3,-10,5,4,-3,10,-5},
+                {-4,-3,-5,-11,4,-3,5,-11}, {-4,-3,-9,1,4,-3,9,1},
+                {-4,-3,-3,-7,4,-3,3,-7}, {-4,-3,-6,7,4,-3,6,7},
+                {-4,-3,-1,-13,4,-3,1,-13}, {-4,-3,-13,3,4,-3,13,3},
+                {-4,-3,-7,-10,4,-3,7,-10}, {-4,-3,-5,3,4,-3,5,3},
+                {-4,-3,-10,-8,4,-3,10,-8}, {-4,-3,-6,-6,4,-3,6,-6}};
     private static void icon(Canvas canvas, int x, int y, float scale, int emote, int color) {
         if (canvas.textures()) {
             int size = Math.max(14, Math.round(scale * 40));
-            canvas.image("textures/ui/icons.png", x - size / 2, y - size / 2, size, size,
-                    emote * 128, 0, 128, 128, 1408, 128, color);
+                    canvas.image("textures/ui/icons.png", x - size / 2, y - size / 2, size, size,
+                    emote * 128, 0, 128, 128, 3968, 128, color);
             return;
         }
         int headX = emote == 2 ? 3 : 0, headY = emote == 2 ? -5 : -10;

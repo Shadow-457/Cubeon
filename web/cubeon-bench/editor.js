@@ -76,11 +76,13 @@
     return d.e.cat==='block'||MT.reliefItem(d.e);
   }
   function supportsVector(d){
-    if(!d)return false;
-    var size=d.layout||d.e,short=Math.min(size.w,size.h),long=Math.max(size.w,size.h);
-    if(E.p.type==='skin'||d.source.path)return short>=64;
-    var source=MT.frame(d.source,0,d.source.w,d.source.h);
-    return short>=4*Math.min(source.w,source.h)&&long>=4*Math.max(source.w,source.h);
+    if(!d||E.p.type==='skin')return false;
+    var scale=8,size=d.layout||d.e,short=Math.min(size.w,size.h),long=Math.max(size.w,size.h);
+    var original=d.source.path?MT.byId[d.source.id]:d.source;
+    // Custom pack textures use a 16-pixel short side as their scale baseline.
+    if(!original)return short===16*scale;
+    var source=MT.frame(original,0,original.w,original.h);
+    return short===scale*Math.min(source.w,source.h)&&long===scale*Math.max(source.w,source.h);
   }
   function loadLayers(project,id,data){
     var saved=project.textureLayers&&project.textureLayers[id],layers;
@@ -430,6 +432,12 @@
     vectorTools.cancel();
     try{
       if(action==='toggle'&&!TA.supported(d.e))return;
+      if(action==='toggle'&&!d.layout&&d.layers.some(function(layer){
+        return layer.depth>0||layer.depthMap.some(Boolean)||layer.recessMap.some(Boolean);
+      })){
+        CB.toast('Remove 3D depth before creating an animation. Turn animation off to restore the saved depth.');
+        return;
+      }
       if(['toggle','add','paste','remove'].includes(action)){
         if(d.layers.some(function(layer){return layer.vector})){CB.toast('Rasterize the vector shapes before adding, removing, or resizing animation frames.');return}
         if(d.layers.length>1){CB.toast('Merge the texture layers before changing its animation frames.');return}
@@ -898,7 +906,7 @@
   }
   function buildPreview(){
     if(E.doc.e.cat==='block'&&!E.faceModel)E.faceModel=MT.blockModel(E.doc.e,E.catalog);
-    return preview.build(E.doc,E.p.type==='skin',Motion.reduced(),E.faceModel);
+    return preview.build(E.doc,E.p.type==='skin',Motion.reduced(),E.faceModel,window.ResourcePacks.rotatedRelief(E.p));
   }
   function syncPreviewSky(){
     var project=E.p,control=$('#pvSkyToggle');

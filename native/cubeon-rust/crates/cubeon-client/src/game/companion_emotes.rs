@@ -1,4 +1,4 @@
-//! The shared ten-emote catalogue and Fabric's glass wheel/favorites editor.
+//! The shared emote catalogue and Fabric's glass wheel/favorites editor.
 use super::{Game, companion::Companion};
 use cubeon_client::{cubeon_emotes as emotes, hud::HudBatch, widgets};
 use cubeon_client_render::cubeon_ui::{self as art, Canvas};
@@ -10,6 +10,10 @@ const NONE: i32 = -2;
 const TOGGLE: i32 = -3;
 const EDIT: i32 = -4;
 const DONE: i32 = -5;
+const SEARCH: i32 = -6;
+const PREVIOUS: i32 = -7;
+const NEXT: i32 = -8;
+const EMOTE_PAGE_SIZE: usize = 10;
 const DEFAULTS: [&str; 8] = [
     "wave",
     "dance",
@@ -37,6 +41,16 @@ impl Companion {
             result = DEFAULTS.iter().map(|n| (*n).into()).collect();
         }
         result
+    }
+    pub fn filtered_emotes(&self) -> Vec<usize> {
+        let needle = self.emote_search.value.trim().to_ascii_lowercase();
+        emotes::NAMES.iter().enumerate()
+            .filter(|(_, name)| needle.is_empty() || name.contains(&needle))
+            .map(|(i, _)| i)
+            .collect()
+    }
+    pub fn emote_page_count(&self) -> usize {
+        self.filtered_emotes().len().div_ceil(EMOTE_PAGE_SIZE).max(1)
     }
 }
 fn layout(w: f32, h: f32) -> (f32, f32, f32, f32, f32) {
@@ -131,7 +145,12 @@ impl Game<'_> {
         let c = &self.companion;
         if c.tab == 8 {
             let top = cy - rh * 2.5;
-            for i in 0..10 {
+            let search_width = (cw * 2. - 8.).min(300.).max(120.);
+            if art::contains((mx, my), [cx - search_width / 2., top - 16., search_width, 14.]) {
+                return SEARCH;
+            }
+            let filtered = c.filtered_emotes();
+            for (i, id) in filtered.iter().skip(c.page * EMOTE_PAGE_SIZE).take(EMOTE_PAGE_SIZE).enumerate() {
                 if art::contains(
                     (mx, my),
                     [
@@ -141,14 +160,14 @@ impl Game<'_> {
                         rh - 4.,
                     ],
                 ) {
-                    return i;
+                    return *id as i32;
                 }
             }
-            return if art::contains((mx, my), [cx - 65., top + rh * 5. + 20., 130., 20.]) {
-                DONE
-            } else {
-                NONE
-            };
+            let bottom = top + rh * 5. + 20.;
+            if art::contains((mx, my), [cx - 65., bottom, 130., 20.]) { return DONE; }
+            if art::contains((mx, my), [cx - 132., bottom, 58., 20.]) { return PREVIOUS; }
+            if art::contains((mx, my), [cx + 74., bottom, 58., 20.]) { return NEXT; }
+            return NONE;
         }
         let width = center_width(r);
         if art::contains((mx, my), [cx - width / 2., cy - 20., width, 12.]) {
@@ -199,16 +218,31 @@ impl Game<'_> {
         if c.tab == 8 {
             let top = cy - rh * 2.5;
             ui.center("Edit emote favorites", cx, top - 27., text);
-            ui.center(&format!("{slots} / 8"), cx, top - 13., dim);
-            for i in 0..10 {
+            let search = [cx - (cw * 2. - 8.).min(300.).max(120.) / 2., top - 16.,
+                (cw * 2. - 8.).min(300.).max(120.), 14.];
+            ui.panel(search, glass, if c.field == Some(4) { rim } else { border });
+            c.emote_search.x = search[0] + 8.;
+            c.emote_search.y = search[1] + 3.;
+            c.emote_search.width = search[2] - 16.;
+            c.emote_search.height = 9.;
+            c.emote_search.text_color = art::native_color(text);
+            if c.emote_search.value.is_empty() && c.field != Some(4) {
+                ui.text("Search emotes", search[0] + 8., search[1] + 3., faint);
+            } else {
+                c.emote_search.draw(ui.batch, ui.atlas, None);
+            }
+            widgets::record("Search emotes", search, true);
+            widgets::target(search);
+            let filtered = c.filtered_emotes();
+            for (i, id) in filtered.iter().skip(c.page * EMOTE_PAGE_SIZE).take(EMOTE_PAGE_SIZE).enumerate() {
                 let r = [
                     cx - cw + (i % 2) as f32 * cw + 3.,
                     top + (i / 2) as f32 * rh + 2.,
                     cw - 6.,
                     rh - 4.,
                 ];
-                let chosen = favorites.iter().any(|n| n == emotes::NAMES[i]);
-                let hover = selected == i as i32;
+                let chosen = favorites.iter().any(|n| n == emotes::NAMES[*id]);
+                let hover = selected == *id as i32;
                 ui.panel(
                     r,
                     if hover { hi } else { glass },
@@ -216,11 +250,11 @@ impl Game<'_> {
                 );
                 emote_icon(
                     &mut ui,
-                    i,
+                    *id,
                     [r[0] + 6., r[1] + (r[3] - 20.) / 2., 20., 20.],
                     if chosen { text } else { dim },
                 );
-                let label = art::tr(&format!("emote.{}", emotes::NAMES[i]));
+                let label = art::tr(&format!("emote.{}", emotes::NAMES[*id]));
                 ui.center(
                     &art::fit(ui.atlas, &label, r[2] - 36.),
                     r[0] + r[2] / 2. + 8.,
@@ -244,12 +278,15 @@ impl Game<'_> {
                 top + rh * 5. + 6.,
                 dim,
             );
+            let bottom = top + rh * 5. + 20.;
+            wheel_button(&mut ui, [cx - 132., bottom, 58., 20.], "<", selected == PREVIOUS);
             wheel_button(
                 &mut ui,
                 [cx - 65., top + rh * 5. + 20., 130., 20.],
                 "Done",
                 selected == DONE,
             );
+            wheel_button(&mut ui, [cx + 74., bottom, 58., 20.], ">", selected == NEXT);
             return;
         }
         for tile in 0..2 * slots + 2 {
@@ -372,6 +409,20 @@ impl Game<'_> {
         if repeat {
             return true;
         }
+        if self.companion.tab == 8 && self.companion.field == Some(4) {
+            if key == KeyCode::Escape || key == KeyCode::Enter {
+                self.companion.set_field(None);
+                return true;
+            }
+            let ctrl = self.has_control_down_with_quirk();
+            let shift = self.modifiers.shift_key();
+            if let Some(field) = self.companion.active_field() {
+                field.key(key, ctrl, shift);
+            }
+            self.companion.page = 0;
+            self.companion.wheel_focus = NONE;
+            return true;
+        }
         if key == KeyCode::Escape {
             self.cubeon_back();
             return true;
@@ -413,7 +464,7 @@ impl Game<'_> {
                 | KeyCode::Tab
         ) {
             let choices = if self.companion.tab == 8 {
-                10
+                self.companion.filtered_emotes().len().min(EMOTE_PAGE_SIZE).max(1) as i32
             } else {
                 self.companion.favorites().len() as i32
             };
@@ -423,11 +474,15 @@ impl Game<'_> {
                 1
             };
             let c = &mut self.companion;
-            c.wheel_focus = if c.wheel_focus < 0 {
-                0
+            if c.tab == 8 {
+                let visible: Vec<usize> = c.filtered_emotes().into_iter()
+                    .skip(c.page * EMOTE_PAGE_SIZE).take(EMOTE_PAGE_SIZE).collect();
+                if visible.is_empty() { c.wheel_focus = NONE; return true; }
+                let current = visible.iter().position(|id| *id as i32 == c.wheel_focus).unwrap_or(0);
+                c.wheel_focus = visible[(current as i32 + d).rem_euclid(visible.len() as i32) as usize] as i32;
             } else {
-                (c.wheel_focus + d).rem_euclid(choices)
-            };
+                c.wheel_focus = if c.wheel_focus < 0 { 0 } else { (c.wheel_focus + d).rem_euclid(choices) };
+            }
             c.wheel_cursor = self.cursor;
             return true;
         }
@@ -451,7 +506,19 @@ impl Game<'_> {
                 self.companion.tab = 5;
                 return;
             }
-            if !(0..10).contains(&selected) {
+            if selected == SEARCH {
+                self.companion.set_field(Some(4));
+                self.companion.emote_search.reset_blink();
+                return;
+            }
+            if selected == PREVIOUS { self.companion.page = self.companion.page.saturating_sub(1); return; }
+            if selected == NEXT {
+                self.companion.page = (self.companion.page + 1).min(self.companion.emote_page_count().saturating_sub(1));
+                return;
+            }
+            let filtered = self.companion.filtered_emotes();
+            if selected < 0 || !filtered.iter().skip(self.companion.page * EMOTE_PAGE_SIZE)
+                .take(EMOTE_PAGE_SIZE).any(|id| *id as i32 == selected) {
                 return;
             }
             let name = emotes::NAMES[selected as usize];
@@ -501,7 +568,7 @@ fn emote_icon(ui: &mut Canvas<'_>, id: usize, r: [f32; 4], color: u32) {
     ui.image(
         "cubeon/ui/emotes",
         r,
-        [id as f32 / 11., 0., (id + 1) as f32 / 11., 1.],
+        [id as f32 / 31., 0., (id + 1) as f32 / 31., 1.],
         color,
     );
 }

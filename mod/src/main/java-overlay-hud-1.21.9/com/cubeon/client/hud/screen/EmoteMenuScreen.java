@@ -2,6 +2,7 @@ package com.cubeon.client.hud.screen;
 import com.cubeon.client.Bridge;
 import com.cubeon.client.ui.ClientUi;
 import com.cubeon.client.emotes.EmoteClient;
+import com.cubeon.client.emotes.EmoteState;
 import com.cubeon.client.emotes.EmoteWheel;
 import com.cubeon.client.hud.CubeonHudConfig;
 import net.minecraft.client.gui.DrawContext;
@@ -46,9 +47,12 @@ public final class EmoteMenuScreen extends Screen {
         return key(event.key()) || super.keyPressed(event);
     }
     private boolean key(int key) {
-        if (key >= GLFW.GLFW_KEY_1 && key <= GLFW.GLFW_KEY_8) return choose(key - GLFW.GLFW_KEY_1);
-        if (wheel.editing() && key == GLFW.GLFW_KEY_9) return choose(8);
-        if (wheel.editing() && key == GLFW.GLFW_KEY_0) return choose(9);
+        if (key >= GLFW.GLFW_KEY_1 && key <= GLFW.GLFW_KEY_8) return choose(wheel.editing() ? wheel.choiceAt(key - GLFW.GLFW_KEY_1) : key - GLFW.GLFW_KEY_1);
+        if (wheel.editing() && key == GLFW.GLFW_KEY_9) return choose(wheel.choiceAt(8));
+        if (wheel.editing() && key == GLFW.GLFW_KEY_0) return choose(wheel.choiceAt(9));
+        if (wheel.editing() && key == GLFW.GLFW_KEY_BACKSPACE) return wheel.backspace();
+        if (wheel.editing() && key == GLFW.GLFW_KEY_PAGE_UP) return wheel.page(-1);
+        if (wheel.editing() && key == GLFW.GLFW_KEY_PAGE_DOWN) return wheel.page(1);
         if (key == GLFW.GLFW_KEY_E) { wheel.edit(!wheel.editing()); return true; }
         if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_UP) { wheel.step(-1); return true; }
         if (key == GLFW.GLFW_KEY_RIGHT || key == GLFW.GLFW_KEY_DOWN || key == GLFW.GLFW_KEY_TAB) { wheel.step(1); return true; }
@@ -56,11 +60,17 @@ public final class EmoteMenuScreen extends Screen {
         if (key == GLFW.GLFW_KEY_B) { if (wheel.editing()) { wheel.edit(false); return true; } if (!choose(wheel.selection())) close(); return true; }
         return false;
     }
+    @Override public boolean charTyped(net.minecraft.client.input.CharInput event) {
+        return wheel.type((char)event.codepoint()) || super.charTyped(event);
+    }
     private boolean choose(int selection) {
+        if (selection == EmoteWheel.SEARCH) return true;
+        if (selection == EmoteWheel.PREVIOUS) return wheel.page(-1);
+        if (selection == EmoteWheel.NEXT) return wheel.page(1);
         if (selection == EmoteWheel.EDIT) { wheel.edit(true); return true; }
         if (selection == EmoteWheel.DONE) { wheel.edit(false); return true; }
         if (wheel.editing()) {
-            if (selection < 0 || selection >= wheel.choices()) return false;
+            if (selection < 0 || selection >= EmoteState.NAMES.length) return false;
             if (wheel.toggleFavorite(selection)) {
                 CubeonHudConfig.get().emoteFavorites = wheel.favorites();
                 CubeonHudConfig.save();
