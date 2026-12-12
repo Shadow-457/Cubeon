@@ -11,7 +11,7 @@
   var dialog = document.getElementById('storeDialog');
   var kinds = {cape: 'Capes', pet: 'Pets', wing: 'Wings', head: 'Headwear', feet: 'Footwear', aura: 'Auras'};
   var library = {cape: 'Cape', pet: 'Pets', wing: 'Back', head: 'Head', feet: 'Feet', aura: 'Aura'};
-  var selected = 'all';
+  var selected = 'wing';
   var known = new Map();
   var cards = new Map();
   Array.from(grid.children).forEach(function (card) {
