@@ -1091,16 +1091,17 @@ def run_animation_frames(browser, url, artifacts):
     assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 1
     page.locator('#animationTab').click()
     page.locator('#animCreate').click()
-    assert page.locator('#animCreate').is_visible()
+    assert page.locator('#animBody').is_visible()
+    assert page.evaluate('id=>CB.find(id).animations["block/stone"].frames.length', project_id) == 2
+    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 1
+    page.locator('#edUndo').click()
     assert not page.evaluate('id=>!!CB.find(id).animations["block/stone"]?.frames', project_id)
     assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 1
     page.locator('#edUndo').click()
     assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 0
-    assert not page.evaluate('id=>!!CB.find(id).animations["block/stone"]?.frames', project_id)
     page.locator('#edUndo').click()
     assert page.locator('#animFrames [data-frame="2"] small').inner_text() == '0.35 s'
-    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 0
-    print('PASS: animation creation is blocked rather than silently discarding 3D depth; undo restores both states', flush=True)
+    print('PASS: animation preserves layer depth and undo restores both states', flush=True)
     for width in (1101, 950):
         page.set_viewport_size({'width': width, 'height': 900})
         canvas = page.locator('#edC').bounding_box()
@@ -1173,7 +1174,7 @@ def run_keyboard(browser, url, artifacts):
         assert page.locator(selector).get_attribute('aria-checked') == 'false'
     canvas = page.locator('#edArea').bounding_box()
     page.locator('#editTab').focus()
-    assert page.locator('#vectorTab').is_hidden()
+    assert page.locator('#vectorTab').count() == 0
     page.keyboard.press('End')
     page.keyboard.press('Enter')
     assert page.locator('#layersTab').get_attribute('aria-selected') == 'true'
@@ -1303,6 +1304,59 @@ def run_keyboard(browser, url, artifacts):
     print('PASS: frame copy/cut/paste/duplicate/delete with timing and independent pixels, Undo, keyboard navigation, input guards, canvas tools, 3D controls, searchable shortcuts and focus return', flush=True)
 
 
+def run_layered_animation(browser, url, artifacts):
+    import io
+    import zipfile
+    from PIL import Image
+    page=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+    errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+    page.goto(url)
+    page.wait_for_function('window.Ed&&window.CB')
+    project=page.evaluate('''async()=>{
+      await CB.ready;await enterApp({name:'Layer animator'});CB.D.set.calm=true;
+      const cv=document.createElement('canvas');cv.width=cv.height=16;
+      const c=cv.getContext('2d');c.fillStyle='#553311';c.fillRect(0,0,16,16);
+      const base=TextureCodec.encode(c.getImageData(0,0,16,16));
+      c.clearRect(0,0,16,16);c.fillStyle='#22cc55';c.fillRect(2,2,5,5);
+      const top=TextureCodec.encode(c.getImageData(0,0,16,16));
+      const p={id:'layer-animation-test',name:'Layer animation',type:'pack',size:16,texture:'block/stone',edits:{'block/stone':base},textureLayers:{'block/stone':{activeLayerId:'ltop',layers:[
+        {id:'base',name:'Base',visible:true,opacity:1,depth:0,pixels:base},
+        {id:'ltop',name:'Raised',visible:true,opacity:1,depth:1,mirrorDepth:true,pixels:top}]}}};
+      CB.D.projects.push(p);await CB.save();await Ed.open(p);return p.id;
+    }''')
+    assert page.locator('#vectorTab').count()==0
+    page.locator('#animationTab').click();page.locator('#animCreate').click()
+    page.wait_for_function('CB.find("layer-animation-test").animations["block/stone"].frames.length===2')
+    page.locator('#animFrames [data-frame="1"]').click()
+    page.locator('#editTab').click();page.locator('#edHex').fill('#ee3344');page.locator('#ec').focus()
+    draw(page,[3,3])
+    page.locator('#animationTab').click();page.locator('[data-anim-action="add"]').click()
+    assert page.evaluate('CB.find("layer-animation-test").textureLayers["block/stone"].layers.every(l=>l.pixels.h===48&&l.depth===(l.id==="base"?0:1))')
+    page.locator('#animFrames [data-frame="0"]').click()
+    assert pixel(page,3,3)==[34,204,85,255]
+    page.locator('#animFrames [data-frame="1"]').click()
+    assert pixel(page,3,3)==[238,51,68,255],pixel(page,3,3)
+    page.locator('#previewTab').click()
+    page.wait_for_selector('[data-relief-pixel]')
+    page.screenshot(path=str(artifacts / 'animated-relief.png'))
+    with page.expect_download() as down:page.locator('#edExport').click()
+    path=artifacts / 'animated-relief.zip';down.value.save_as(path)
+    with zipfile.ZipFile(path) as archive:
+     assert 'assets/minecraft/models/block/stone.json' in archive.namelist()
+     layer=[n for n in archive.namelist() if '/cubeon_relief/' in n and n.endswith('ltop.png')][0]
+     meta=json.loads(archive.read(layer+'.mcmeta'))['animation'];assert len(meta['frames'])==3
+     im=Image.open(io.BytesIO(archive.read(layer))).convert('RGBA')
+     assert im.size==(16,48)
+     assert im.getpixel((3,3))==(34,204,85,255)
+     assert im.getpixel((3,19))==(238,51,68,255)
+    page.reload();page.wait_for_function('window.Ed&&window.CB')
+    page.evaluate('async()=>{await CB.ready;await Ed.open(CB.find("layer-animation-test"))}')
+    page.locator('#layersTab').click();assert page.locator('[data-layer-depth-value]').count()==2
+    assert not errors,errors
+    print('PASS layered animation create, paint, duplicate, depth, mirror, preview, ZIP metadata and pixels, and reload')
+    page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser-path')
@@ -1310,7 +1364,7 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--logout-only', action='store_true', help='Run the session/save/logout regression only')
     selection.add_argument('--image-import-only', action='store_true', help='Run the image importer workflow only')
-    selection.add_argument('--vectors-only', action='store_true', help='Run the vector editor workflow only')
+    selection.add_argument('--animation-only', action='store_true', help='Run animation workflows')
     parser.add_argument('--artifacts', default='/tmp/cubeon-bench-app-checks')
     args = parser.parse_args()
     artifacts = Path(args.artifacts)
@@ -1327,17 +1381,17 @@ def main():
             try:
                 url = args.url or f'http://127.0.0.1:{server.server_port}/cubeon-bench/workspace.html'
                 from image_import_checks import run as run_image_import
-                from vector_checks import run as run_vectors
                 if args.image_import_only:
                     run_image_import(browser, url, artifacts, pixel, texture)
-                elif args.vectors_only:
-                    run_vectors(browser, url, artifacts, pixel, texture)
+                elif args.animation_only:
+                    run_animation_frames(browser, url, artifacts)
+                    run_layered_animation(browser, url, artifacts)
                 elif args.logout_only:
                     run_logout(browser, url, artifacts)
                 else:
-                    run_vectors(browser, url, artifacts, pixel, texture)
                     run(browser, url, artifacts)
                     run_animation_frames(browser, url, artifacts)
+                    run_layered_animation(browser, url, artifacts)
                     run_keyboard(browser, url, artifacts)
                     run_image_import(browser, url, artifacts, pixel, texture)
                     run_logout(browser, url, artifacts)

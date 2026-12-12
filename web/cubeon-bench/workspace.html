@@ -825,10 +825,6 @@ body.inapp .theme{display:none}
           <div class="edarea" id="edArea" tabindex="0" role="region" aria-label="Drawing canvas">
             <div class="edwrap" id="edWrap">
               <canvas id="ec" tabindex="0" aria-label="Editable texture"></canvas>
-              <canvas id="vectorView" width="1" height="1" aria-hidden="true" hidden></canvas>
-              <svg class="vector-filters" width="0" height="0" aria-hidden="true"><defs>
-                <filter id="vectorTint" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feColorMatrix id="vectorTintMatrix" type="matrix"/></filter>
-              </defs></svg>
               <canvas id="eo"></canvas>
               <div class="canvas-comparison" id="canvasComparison" hidden>
                 <canvas id="compareOriginal" width="0" height="0" aria-hidden="true"></canvas>
@@ -868,7 +864,6 @@ body.inapp .theme{display:none}
           <button id="editTab" type="button" role="tab" data-panel="edit" aria-selected="true" aria-controls="edEdit">Edit</button>
           <button id="animationTab" type="button" role="tab" data-panel="animation" aria-selected="false" aria-controls="edAnimation" tabindex="-1">Animation</button>
           <button id="layersTab" type="button" role="tab" data-panel="layers" aria-selected="false" aria-controls="edLayers" title="Layers and depth" tabindex="-1">3D</button>
-          <button id="vectorTab" type="button" role="tab" data-panel="vector" aria-selected="false" aria-controls="edVector" tabindex="-1" hidden>Vector</button>
         </div>
         <div class="editor-tool-panel" id="edEdit" role="tabpanel" aria-labelledby="editTab" tabindex="0">
           <div class="rc"><h5>Color</h5>
@@ -923,68 +918,7 @@ body.inapp .theme{display:none}
           <div class="rc layer-panel" id="layerPanel">
             <div class="layer-heading"><h5>Layers</h5><button class="gb" type="button" id="layerAdd" aria-label="Add layer" title="Add a transparent layer">+</button></div>
             <div class="texture-layers" id="textureLayers" role="list" aria-label="Texture layers"></div>
-            <div class="layer-actions"><button class="gb" type="button" id="layerDuplicate">Duplicate</button><button class="gb" type="button" id="layerMerge">Merge visible</button><button class="gb" type="button" id="layerJoin" disabled>Merge selected</button><button class="gb" type="button" id="layerRasterize" title="Convert the selected shape to a pixel layer" hidden>Rasterize layer</button></div>
-          </div>
-        </div>
-        <div class="editor-tool-panel" id="edVector" role="tabpanel" aria-labelledby="vectorTab" tabindex="0" hidden>
-          <div class="rc">
-            <h5 id="vectorToolHeading">Shape tools</h5>
-            <div class="vector-toolbar vector-primary-tools" role="group" aria-label="Path editing tools">
-              <button class="sg" type="button" data-vector-tool="select" aria-pressed="true" aria-label="Select shape" title="Move or resize a shape"><i data-i="pointer"></i><span>Select</span></button>
-              <button class="sg" type="button" data-vector-tool="nodes" aria-pressed="false" aria-label="Direct select" title="Move anchors and edit curves"><i data-i="nodes"></i><span>Nodes</span></button>
-              <button class="sg" type="button" data-vector-tool="pen" aria-pressed="false" aria-label="Pen" title="Draw a custom path"><i data-i="nib"></i><span>Pen</span></button>
-            </div>
-            <div class="vector-toolbar" role="group" aria-labelledby="vectorToolHeading">
-              <button class="sg" type="button" data-vector-tool="rect" aria-pressed="false" aria-label="Rectangle" title="Rectangle"><i data-i="rect"></i></button>
-              <button class="sg" type="button" data-vector-tool="ellipse" aria-pressed="false" aria-label="Ellipse" title="Ellipse"><i data-i="ellipse"></i></button>
-              <button class="sg" type="button" data-vector-tool="line" aria-pressed="false" aria-label="Line" title="Line"><i data-i="line"></i></button>
-              <button class="sg" type="button" data-vector-tool="polygon" aria-pressed="false" aria-label="Polygon" title="Polygon"><i data-i="polygon"></i></button>
-            </div>
-            <div class="vector-actions" id="vectorPathActions" hidden>
-              <button type="button" class="gb" id="vectorFinish" data-vector-action="finish">Finish open</button>
-              <button type="button" class="gb" id="vectorClose" data-vector-action="close-path">Close path</button>
-              <button type="button" class="gb" data-vector-action="cancel" aria-label="Cancel path" title="Cancel path"><i data-i="close"></i></button>
-            </div>
-          </div>
-          <div class="rc">
-            <h5>Appearance</h5>
-            <div class="vector-appearance">
-              <div class="vector-property">
-                <label><input type="checkbox" data-vector-paint="fill" checked>Fill</label>
-                <button class="vector-color" type="button" data-vector-color="fill" aria-label="Choose fill color" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorChooser"><span class="vector-swatch" aria-hidden="true"></span><span>#7AC24A</span></button>
-              </div>
-              <div class="vector-property">
-                <label><input type="checkbox" data-vector-paint="stroke">Stroke</label>
-                <button class="vector-color" type="button" data-vector-color="stroke" aria-label="Choose stroke color" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorChooser"><span class="vector-swatch" aria-hidden="true"></span><span>None</span></button>
-              </div>
-              <div class="vector-property">
-                <label for="vectorStrokeWidth">Stroke width</label>
-                <span class="vector-width"><input class="pack-input" type="number" id="vectorStrokeWidth" inputmode="decimal" min="0.25" max="32" step="0.25" value="1">px</span>
-              </div>
-            </div>
-          </div>
-          <div class="rc">
-            <h5 id="vectorObjectHeading">Shapes</h5>
-            <p class="tool-panel-message" id="vectorEmpty">Choose a shape tool and draw on the canvas.</p>
-            <div class="vector-objects" id="vectorObjects" role="group" aria-labelledby="vectorObjectHeading"></div>
-            <div class="vector-actions" id="vectorObjectActions" hidden>
-              <button type="button" class="gb" data-vector-action="rasterize" data-vector-selection title="Convert the shape to a pixel layer">Rasterize</button>
-              <button type="button" class="gb" data-vector-action="duplicate" data-vector-selection aria-label="Duplicate shape" title="Duplicate shape"><i data-i="copy"></i></button>
-              <button type="button" class="gb" data-vector-action="delete" data-vector-selection aria-label="Delete shape" title="Delete shape"><i data-i="trash"></i></button>
-              <button type="button" class="gb" id="vectorJoin" data-vector-action="join" disabled>Join selected</button>
-            </div>
-            <div class="vector-actions" id="vectorEditActions" hidden>
-              <button type="button" class="gb" data-vector-action="edit-path">Edit anchors</button>
-              <button type="button" class="gb" data-vector-action="toggle-path">Open path</button>
-            </div>
-            <div class="vector-anchor-editor" id="vectorAnchorActions" hidden>
-              <span id="vectorAnchorLabel">Anchor</span>
-              <div class="vector-actions" role="group" aria-labelledby="vectorAnchorLabel">
-                <button type="button" class="gb" data-vector-action="corner" title="Remove curve handles at this anchor">Corner</button>
-                <button type="button" class="gb" data-vector-action="smooth" title="Link the curve handles at this anchor">Smooth</button>
-                <button type="button" class="gb" data-vector-action="remove-anchor" aria-label="Delete anchor" title="Delete anchor"><i data-i="trash"></i></button>
-              </div>
-            </div>
+            <div class="layer-actions"><button class="gb" type="button" id="layerDuplicate">Duplicate</button><button class="gb" type="button" id="layerMerge">Merge visible</button><button class="gb" type="button" id="layerJoin" disabled>Merge selected</button></div>
           </div>
         </div>
       </aside>
@@ -1577,10 +1511,6 @@ body.inapp .theme{display:none}
 <script src="animation-controls.js"></script>
 <script src="image-import.js"></script>
 <script src="glow-brush.js"></script>
-<script src="vector-paths.js"></script>
-<script src="vector-tools.js"></script>
-<script src="vector-view.js"></script>
-<script src="relief-contours.js"></script>
 <script src="sky.js"></script>
 <script src="editor.js"></script>
 <script src="editor-layout.js"></script>

@@ -164,32 +164,36 @@
     var context = canvas.getContext('2d'); context.drawImage(bitmap, 0, 0); bitmap.close();
     return context.getImageData(0, 0, canvas.width, canvas.height);
   }
+  function animationMask(image, animation) {
+    if(!animation)return image;
+    var TA=window.TextureAnimation,info=TA.layout({w:image.width,h:image.height,animation:animation});
+    var mask=new ImageData(info.w,info.h);
+    info.steps.forEach(function(step){
+      var frame=TA.crop(image,TA.physicalRect(info,step.index));
+      for(var i=0;i<frame.data.length;i+=4)if(frame.data[i+3]>mask.data[i+3])mask.data.set(frame.data.subarray(i,i+4),i);
+    });
+    return mask;
+  }
   async function recessTexture(files, entry, heights, namespace) {
     var image = await textureImage(files, entry);
-    MT.maskRelief(image, heights);
+    var metadataPath=pathFor(entry)+'.mcmeta',metadata=files[metadataPath]&&json(files[metadataPath],metadataPath);
+    var animation=metadata&&metadata.animation,TA=window.TextureAnimation;
+    if(animation){
+      var info=TA.layout({w:image.width,h:image.height,animation:animation});
+      for(var index=0;index<info.count;index++){
+        var rect=TA.physicalRect(info,index),frame=TA.crop(image,rect);MT.maskRelief(frame,heights);
+        for(var y=0;y<rect.h;y++)image.data.set(frame.data.subarray(y*rect.w*4,(y+1)*rect.w*4),((rect.y+y)*image.width+rect.x)*4);
+      }
+    }else MT.maskRelief(image, heights);
     var textureId = entry.textureId || entry.id.split(':').pop();
     var folder = textureId.replace(/^(block|item)\//, '$1/cubeon_recess/');
     var outputNamespace = entry.namespace || namespace, outputPath = 'assets/' + outputNamespace + '/textures/' + folder + '.png';
     files[outputPath] = new Uint8Array(await (await codec.png(image)).arrayBuffer());
+    if(animation)files[outputPath+'.mcmeta']=encode(metadata);
     return outputNamespace + ':' + folder;
   }
-  async function writeVectorBase(files, project, entry, stack, layers) {
-    if (!layers.some(MT.uniformVectorDepth)) return;
-    var {width, height} = layers[0].data;
-    var canvas = document.createElement('canvas'), source = document.createElement('canvas');
-    canvas.width = source.width = width; canvas.height = source.height = height;
-    var context = canvas.getContext('2d'), pixels = source.getContext('2d');
-    for (var layer of stack.layers) {
-      if (!layer.visible || !layer.opacity || MT.uniformVectorDepth(layer)) continue;
-      pixels.putImageData(codec.decode(layer.pixels, project), 0, 0);
-      context.globalAlpha = layer.opacity;
-      context.drawImage(source, 0, 0);
-    }
-    files[pathFor(entry)] = new Uint8Array(await (await codec.png(context.getImageData(0, 0, width, height))).arrayBuffer());
-  }
-
   function layerImage(layer, project) {
-    var pixels = layer.data || codec.decode(layer.pixels, project);
+    var pixels = layer.sheet || layer.data || codec.decode(layer.pixels, project);
     var image = new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height);
     if (layer.opacity < 1) {
       for (var alpha = 3; alpha < image.data.length; alpha += 4) image.data[alpha] = Math.round(image.data[alpha] * layer.opacity);
@@ -205,10 +209,12 @@
       if (!MT.reliefSize(image)) throw new Error('Layer relief needs a texture at least 16 pixels wide and tall.');
       var alias = prefix + index, texture = folder + '/' + layer.id;
       model.textures[alias] = namespace + ':' + texture;
-      files['assets/' + namespace + '/textures/' + texture + '.png'] = new Uint8Array(await (await codec.png(image)).arrayBuffer());
+      var texturePath='assets/' + namespace + '/textures/' + texture + '.png';
+      files[texturePath] = new Uint8Array(await (await codec.png(image)).arrayBuffer());
+      if(layer.animation)files[texturePath+'.mcmeta']=encode({animation:layer.animation});
       var depths = MT.layerDepths(layer);
-      var biomeTint = MT.reliefUsesBiomeTint(image, depths);
-      var grid = MT.reliefGrid(image);
+      var biomeTint = MT.reliefUsesBiomeTint(layer.data || image, depths,layer.opacity);
+      var grid = MT.reliefGrid(layer.data || image,layer.opacity);
       MT.reliefRectangles(grid, 1, heights, depths).forEach(function (rect) {
         rectangles.push({rect: rect, alias: alias, biomeTint: biomeTint});
       });
@@ -263,79 +269,6 @@
   function checkGeometry(size) {
     if (size > 380) throw new Error('This model has too many raised or recessed areas. Reduce or merge the affected areas.');
   }
-  function wallPalette(walls) {
-    var colors = new Map();
-    walls.forEach(({color}) => { if (!colors.has(color.join())) colors.set(color.join(), colors.size); });
-    var side = 2 ** Math.ceil(Math.log2(Math.sqrt(colors.size))), image = new ImageData(16 * side, 16 * side);
-    var uv = new Map();
-    colors.forEach(function (index, color) {
-      var x = index % side, y = Math.floor(index / side), rgba = color.split(',').map(Number);
-      for (var row = 0; row < 16; row++) for (var col = 0; col < 16; col++)
-        image.data.set(rgba, ((y * 16 + row) * image.width + x * 16 + col) * 4);
-      // Sample inside a padded swatch so mipmaps cannot soften a wall into a transparent fringe.
-      uv.set(color, [(x * 16 + 4) / side, (y * 16 + 4) / side, (x * 16 + 12) / side, (y * 16 + 12) / side]);
-    });
-    return {image, uv};
-  }
-
-  function vectorWall(point, a, b, height, face, axis) {
-    var start = point(a, 0), end = point(b, 0), midpoint = start.map((value, i) => (value + end[i]) / 2);
-    var outward = point([a[0] + b[1] - a[1], a[1] - b[0] + a[0]], 0);
-    var axes = [0, 1, 2].filter(index => index !== axis);
-    var delta = end.map((value, i) => value - start[i]);
-    var [along, across] = axes.sort((left, right) => Math.abs(delta[right]) - Math.abs(delta[left]));
-    var length = Math.hypot(delta[along], delta[across]);
-    if (length < .00001) return null;
-    var origin = midpoint.slice(), from = midpoint.slice(), to = midpoint.slice();
-    from[along] -= length / 2; to[along] += length / 2;
-    var raised = point(a, height)[axis];
-    from[axis] = Math.min(start[axis], raised); to[axis] = Math.max(start[axis], raised);
-    var direction = outward[across] > start[across] ? ['east', 'up', 'south'][across] : ['west', 'down', 'north'][across];
-    var turn = (axis + 1) % 3 === along ? 1 : -1;
-    var angle = Math.atan2(turn * Math.sign(delta[along]) * delta[across], Math.abs(delta[along])) * 180 / Math.PI;
-    var element = {from, to, faces: {[direction]: face}};
-    if (angle) element.rotation = {origin, axis: 'xyz'[axis], angle, rescale: false};
-    return element;
-  }
-
-  async function writeVectorRelief(files, model, layer, height, namespace, name, alias, surfaces) {
-    var Contours = window.BenchReliefContours;
-    var views = new Map(), additions = [];
-    for (var surface of surfaces) {
-      var bounds = surface.bounds, view = MT.reliefPixelRect(layer.data, bounds), key = Object.values(view).join('_');
-      var material = views.get(key);
-      if (!material) {
-        var trace = Contours.trace(layer.data, view, layer.opacity);
-        material = {trace, palette: trace.walls.length ? wallPalette(trace.walls) : null, alias: alias + '_wall_' + views.size};
-        views.set(key, material);
-      }
-      var {trace, palette} = material;
-      var position = ([x, y], depth) => surface.point(bounds.x + x / trace.width * bounds.w,
-        bounds.y + y / trace.height * bounds.h, depth);
-      var cap = {texture: '#' + alias, uv: surface.uv};
-      if (surface.tint) cap.tintindex = 0;
-      additions.push(surface.cap(cap));
-      if (surface.back) additions.push(surface.back(cap));
-      for (var wall of trace.walls) {
-        var face = {texture: '#' + material.alias, uv: palette.uv.get(wall.color.join())};
-        if (surface.tint) face.tintindex = 0;
-        if (surface.cullface) face.cullface = surface.cullface;
-        var element = vectorWall(position, wall.a, wall.b, height, face, surface.axis);
-        if (element) additions.push(element);
-      }
-    }
-    checkGeometry(model.elements.length + additions.length);
-    if (!additions.length) return;
-    model.textures[alias] = namespace + ':' + name;
-    files['assets/' + namespace + '/textures/' + name + '.png'] = new Uint8Array(await (await codec.png(layerImage(layer))).arrayBuffer());
-    for (var material of views.values()) {
-      if (!material.palette) continue;
-      var path = name + '_' + material.alias;
-      model.textures[material.alias] = namespace + ':' + path;
-      files['assets/' + namespace + '/textures/' + path + '.png'] = new Uint8Array(await (await codec.png(material.palette.image)).arrayBuffer());
-    }
-    model.elements.push(...additions);
-  }
   function itemDisplay(type) {
     function transform(rotation, translation, scale) {
       return {rotation: rotation, translation: translation, scale: [scale, scale, scale]};
@@ -357,8 +290,8 @@
     display.firstperson_lefthand = transform([0, -turn, -25], held, mace ? .9 : .68);
     return display;
   }
-  async function addItemLayerRelief(files, project, entry, id, stack, layers, signedHeights, elevations, signed) {
-    if (!MT.reliefItem(entry) || window.TextureAnimation.hasOverride(project, id) || entry.animation) {
+  async function addItemLayerRelief(files, project, entry, id, stack, layers, signedHeights, signed) {
+    if (!MT.reliefItem(entry)) {
       throw new Error('Raised or recessed item layers need a static square item texture at 16×16 or higher.');
     }
     var namespace = entry.namespace || 'minecraft', textureId = entry.textureId || id.split(':').pop();
@@ -383,7 +316,6 @@
     modelJson.textures = modelJson.textures || {};
     modelJson.textures.particle = modelJson.textures.particle || '#layer0';
     modelJson.elements = modelJson.elements || [];
-    if (!signed) await writeVectorBase(files, project, entry, stack, layers);
     var baseImage = await textureImage(files, entry), lowest = Math.min(0, ...signedHeights);
     var bounds = MT.itemReliefBounds(signedHeights), back = bounds[0], front = bounds[1];
     var mirrored = MT.mirroredReliefLayers(layers);
@@ -391,7 +323,8 @@
       modelJson.textures.layer0 = await recessTexture(files, entry, signedHeights, namespace);
     }
     if (signed) {
-      layers = [{id: 'signed', pixels: codec.encode(baseImage), visible: true, opacity: 1, reliefDepths: signedHeights}];
+      var animation=layers.find(layer=>layer.animation)?.animation;
+      layers = [{id: 'signed', data:animationMask(baseImage,animation),sheet:baseImage,animation:animation, visible: true, opacity: 1, reliefDepths: signedHeights}];
     }
     var edgeNames = {'x-': 'west', 'x+': 'east', 'y-': 'up', 'y+': 'down'};
     function itemElement(rect, minZ, maxZ, faces) {
@@ -413,7 +346,15 @@
       return faces;
     }
     if (!modelJson.elements.length) {
-      var baseMask = new ImageData(new Uint8ClampedArray(MT.reliefGrid(baseImage).data), 16, 16);
+      var baseMask = new ImageData(new Uint8ClampedArray(MT.reliefGrid(baseImage).data),16,16);
+      if(layers.some(layer=>layer.animation)){
+        baseMask=new ImageData(16,16);
+        var TA=window.TextureAnimation,layout=TA.layout(Object.assign({},entry,{w:baseImage.width,h:baseImage.height,animation:layers.find(layer=>layer.animation).animation}));
+        layout.steps.forEach(function(step){
+          var grid=MT.reliefGrid(TA.crop(baseImage,TA.physicalRect(layout,step.index)));
+          for(var i=0;i<256;i++)if(grid.data[i*4+3]>baseMask.data[i*4+3])baseMask.data.set(grid.data.subarray(i*4,i*4+4),i*4);
+        });
+      }
       for (var i = 0; i < 256; i++) if (signedHeights[i] < 0) baseMask.data[i * 4 + 3] = 0;
       MT.reliefRectangles(baseMask, 1, new Float32Array(256), null).forEach(function (rect) {
         itemElement(rect, back, front, itemFaces(rect, 'layer0'));
@@ -423,9 +364,9 @@
       if (!side.layers.length) continue;
       var suffix = side.mirrored ? '/mirror' : '';
       var prefix = side.mirrored ? 'cubeon_relief_mirror_' : 'cubeon_relief_';
-      var vectors = side.mirrored ? MT.vectorReliefElevations(side.layers, elevations) : elevations;
+
       var folder = 'item/cubeon_relief/' + root + suffix;
-      var geometry = await raisedGeometry(files, project, modelJson, side.layers.filter(layer => !vectors.has(layer.id)), namespace,
+      var geometry = await raisedGeometry(files, project, modelJson, side.layers, namespace,
         folder, prefix);
       checkGeometry(modelJson.elements.length + geometry.rectangles.length);
       geometry.rectangles.forEach(function (item) {
@@ -439,25 +380,10 @@
           itemElement(rect, front + rect.base, front + rect.base + rect.depth, faces);
         }
       });
-      var direction = side.mirrored ? 'north' : 'south', origin = side.mirrored ? back : front;
-      for (var layer of side.layers) {
-        if (!vectors.has(layer.id)) continue;
-        var height = vectors.get(layer.id), z = origin + height * (side.mirrored ? -1 : 1);
-        await writeVectorRelief(files, modelJson, layer, height, namespace, folder + '/' + layer.id,
-          prefix + 'vector_' + layer.id, [{
-            bounds: {x: 0, y: 0, w: 16, h: 16}, axis: 2,
-            uv: side.mirrored ? [16, 0, 0, 16] : [0, 0, 16, 16],
-            point: (x, y, depth) => [x, 16 - y, origin + depth * (side.mirrored ? -1 : 1)],
-            cap: face => ({from: [0, 0, z], to: [16, 16, z], faces: {[direction]: face}}),
-            // A painted shape can extend beyond the transparent edge of the item.
-            back: face => ({from: [0, 0, origin], to: [16, 16, origin], faces: {
-              [side.mirrored ? 'south' : 'north']: {...face, uv: side.mirrored ? [0, 0, 16, 16] : [16, 0, 0, 16]},
-            }}),
-          }]);
-      }
+
     }
     if (lowest < 0) {
-      MT.reliefRectangles(baseImage, 1, new Float32Array(256), signedHeights, 'negative').forEach(function (rect) {
+      MT.reliefRectangles(animationMask(baseImage,layers[0]?.animation), 1, new Float32Array(256), signedHeights, 'negative').forEach(function (rect) {
         var faces = itemFaces(rect, 'cubeon_relief_0');
         reliefEdges.forEach(function (edge) {
           if (everyNeighbor(rect, edge, function (index) { return signedHeights[index] <= rect.depth + .0001; })) {
@@ -476,14 +402,23 @@
     layers = layers.map(layer => ({...layer, data: codec.decode(layer.pixels, project)}));
     var signedHeights = MT.reliefHeights(layers), signed = MT.hasNegativeRelief(layers);
     var hasRecess = signedHeights.some(depth => depth < 0);
-    var elevations = !signed && rotatedRelief(project) ? MT.vectorReliefElevations(layers) : new Map();
     var entry = entries.get(id) || MT.resolve(id);
-    if (entry && MT.reliefItem(entry)) return addItemLayerRelief(files, project, entry, id, stack, layers, signedHeights, elevations, signed);
+    var TA=window.TextureAnimation,first=layers[0].data;
+    var effective=TA.effectiveEntry(entry,TA.hasOverride(project,id)?project.animations[id]:undefined,first.width,first.height);
+    var animation=TA.layout(effective);
+    if(animation){
+      layers=layers.map(function(layer){
+        return Object.assign({},layer,{sheet:layer.data,data:animationMask(layer.data,effective.animation),animation:effective.animation});
+      });
+      entry=Object.assign({},entry,{w:animation.w,h:animation.h,animation:null});
+      signedHeights=MT.reliefHeights(layers);signed=MT.hasNegativeRelief(layers);
+      hasRecess=signedHeights.some(depth=>depth<0);
+    }
+    if (entry && MT.reliefItem(entry)) return addItemLayerRelief(files, project, entry, id, stack, layers, signedHeights, signed);
     if (!entry || entry.cat !== 'block') throw new Error('Raised or recessed layers can only be exported for block textures.');
     var model = MT.reliefModel(entry, catalog);
     if (!model) throw new Error('Raised or recessed layers need a supported static block face texture.');
     var surfaces = MT.blockReliefFaces(model, id, false);
-    if (window.TextureAnimation.hasOverride(project, id) || entry.animation) throw new Error('Raised or recessed block textures cannot be animated.');
     var namespace = entry.namespace || 'minecraft', textureId = entry.textureId || id.split(':').pop();
     var root = textureId.replace(/^block\//, '').replace(/_(top|side|bottom|front|back|end)$/, '');
     if (!/^[a-z0-9_]+$/.test(root)) throw new Error('This block texture cannot be mapped to a Minecraft block model.');
@@ -537,7 +472,6 @@
     }
     modelJson.textures = modelJson.textures || {};
     var faceSlug = textureId.replace(/^block\//, '').replace(/[^a-z0-9_]+/g, '_');
-    if (!signed) await writeVectorBase(files, project, entry, stack, layers);
     var signedImage = signed ? await textureImage(files, entry) : null;
     var mirrored = MT.mirroredReliefLayers(layers);
     if (hasRecess) {
@@ -554,7 +488,7 @@
         maskModelTexture(modelJson, overlayEntry, alias, namespace);
       }
     }
-    if (signed) layers = [{id: 'signed', pixels: codec.encode(signedImage), visible: true, opacity: 1, reliefDepths: signedHeights}];
+    if (signed) layers = [{id: 'signed', data:animationMask(signedImage,effective.animation),sheet:signedImage,animation:effective.animation, visible: true, opacity: 1, reliefDepths: signedHeights}];
     var directions = {top: 'up', bottom: 'down', front: 'south', back: 'north', left: 'west', right: 'east'};
     var opposite = {up: 'down', down: 'up', south: 'north', north: 'south', east: 'west', west: 'east'};
     function blockElement(surface, rect, near, far, faces) {
@@ -572,9 +506,9 @@
     for (var side of [{layers: layers, faces: surfaces, mirror: false},
                        {layers: mirrored, faces: MT.blockReliefFaces(model, id, true), mirror: true}]) {
       if (!side.layers.length || !side.faces.length) continue;
-      var vectors = side.mirror ? MT.vectorReliefElevations(side.layers, elevations) : elevations;
+
       var directory = folder + (side.mirror ? '/mirror' : ''), aliases = prefix + (side.mirror ? 'mirror_' : '');
-      var geometry = await raisedGeometry(files, project, modelJson, side.layers.filter(layer => !vectors.has(layer.id)), namespace,
+      var geometry = await raisedGeometry(files, project, modelJson, side.layers, namespace,
         directory, aliases);
       var rim = hasRecess ? 0 : MT.blockReliefRim(model, side.faces, geometry.heights, geometry.opaque);
       checkGeometry(modelJson.elements.length + geometry.rectangles.length * side.faces.length);
@@ -609,28 +543,10 @@
           });
         });
       });
-      for (var layer of side.layers) {
-        if (!vectors.has(layer.id)) continue;
-        var height = vectors.get(layer.id), biomeTint = MT.reliefUsesBiomeTint(layer.data, MT.layerDepths(layer), layer.opacity);
-        var projections = side.faces.map(function (surface) {
-          var spec = model.faces[surface], uv = spec.uv || [0, 0, 16, 16];
-          var bounds = {x: uv[0], y: uv[1], w: uv[2], h: uv[3]}, direction = directions[surface];
-          var cullface = surface === 'top' && lightFromAbove ? direction : null;
-          if (cullface) modelJson.ambientocclusion = false;
-          return {bounds, uv: faceUV(bounds), cullface, tint: biomeTint && spec.tint,
-            axis: ['left', 'right'].includes(surface) ? 0 : ['top', 'bottom'].includes(surface) ? 1 : 2,
-            point: (x, y, depth) => MT.blockFaceBounds(model, surface, {x, y, w: 0, h: 0}, depth, depth)[0],
-            cap: face => {
-              var [from, to] = MT.blockFaceBounds(model, surface, bounds, height, height);
-              return {from, to, faces: {[direction]: face}};
-            }};
-        });
-        await writeVectorRelief(files, modelJson, layer, height, namespace, directory + '/' + layer.id,
-          aliases + 'vector_' + layer.id, projections);
-      }
+
     }
     if (hasRecess) {
-      var recessed = MT.reliefRectangles(signedImage, 1, new Float32Array(256), signedHeights, 'negative');
+      var recessed = MT.reliefRectangles(animationMask(signedImage,effective.animation), 1, new Float32Array(256), signedHeights, 'negative');
       var firstReliefAlias = prefix + '0';
       var biomeTint = MT.reliefUsesBiomeTint(signedImage, signedHeights);
       recessed.forEach(function (source) {

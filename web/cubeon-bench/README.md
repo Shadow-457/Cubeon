@@ -100,50 +100,18 @@ Affected grass/leaves have an **In-game colors** switch between grayscale source
 and natural Minecraft colors. This changes the display; saved/exported pixels
 retain their original values.
 
-**Edit** holds color and brush settings, **Animation** holds the frame controls,
-and **3D** holds layers and depth. **Vector** opens shape and path tools for
-pack textures and animation frames at exactly 8× their original Minecraft
-dimensions. For a custom pack texture without a Minecraft original, the
-shorter side must be 128 pixels. On narrow screens, open **Editor tools** in
-the header to reach the tabs.
+**Edit** holds color and brush settings, **Animation** holds frame controls,
+and **Layers** holds layer order, visibility, opacity and 3D depth. On narrow
+screens, open **Editor tools** in the header to reach these tabs.
 
-Choose **Vector → Pen** to draw a custom path. Click to place a corner, or drag
-to pull out Bézier handles. Click the first anchor to close the shape, or press
-**Enter** to finish it open. Use **Nodes** to move anchors and adjust their
-handles. Hold **Alt / Option** to move a handle independently. Double-click a
-segment to add an anchor while preserving the curve. The anchor controls can
-make it smooth, turn it into a corner, or remove it.
+Shift-click layer names to select several layers. **Merge selected** combines
+flat layers. **Join selected** retains individual layer properties and depth.
+Expand a group to edit its members, or choose **Ungroup**. Both actions support
+Undo and are retained in workspace backups.
 
-Use **Select** to move and resize a shape. Rectangles, ellipses, lines, and
-polygons are available as drawing tools. Choose **Edit anchors** to convert one
-to a path. **Fill** and **Stroke** use the color chooser and preview changes as
-you make them. The width field uses texture pixels. Each shape occupies one
-texture layer, with visibility, order, and opacity in **3D**.
-
-Shift-click layer names, shape names, or shapes on the canvas to add or remove
-individual items from the selection. In **3D**, **Merge selected** combines
-visible flat pixel layers at the topmost selected layer's position. **Join
-selected** groups shapes or layers with independent properties such as depth
-and visibility. Expand a joined group to edit its members and use **Ungroup**
-to separate them. Joining preserves paint order, curves, and depth. Both actions
-support Undo, and workspace backups retain joined groups.
-
-The canvas renders paths at screen resolution in every tools tab and on the
-edited side of **Compare**.
-Animation frames and 3D faces also render vector artwork at preview resolution.
-In the 3D preview for static blocks and square items, uniform vector depth
-raises the shape along its outline. Flat vector artwork also covers the raised
-faces below it in the layer stack. Minecraft pack exports use cuboid geometry.
-The pixel grid starts off when a vector shape is visible and can be turned on
-from the footer. PNG and resource-pack exports use the texture's configured
-dimensions. Workspace backups preserve the editable shapes. **Rasterize**
-converts a shape to a pixel layer for painting or merging. Saved shapes on
-other texture sizes and skins still render and can be converted with
-**3D → Rasterize layer**. Shapes drawn in the one-frame view are clipped
-to that frame. Rasterize and merge layers before resizing the animation sheet.
-
-Use **3D preview** beside the open texture tabs to view the model. The **3D**
-tools remain available while you preview it, so you can adjust layers live.
+Use **3D preview** beside the texture tabs to view the model. Layer controls
+remain available in the preview. Older saved shape layers use their stored
+painted pixels and become ordinary editable pixel layers.
 
 Drag the sidebar dividers to resize them. Widths persist, with at least 320
 pixels reserved for the desktop canvas. Divider arrow keys adjust widths and
@@ -163,11 +131,15 @@ Switch between **Edit** and **Animation** with **Shift+F**. Mobile frame
 selection closes the drawer so you can paint.
 **More options** provides native tick timing (20 ticks = 1 second), shared timing,
 blending, moving/removing frames, the full sheet view, and disabling animation.
-Saved frame/sheet view preferences are respected. In 3D preview, animated faces
-and item silhouettes follow the active frame. Raised or recessed layer relief
-remains static-only because Minecraft model geometry cannot change with animation
-metadata; creating an animation is blocked while such depth exists, so it cannot
-be discarded accidentally.
+Saved frame/sheet view preferences are respected. Creating, duplicating, pasting
+and removing frames updates every layer together. Frame copies include each
+layer's pixels. Layer depth, visibility, opacity and grouping remain editable
+throughout animation, and Undo restores frames and layers together.
+
+The 3D preview samples the animated layers and rebuilds raised surfaces for
+each frame. Resource packs retain animated layer PNGs with matching frame
+metadata. Exported Minecraft geometry covers the combined frame silhouette,
+while animated transparency reveals each frame's painted surface.
 
 Activity counts distinct project textures whose pixels or animation metadata
 changed on each local calendar day. Repeated edits count once per texture that
@@ -270,8 +242,6 @@ to use pixel commands. Text fields keep their normal typing and clipboard keys.
 | Finish a Pen path open / closed | Enter / Shift Enter |
 | Insert an anchor | Double-click a segment in Nodes |
 | Move a curve handle independently | Alt / Option + drag the handle |
-| Nudge a shape or anchor | Arrows in Vector; Shift moves five pixels |
-| Delete a shape or anchor / duplicate a shape | Delete or Backspace / Ctrl D in Vector |
 | Copy / cut / paste animation frame | Ctrl C / X / V in frame panel |
 | Frame copy / cut / paste from canvas | Ctrl Shift C / X / V |
 | Duplicate selected frame | Ctrl D |
@@ -313,7 +283,6 @@ Browser checks require Playwright/Chromium, or Firefox and Pillow:
 
 ```sh
 python3 tools/test_app.py
-python3 tools/test_app.py --vectors-only
 python3 tools/test_website_browser.py
 python3 tools/test_website_firefox.py
 python3 tools/test_website_firefox.py --mobile

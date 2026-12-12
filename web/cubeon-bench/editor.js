@@ -1,12 +1,11 @@
 (function(){
   var CB=window.CB,MT=window.MinecraftTextures;if(!CB||!MT)return;
   var $=function(s,r){return (r||document).querySelector(s)},$$=function(s,r){return [].slice.call((r||document).querySelectorAll(s))};
-  var D=CB.D,ic=CB.ic,esc=CB.esc,ed=$('#ed'),codec=window.TextureCodec,TA=window.TextureAnimation,Vectors=window.BenchVectors;
-  var VectorView=window.BenchVectorView;
+  var D=CB.D,ic=CB.ic,esc=CB.esc,ed=$('#ed'),codec=window.TextureCodec,TA=window.TextureAnimation;
   var SKIN=[Object.assign({},MT.resolve('entity/player/wide/steve'),{id:'skin',n:'Skin',cat:'Skin'})];
 
   /* ---------- state ---------- */
-  var E={p:null,catalog:MT,loading:false,docs:{},pending:{},open:[],cur:null,last:null,doc:null,faceModel:null,tool:'pencil',color:'#7AC24A',alpha:100,size:1,mx:false,my:false,zoom:16,grid:true,vectorGrid:false,uv:true,cat:'',q:'',page:0,res:[],ri:0,lb:0};
+  var E={p:null,catalog:MT,loading:false,docs:{},pending:{},open:[],cur:null,last:null,doc:null,faceModel:null,tool:'pencil',color:'#7AC24A',alpha:100,size:1,mx:false,my:false,zoom:16,grid:true,uv:true,cat:'',q:'',page:0,res:[],ri:0,lb:0};
   var BC={},hover=null,drag=null,activeToken=0,clipboard=null;
   var thumbnailStates=new WeakMap(), TEXTURES_PER_PAGE=24;
   var panning=null,lastTool=null,PALETTE_PAGE=16,frameClipboard=null,spaceHand=null;
@@ -40,24 +39,6 @@
   var packSession=null;
   var picker=new window.ColorChooser({button:$('#edCol'),read:function(){return {hex:E.color,alpha:E.alpha}},
     onChange:function(h,a){setColor(h,false,true);setAlpha(a,true)}});
-  var vectorTools=new Vectors.Controls({canvas:ec,context:ectx,picker:picker,
-    read:function(){return E.loading||E.cur==='preview'?null:E.doc},view:viewRect,zoom:function(){return E.zoom},
-    isActive:function(){return isVectorMode()&&!E.hand&&!comparison},
-    add:addVector,select:selectVector,selection:layerSelection,rows:layerRows,groupMarkup:layerGroupMarkup,
-    join:joinLayers,update:updateVector,preview:previewVector,action:vectorLayerAction,
-    overlay:ovl,focusCanvas:focusVectorCanvas,toolChanged:renderCanvasGuidance,
-    cursor:function(hit){if(area.dataset.vectorHit!==hit)area.dataset.vectorHit=hit}
-  });
-  var vectorDraft=null;
-  var vectorView=new VectorView({canvas:$('#vectorView'),texture:ec,root:wrap,viewport:$('#edArea'),
-    read:function(){
-      var doc=E.doc;
-      if(!doc||E.cur==='preview')return null;
-      var shape=isVectorMode()&&compareView.hidden?vectorTools.draftShape():null;
-      return {doc:doc,view:viewRect(doc),tint:doc.viewTint?MT.tintColor(doc.e):null,
-        draft:vectorDraft||(shape?{shape:shape}:null)};
-    }
-  });
   var animationControls=new window.AnimationControls({
     read:function(){return E.cur==='preview'?null:E.doc},change:changeAnimation,select:selectAnimation,clipboard:frameAction,
     onFrameClick:function(){if(compactEditor.matches){setSidebar(null);area.focus({preventScroll:true})}}
@@ -72,18 +53,11 @@
   function layerId(){return 'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
   function makeLayer(name,data,id){var canvas=document.createElement('canvas');canvas.width=data.width;canvas.height=data.height;return {id:id||layerId(),name:name,visible:true,opacity:1,depth:0,mirrorDepth:false,depthMap:new Uint8Array(256),recessMap:new Uint8Array(256),data:data,canvas:canvas,dirty:true}}
   function supportsLayerDepth(d){
-    if(!d||E.p.type==='skin'||!MT.reliefSize(d.data)||d.layout||d.e.animation)return false;
-    return d.e.cat==='block'||MT.reliefItem(d.e);
-  }
-  function supportsVector(d){
     if(!d||E.p.type==='skin')return false;
-    var scale=8,size=d.layout||d.e,short=Math.min(size.w,size.h),long=Math.max(size.w,size.h);
-    var original=d.source.path?MT.byId[d.source.id]:d.source;
-    // Custom pack textures use a 16-pixel short side as their scale baseline.
-    if(!original)return short===16*scale;
-    var source=MT.frame(original,0,original.w,original.h);
-    return short===scale*Math.min(source.w,source.h)&&long===scale*Math.max(source.w,source.h);
+    var size=d.layout||{w:d.w,h:d.h};
+    return size.w>=16&&size.h>=16&&(d.e.cat==='block'||MT.reliefItem(d.e));
   }
+
   function loadLayers(project,id,data){
     var saved=project.textureLayers&&project.textureLayers[id],layers;
     if(!saved)return {layers:[makeLayer('Base',clone(data),'base')],activeLayerId:'base'};
@@ -95,23 +69,15 @@
       var pixels=codec.decode(item.pixels,project);
       if(pixels.width!==data.width||pixels.height!==data.height)throw new Error('This texture has layers with mismatched dimensions.');
       if(item.depthMap!==undefined&&(!Array.isArray(item.depthMap)||item.depthMap.length!==256||item.depthMap.some(function(value){return !Number.isInteger(value)||value<0||value>16}))||item.recessMap!==undefined&&(!Array.isArray(item.recessMap)||item.recessMap.length!==256||item.recessMap.some(function(value){return !Number.isInteger(value)||value<0||value>16})))throw new Error('This texture has invalid pixel depth settings.');
-      if(item.vector!==undefined&&!Vectors.valid(item.vector,pixels.width,pixels.height))throw new Error('This texture has an invalid vector shape.');
       if(item.groupId!==undefined&&(typeof item.groupId!=='string'||!/^l[a-z0-9]{1,32}$/.test(item.groupId)))throw new Error('This texture has an invalid layer group.');
       var layer=makeLayer(item.name.slice(0,40),pixels,item.id);layer.visible=item.visible;layer.opacity=item.opacity;layer.depth=item.depth===undefined?0:item.depth;layer.mirrorDepth=!!item.mirrorDepth;if(item.depthMap)layer.depthMap.set(item.depthMap);if(item.recessMap)layer.recessMap.set(item.recessMap);
-      layer.vector=TA.copy(item.vector);
       layer.groupId=item.groupId;
       return layer;
     });
     return {layers:layers,activeLayerId:ids.has(saved.activeLayerId)?saved.activeLayerId:layers[0].id};
   }
   function activeLayer(d){return d.layers.find(function(layer){return layer.id===d.activeLayerId})||d.layers[0]}
-  function rasterizeVector(layer){
-    var ctx=layer.canvas.getContext('2d');
-    ctx.clearRect(0,0,layer.canvas.width,layer.canvas.height);
-    Vectors.paint(ctx,layer.vector);
-    layer.data=ctx.getImageData(0,0,layer.canvas.width,layer.canvas.height);
-    layer.dirty=false;
-  }
+
   function composite(d,layers=d.layers){
     var width=layers[0].data.width,height=layers[0].data.height,canvas=d.compositeCanvas||document.createElement('canvas');
     if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
@@ -119,7 +85,9 @@
     layers.forEach(function(layer){
       if(!layer.visible||layer.opacity<=0)return;
       if(layer.data.width!==width||layer.data.height!==height)throw new Error('All layers must use the same texture dimensions.');
-      ctx.globalAlpha=layer.opacity;ctx.drawImage(VectorView.layerSurface(layer),0,0);
+      if(layer.canvas.width!==width||layer.canvas.height!==height){layer.canvas.width=width;layer.canvas.height=height;layer.dirty=true}
+      if(layer.dirty){layer.canvas.getContext('2d').putImageData(layer.data,0,0);layer.dirty=false}
+      ctx.globalAlpha=layer.opacity;ctx.drawImage(layer.canvas,0,0);
     });
     ctx.globalAlpha=1;
     return ctx.getImageData(0,0,width,height);
@@ -129,7 +97,7 @@
     E.p.textureLayers[d.id]={activeLayerId:d.activeLayerId,layers:d.layers.map(function(layer){return {
       id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,mirrorDepth:!!layer.mirrorDepth,
       depthMap:Array.from(layer.depthMap),recessMap:Array.from(layer.recessMap),pixels:codec.encode(layer.data),
-      ...(layer.vector&&{vector:TA.copy(layer.vector)}),...(layer.groupId&&{groupId:layer.groupId})
+      ...(layer.groupId&&{groupId:layer.groupId})
     }})};
   }
   function refreshEntry(d){
@@ -186,14 +154,14 @@
     ec.inert=false;
     compareOriginal.width=compareOriginal.height=0;
     renderCanvasGuidance();
-    syncVectorView();
+
   }
   async function toggleComparison(){
     if(comparison){closeComparison();return}
     var d=E.doc;
     if(!d||E.cur==='preview')return;
     if(drag)end();
-    picker.close(false);vectorTools.cancel();
+    picker.close(false);
     endPan();
     var state={doc:d};
     comparison=state;
@@ -218,7 +186,7 @@
       compareButton.disabled=false;
       compareButton.setAttribute('aria-pressed','true');
       renderCanvasGuidance();
-      syncVectorView();
+
       if(document.activeElement===document.body||document.activeElement===compareButton)compareSplit.focus({preventScroll:true});
     }catch(error){
       if(comparison!==state)return;
@@ -309,11 +277,8 @@
     var r=viewRect(E.doc),x=Math.max(r.x,Math.min(a[0],b[0])),y=Math.max(r.y,Math.min(a[1],b[1]));
     E.doc.selection={x:x,y:y,w:Math.min(r.x+r.w-1,Math.max(a[0],b[0]))-x+1,h:Math.min(r.y+r.h-1,Math.max(a[1],b[1]))-y+1};sync();ovl();
   }
-  function canPaintPixels(d){
-    if(!activeLayer(d).vector)return true;
-    CB.toast('Select a pixel layer in 3D, or rasterize the shape in Vector to edit its pixels.');
-    return false;
-  }
+  function canPaintPixels(){return true}
+
   function selectionAction(action){
     var d=E.doc;if(!d||E.cur==='preview')return;if(drag)end();
     if(action==='all'){d.selection=Object.assign({},viewRect(d));sync();ovl();return}
@@ -357,12 +322,11 @@
     setColor('#'+hex2(a[i])+hex2(a[i+1])+hex2(a[i+2]),true);
     setAlpha(Math.round(a[i+3]/255*100));
   }
-  function checkpoint(d){return {layers:d.layers.map(function(layer){return {id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,mirrorDepth:layer.mirrorDepth,depthMap:new Uint8Array(layer.depthMap),recessMap:new Uint8Array(layer.recessMap),data:clone(layer.data),vector:TA.copy(layer.vector),groupId:layer.groupId}}),activeLayerId:d.activeLayerId,animation:TA.copy(d.animationOverride),frame:d.frame,frameView:d.frameView,selection:d.selection&&Object.assign({},d.selection),layerSelection:d.layerSelection&&new Set(d.layerSelection)}}
+  function checkpoint(d){return {layers:d.layers.map(function(layer){return {id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,mirrorDepth:layer.mirrorDepth,depthMap:new Uint8Array(layer.depthMap),recessMap:new Uint8Array(layer.recessMap),data:clone(layer.data),groupId:layer.groupId}}),activeLayerId:d.activeLayerId,animation:TA.copy(d.animationOverride),frame:d.frame,frameView:d.frameView,selection:d.selection&&Object.assign({},d.selection),layerSelection:d.layerSelection&&new Set(d.layerSelection)}}
   function pushUndo(d,quiet){d.undo.push(checkpoint(d));var bytes=d.undo.reduce(function(sum,item){return sum+item.layers.reduce(function(total,layer){return total+layer.data.data.byteLength},0)},0);while(d.undo.length>1&&(d.undo.length>60||bytes>25165824)){var removed=d.undo.shift();bytes-=removed.layers.reduce(function(total,layer){return total+layer.data.data.byteLength},0)}d.redo.length=0;if(!quiet)sync()}
   function restoreCheckpoint(d,item){
-    var keepZoom=isVectorMode()&&!d.fitMode;
-    vectorTools.anchor=null;
-    d.layers=item.layers.map(function(layer){var result=makeLayer(layer.name,layer.data,layer.id);result.visible=layer.visible;result.opacity=layer.opacity;result.depth=layer.depth||0;result.mirrorDepth=!!layer.mirrorDepth;result.depthMap.set(layer.depthMap||[]);result.recessMap.set(layer.recessMap||[]);result.vector=layer.vector;result.groupId=layer.groupId;return result});
+    var keepZoom=!d.fitMode;
+    d.layers=item.layers.map(function(layer){var result=makeLayer(layer.name,layer.data,layer.id);result.visible=layer.visible;result.opacity=layer.opacity;result.depth=layer.depth||0;result.mirrorDepth=!!layer.mirrorDepth;result.depthMap.set(layer.depthMap||[]);result.recessMap.set(layer.recessMap||[]);result.groupId=layer.groupId;return result});
     setActiveLayer(d,item.activeLayerId,item.layerSelection);d.animationOverride=TA.copy(item.animation);d.frame=item.frame;d.frameView=item.frameView;d.selection=item.selection;
     redraw();if(!keepZoom)setZoom(fitZoom(d),true);commit(d);
   }
@@ -377,26 +341,21 @@
       tintCanvas.getContext('2d').putImageData(MT.tintImage(ectx.getImageData(0,0,ec.width,ec.height),color),0,0);
     }
   }
-  function previewVector(d,layer,shape){
-    if(E.doc!==d||E.cur==='preview')return;
-    vectorDraft=layer?{layer:layer,shape:shape}:null;
-    vectorView.draw();
-  }
+
   function redraw(){
     var d=E.doc;d.data=composite(d);d.w=d.data.width;d.h=d.data.height;
     if(d.cv.width!==d.w||d.cv.height!==d.h){d.cv.width=d.w;d.cv.height=d.h}
     refreshEntry(d);var r=viewRect(d),resized=ec.width!==r.w||ec.height!==r.h;
     if(resized){ec.width=r.w;ec.height=r.h}
     d.ctx.putImageData(d.data,0,0);drawCanvas(d,d.data,r);d.version++;
-    vectorDraft=null;syncVectorView();
     drawOriginal(d);
     if(resized)setZoom(E.zoom);
   }
-  function undo(){picker.close(false);if(vectorTools.cancel())return;var d=E.doc;if(!d||!d.undo.length)return;if(drag)end();d.redo.push(checkpoint(d));restoreCheckpoint(d,d.undo.pop())}
-  function redo(){picker.close(false);if(vectorTools.cancel())return;var d=E.doc;if(!d||!d.redo.length)return;if(drag)end();d.undo.push(checkpoint(d));restoreCheckpoint(d,d.redo.pop())}
+  function undo(){picker.close(false);var d=E.doc;if(!d||!d.undo.length)return;if(drag)end();d.redo.push(checkpoint(d));restoreCheckpoint(d,d.undo.pop())}
+  function redo(){picker.close(false);var d=E.doc;if(!d||!d.redo.length)return;if(drag)end();d.undo.push(checkpoint(d));restoreCheckpoint(d,d.redo.pop())}
   async function transform(kind){
     var d=E.doc;if(!d)return;
-    picker.close(false);vectorTools.cancel();
+    picker.close(false);
     var token=activeToken;
     if(kind==='reset'){
       var size=docSize(d.source),original=clone(await base(d.source,size.w,size.h));
@@ -404,16 +363,13 @@
       pushUndo(d);d.layers=[makeLayer('Base',original,'base')];setActiveLayer(d,'base');d.selection=null;d.animationOverride=undefined;d.frame=0;d.frameView=false;redraw();setZoom(fitZoom(d),true);commit(d);return;
     }
     try{
-      var vectorLayers=d.layers.filter(function(layer){return layer.vector});
-      if(d.layout&&vectorLayers.length){CB.toast('Rasterize the vector shapes before transforming animation frames.');return}
       var width=d.w,height=d.h;
       var result=TA.transformAnimation(d,kind),layerResults=d.layers.map(function(layer){return TA.transformAnimation(Object.assign({},d,{data:layer.data}),kind).data});
       pushUndo(d);
-      if(!d.layout&&MT.reliefSize(d.data))d.layers.forEach(function(layer){
+      if(supportsLayerDepth(d))d.layers.forEach(function(layer){
         layer.depthMap=TA.transformDepthMap(layer.depthMap,kind);
         layer.recessMap=TA.transformDepthMap(layer.recessMap,kind);
       });
-      vectorLayers.forEach(function(layer){layer.vector=Vectors.transform(layer.vector,kind,width,height)});
       applyAnimationChange(d,result,layerResults);
     }catch(error){CB.toast(error.message)}
   }
@@ -429,20 +385,19 @@
   }
   function changeAnimation(action,value){
     var d=E.doc;if(!d||E.p.type==='skin'||E.cur==='preview')return;if(drag)end();
-    vectorTools.cancel();
+
     try{
       if(action==='toggle'&&!TA.supported(d.e))return;
-      if(action==='toggle'&&!d.layout&&d.layers.some(function(layer){
-        return layer.depth>0||layer.depthMap.some(Boolean)||layer.recessMap.some(Boolean);
-      })){
-        CB.toast('Remove 3D depth before creating an animation. Turn animation off to restore the saved depth.');
-        return;
-      }
-      if(['toggle','add','paste','remove'].includes(action)){
-        if(d.layers.some(function(layer){return layer.vector})){CB.toast('Rasterize the vector shapes before adding, removing, or resizing animation frames.');return}
-        if(d.layers.length>1){CB.toast('Merge the texture layers before changing its animation frames.');return}
-      }
-      var result=TA.change(d,action,value);if(!result){animationControls.refresh();return}pushUndo(d);applyAnimationChange(d,result,result.data?[result.data]:null)
+      var result=TA.change(d,action,value);if(!result){animationControls.refresh();return}
+      var layerResults=result.data?d.layers.map(function(layer){
+        var input=value;
+        if(action==='paste'){
+          var saved=value.layers&&value.layers.find(function(item){return item.id===layer.id});
+          input={data:saved?saved.data:layer.id===d.activeLayerId?value.data:new ImageData(d.layout.w,d.layout.h),time:value.time};
+        }
+        return TA.change(Object.assign({},d,{data:layer.data}),action,input).data;
+      }):null;
+      pushUndo(d);applyAnimationChange(d,result,layerResults)
     }
     catch(error){CB.toast(error.message);animationControls.refresh()}
   }
@@ -452,6 +407,7 @@
     if(action==='copy'||action==='cut') {
       if(action==='cut'&&d.layout.steps.length<=1){CB.toast('Keep at least one animation frame.');return}
       frameClipboard=TA.copyFrame(d);
+      frameClipboard.layers=d.layers.map(function(layer){return {id:layer.id,data:TA.copyFrame(Object.assign({},d,{data:layer.data})).data}});
       CB.toast('Frame copied, including its duration. Paste to insert a new frame.');
       if(action==='cut')changeAnimation('remove');
     } else if(action==='paste') {
@@ -465,7 +421,7 @@
   }
   function selectAnimation(frame,frameView){
     var d=E.doc;if(!d||!d.layout)return;if(drag)end();
-    picker.close(false);vectorTools.cancel();
+    picker.close(false);
     d.selection=null;var changedView=d.frameView!==frameView;if(frame!=null)d.frame=Math.max(0,Math.min(d.layout.steps.length-1,frame));d.frameView=frameView;
     redraw();if(changedView)setZoom(fitZoom(d),true);else setZoom(E.zoom);sync();persist();
   }
@@ -486,7 +442,7 @@
     p.thumbTexture=d.id;
     if(changed)CB.recordTextureEdit(p,d.id);
     var saved=CB.save();sync(refreshLayers);renderTabs();renderLeft();
-    if(isVectorMode())ovl();
+
     if(E.cur==='preview')buildPreview();
     return saved;
   }
@@ -518,7 +474,6 @@
   ec.addEventListener('pointerdown',function(e){
     if(!E.doc||e.button>0||E.hand)return;
     ec.focus({preventScroll:true});
-    if(isVectorMode()){vectorTools.press(e);return}
     var d=E.doc,c=cellAt(e),t=e.altKey?'pick':E.tool;
     if(t!=='pick'&&t!=='select'&&!canPaintPixels(d))return;
     if(t==='glow'&&!E.alpha)return;
@@ -541,7 +496,6 @@
   ec.addEventListener('pointermove',function(e){
     if(!E.doc)return;
     var c=cellAt(e);hover=c;hud(c);
-    if(isVectorMode()&&!drag){if(!E.hand)vectorTools.move(e);return}
     if(drag){
       var d=E.doc;
       if(drag.t==='pick')pickAt(c);
@@ -552,10 +506,10 @@
     ovl();
   });
   function end(){if(!drag)return;var finished=drag,t=finished.t;drag=null;if(t==='pick'||t==='select')return;pushRecent();commit(E.doc)}
-  ec.addEventListener('pointerup',function(e){vectorTools.release(e);end()});
-  ec.addEventListener('pointercancel',function(e){vectorTools.cancelPointer(e);end()});
-  ec.addEventListener('lostpointercapture',function(e){vectorTools.cancelPointer(e)});
-  ec.addEventListener('pointerleave',function(){vectorTools.leave();hover=null;ovl();hud(null)});
+  ec.addEventListener('pointerup',function(e){end()});
+  ec.addEventListener('pointercancel',function(e){end()});
+  ec.addEventListener('lostpointercapture',function(e){});
+  ec.addEventListener('pointerleave',function(){hover=null;ovl();hud(null)});
   var area=$('#edArea');
   area.addEventListener('pointerdown',function(e){
     if(!E.doc||!(E.hand&&e.button===0||e.button===1)||e.target===compareSplit||e.target.closest('button'))return;
@@ -564,7 +518,7 @@
     var d=E.doc;panning={id:e.pointerId,x:e.clientX,y:e.clientY,panX:d.panX||0,panY:d.panY||0};
     area.setPointerCapture(e.pointerId);area.classList.add('is-panning');
   },true);
-  area.addEventListener('pointermove',function(e){if(panning&&panning.id===e.pointerId){var d=E.doc;d.panX=panning.panX+e.clientX-panning.x;d.panY=panning.panY+e.clientY-panning.y;wrap.style.transform='translate3d('+d.panX+'px,'+d.panY+'px,0)';syncVectorView()}});
+  area.addEventListener('pointermove',function(e){if(panning&&panning.id===e.pointerId){var d=E.doc;d.panX=panning.panX+e.clientX-panning.x;d.panY=panning.panY+e.clientY-panning.y;wrap.style.transform='translate3d('+d.panX+'px,'+d.panY+'px,0)';}});
   function endPan(){if(!panning)return;var id=panning.id;panning=null;area.classList.remove('is-panning');if(area.hasPointerCapture(id))area.releasePointerCapture(id);}
   area.addEventListener('pointerup',endPan);area.addEventListener('pointercancel',endPan);area.addEventListener('lostpointercapture',endPan);window.addEventListener('blur',endPan);
   area.addEventListener('wheel',function(e){
@@ -580,14 +534,13 @@
   var UV=[['Head',0,0,32,16],['Body',16,16,24,16],['R leg',0,16,16,16],['R arm',40,16,16,16],['L leg',16,48,16,16],['L arm',32,48,16,16]],FR=[[8,8,8,8],[20,20,8,12],[44,20,4,12],[4,20,4,12],[20,52,4,12],[36,52,4,12]];
   function ovl(){
     var d=E.doc;octx.clearRect(0,0,eo.width,eo.height);if(!d)return;var z=E.zoom,r=viewRect(d);
-    if(d.selection&&!isVectorMode()){var s=d.selection;octx.lineWidth=2;octx.strokeStyle='#172610';octx.strokeRect((s.x-r.x)*z+1,(s.y-r.y)*z+1,s.w*z-2,s.h*z-2);octx.setLineDash([5,4]);octx.strokeStyle='#fff';octx.strokeRect((s.x-r.x)*z+1,(s.y-r.y)*z+1,s.w*z-2,s.h*z-2);octx.setLineDash([])}
+    if(d.selection){var s=d.selection;octx.lineWidth=2;octx.strokeStyle='#172610';octx.strokeRect((s.x-r.x)*z+1,(s.y-r.y)*z+1,s.w*z-2,s.h*z-2);octx.setLineDash([5,4]);octx.strokeStyle='#fff';octx.strokeRect((s.x-r.x)*z+1,(s.y-r.y)*z+1,s.w*z-2,s.h*z-2);octx.setLineDash([])}
     if(E.p.type==='skin'&&E.uv){
       octx.lineWidth=2;octx.strokeStyle='rgba(79,138,28,.95)';octx.fillStyle='rgba(20,30,10,.85)';octx.font='700 12px sans-serif';
       UV.forEach(function(u){octx.strokeRect(u[1]*z+1,u[2]*z+1,u[3]*z-2,u[4]*z-2);octx.fillText(u[0],u[1]*z+6,u[2]*z+16)});
       octx.setLineDash([5,4]);octx.strokeStyle='rgba(255,255,255,.95)';
       FR.forEach(function(f){octx.strokeRect(f[0]*z+1,f[1]*z+1,f[2]*z-2,f[3]*z-2)});octx.setLineDash([]);
     }
-    if(isVectorMode()){vectorTools.draw(octx,r,z);vectorView.queue();return}
     if(hover&&E.tool!=='fill'&&hover[0]>=r.x&&hover[1]>=r.y&&hover[0]<r.x+r.w&&hover[1]<r.y+r.h){
       if(E.tool==='glow'){
         octx.beginPath();
@@ -603,7 +556,7 @@
   function fitZoom(d){var a=$('#edArea'),r=viewRect(d),style=getComputedStyle(a),x=parseFloat(style.paddingLeft)+parseFloat(style.paddingRight),y=parseFloat(style.paddingTop)+parseFloat(style.paddingBottom),z=Math.min((a.clientWidth-x)/r.w,(a.clientHeight-y)/r.h,48);return Math.max(.125,z>=1?Math.floor(z):Math.floor(z*8)/8)}
   function fitViewport(){if(E.doc&&E.doc.fitMode&&!E.loading&&E.cur!=='preview'&&!ed.classList.contains('resizing'))setZoom(fitZoom(E.doc));}
   var fitFrame=0;
-  if(window.ResizeObserver)new ResizeObserver(function(){if(!fitFrame)fitFrame=requestAnimationFrame(function(){fitFrame=0;fitViewport();syncVectorView()})}).observe(area);
+  if(window.ResizeObserver)new ResizeObserver(function(){if(!fitFrame)fitFrame=requestAnimationFrame(function(){fitFrame=0;fitViewport();})}).observe(area);
   function setZoom(z,fitMode){
     var d=E.doc;if(!d)return;z=Math.max(.125,Math.min(48,Math.round(z*8)/8));E.zoom=z;d.zoom=z;
     if(fitMode!==undefined)d.fitMode=fitMode;
@@ -614,7 +567,7 @@
     $('#edZoom').value=z;$('#canvasZoomValue').textContent=Math.round(z*100)+'%';
     $('#canvasZoomOut').disabled=z<=.125;$('#canvasZoomIn').disabled=z>=48;
     if(comparison)updateComparisonSplit();
-    syncVectorView();hud(null);ovl();
+    hud(null);ovl();
   }
 
   /* ---------- left list ---------- */
@@ -670,23 +623,16 @@
   var textureTabs=$('#textureTabs'),previewTab=$('#previewTab');
   var panelTabs=$('#editorPanelTabs'),panelButtons=$$('button',panelTabs);
   var rightSidebar=$('#edRight'),compactEditor=matchMedia('(max-width: 900px)'),drawingPanel='edit';
-  function isVectorMode(){return drawingPanel==='vector'&&E.cur!=='preview'&&supportsVector(E.doc)}
-  function syncVectorView(){
-    if(E.doc&&E.cur!=='preview'&&(isVectorMode()||VectorView.hasShapes(E.doc)))vectorView.queue();
-    else vectorView.hide();
-  }
-  function canvasGridSetting(){return isVectorMode()||E.doc&&VectorView.hasShapes(E.doc,viewRect(E.doc))?'vectorGrid':'grid'}
+
+
+  function canvasGridSetting(){return 'grid'}
+
   function updateCanvasGrid(){
     var enabled=E[canvasGridSetting()];
     wrap.classList.toggle('nogrid',!enabled||E.zoom<6);
     $('#canvasGrid').setAttribute('aria-pressed',String(enabled));
   }
-  function focusVectorCanvas(){
-    releaseSpaceHand();endPan();E.hand=false;
-    closeComparison();
-    if(compactEditor.matches)setSidebar(null);
-    sync(false);ovl();ec.focus({preventScroll:true});
-  }
+
   function syncSidebarAccess(){
     var open=ed.classList.contains('r-open'),inert=compactEditor.matches&&!open;
     $('#edR').setAttribute('aria-expanded',String(open));
@@ -707,32 +653,23 @@
     panelButtons.forEach(function(tab){tab.tabIndex=tab===button?0:-1});
   }
   function renderEditorPanel(){
-    var available=supportsVector(E.doc),vectorTab=$('#vectorTab'),focused=document.activeElement;
-    vectorTab.hidden=!available;
-    var selected=E.cur==='preview'?'layers':drawingPanel==='vector'&&!available?'edit':drawingPanel;
+    var selected=E.cur==='preview'?'layers':drawingPanel;
     var previous=$('[aria-selected="true"]',panelTabs),button=$('[data-panel="'+selected+'"]',panelTabs);
-    if(panelTabs.dataset.active===selected){
-      if(!available&&vectorTab.tabIndex===0){
-        editorTabStop(button);
-        if(focused===vectorTab&&!rightSidebar.inert)button.focus({preventScroll:true});
-      }
-      return;
-    }
-    var previousPanel=document.getElementById(previous.getAttribute('aria-controls'));
-    var restoreFocus=previousPanel.contains(focused)||focused===vectorTab&&!available;
+    if(panelTabs.dataset.active===selected)return;
+    var restoreFocus=document.getElementById(previous.getAttribute('aria-controls')).contains(document.activeElement);
     if(panelTabs.dataset.active==='animation')animationControls.suspend();
     panelTabs.dataset.active=selected;
     panelButtons.forEach(function(tab){
-      var active=tab===button;
-      tab.setAttribute('aria-selected',String(active));
+      var active=tab===button;tab.setAttribute('aria-selected',String(active));
       document.getElementById(tab.getAttribute('aria-controls')).hidden=!active;
     });
     editorTabStop(button);
     if(restoreFocus&&!rightSidebar.inert)button.focus({preventScroll:true});
   }
+
   function selectEditorPanel(panel){
-    if(panelTabs.dataset.active===panel||panel==='vector'&&!supportsVector(E.doc))return;
-    picker.close(false);vectorTools.cancel();if(drag)end();
+    if(panelTabs.dataset.active===panel)return;
+    picker.close(false);if(drag)end();
     drawingPanel=panel;
     if(E.cur==='preview'){activate(E.last||E.open[0]||null);return}
     sync();ovl();
@@ -795,7 +732,7 @@
   function rememberAnimationView(d){if(!d)return;E.p.animationView=E.p.animationView||{};E.p.animationView[d.id]={frame:d.frame,frames:d.frameView}}
   function persist(){rememberAnimationView(E.doc);E.p.open=E.open.slice();E.p.cur=E.cur;E.p.last=E.last;E.p.folder=E.cat;CB.save()}
   async function activate(id){
-    picker.close(false);vectorTools.cancel();vectorTools.anchor=null;vectorDraft=null;
+    picker.close(false);
     if(id&&id!=='preview'){var e=entry(id);if(!e)return;id=e.id}
     closeComparison();
     if(E.faceModel&&id&&id!=='preview'&&!Object.values(E.faceModel.faces).some(function(f){return f.id===id||f.overlay===id}))E.faceModel=null;
@@ -995,7 +932,6 @@
   }
   function renderLayers(){
     var root=$('#textureLayers'),d=E.doc,selected=layerSelection(d),joinButton=$('#layerJoin');
-    $('#layerRasterize').hidden=!d||supportsVector(d)||!activeLayer(d).vector;
     joinButton.disabled=selected.size<2;
     if(!d){root.innerHTML='';$('#layerAdd').disabled=$('#layerDuplicate').disabled=$('#layerMerge').disabled=true;return}
     var chosen=d.layers.filter(layer=>selected.has(layer.id));
@@ -1047,14 +983,9 @@
     var saved=E.p.textureLayers?.[d.id];
     if(saved){saved.activeLayerId=id;CB.save()}
   }
-  function selectVector(id,toggle){
-    var d=E.doc;if(!d)return;
-    if(id===null)d.layerSelection=new Set();
-    else selectLayer(d,id,toggle);
-    sync(false);ovl();
-  }
+
   function keepsLayerIdentity(layer){
-    return !layer.visible||layer.vector||layer.depth>0||layer.depthMap.some(Boolean)||layer.recessMap.some(Boolean);
+    return !layer.visible||layer.depth>0||layer.depthMap.some(Boolean)||layer.recessMap.some(Boolean);
   }
   function pruneLayerGroups(d){
     var counts=new Map();
@@ -1087,11 +1018,11 @@
     if(d.expandedLayerGroups.has(id))d.expandedLayerGroups.delete(id);
     else d.expandedLayerGroups.add(id);
     sync();
-    $('[data-layer-group="'+id+'"]',E.cur==='preview'||drawingPanel==='layers'?$('#edLayers'):$('#edVector'))?.focus({preventScroll:true});
+    $('[data-layer-group="'+id+'"]',E.cur==='preview'||drawingPanel==='layers'?$('#edLayers'):$('#edLayers'))?.focus({preventScroll:true});
   }
   function mergeLayers(d,layers){
     if(layers.length<2)return;
-    if(layers.some(keepsLayerIdentity)){CB.toast('Use Join selected to keep editable shapes and 3D depth.');return}
+    if(layers.some(keepsLayerIdentity)){CB.toast('Use Join selected to keep layer settings and 3D depth.');return}
     pushUndo(d,true);
     var merged=makeLayer('Merged',composite(d,layers)),members=new Set(layers),top=layers.at(-1);
     d.layers=d.layers.flatMap(layer=>layer===top?[merged]:members.has(layer)?[]:[layer]);
@@ -1099,37 +1030,19 @@
     setActiveLayer(d,merged.id);
     finishLayerChange(d);
   }
-  function addVector(d,name,shape){
-    if(d!==E.doc||!Vectors.valid(shape,d.w,d.h))return false;
-    if(d.layers.length>=24){CB.toast('A texture can have up to 24 layers.');return false}
-    pushUndo(d,true);
-    var layer=makeLayer(name,new ImageData(d.w,d.h));
-    layer.vector=shape;rasterizeVector(layer);
-    d.layers.push(layer);setActiveLayer(d,layer.id);d.selection=null;
-    finishLayerChange(d);
-    return true;
-  }
-  function updateVector(d,layer,shape){
-    if(d!==E.doc||!d.layers.includes(layer)||!Vectors.valid(shape,d.w,d.h))return;
-    pushUndo(d,true);
-    layer.vector=shape;rasterizeVector(layer);finishLayerChange(d);
-  }
-  function vectorLayerAction(action,layer){
-    picker.close(false);vectorTools.cancel();
-    if(action!=='rasterize'){changeLayer(action,layer.id);return}
-    var d=E.doc;
-    pushUndo(d,true);delete layer.vector;finishLayerChange(d);
-  }
+
+
+
   function changeLayer(action,id,toggle=false){
     var d=E.doc;if(!d)return;
-    vectorTools.cancel();
+
     var index=d.layers.findIndex(function(layer){return layer.id===id}),layer=index<0?null:d.layers[index];
     if(action==='select'&&layer){selectLayer(d,id,toggle);sync();$('[data-layer-select="'+id+'"]')?.focus({preventScroll:true});return}
     if(action==='add'||action==='duplicate'){
       if(d.layers.length>=24){CB.toast('A texture can have up to 24 layers.');return}
       pushUndo(d);var source=action==='duplicate'?layer:null;
       var created=makeLayer(source?source.name.slice(0,35)+' copy':'Layer '+(d.layers.length+1),source?clone(source.data):new ImageData(d.w,d.h));
-      if(source){created.visible=source.visible;created.opacity=source.opacity;created.depth=source.depth||0;created.mirrorDepth=!!source.mirrorDepth;created.depthMap.set(source.depthMap);created.recessMap.set(source.recessMap);created.vector=TA.copy(source.vector)}else if(supportsLayerDepth(d))created.depth=1;
+      if(source){created.visible=source.visible;created.opacity=source.opacity;created.depth=source.depth||0;created.mirrorDepth=!!source.mirrorDepth;created.depthMap.set(source.depthMap);created.recessMap.set(source.recessMap);}else if(supportsLayerDepth(d))created.depth=1;
       d.layers.splice(Math.max(0,index)+1,0,created);setActiveLayer(d,created.id);finishLayerChange(d);return;
     }
     if(action==='merge'){mergeLayers(d,d.layers.filter(layer=>layer.visible));return}
@@ -1158,22 +1071,17 @@
     }
   }
   function renderCanvasGuidance(){
-    var vector=isVectorMode();
     var help=!compareView.hidden?['Compare','Drag the divider to reveal each version.']:
-      E.hand?['Hand','Zoom in, then drag to move around. Click Hand again to return to your tool.']:
-      vector?vectorTools.hint():TOOL_HELP[E.tool];
-    if(vector)area.dataset.vectorMode=vectorTools.tool;
-    else{delete area.dataset.vectorMode;delete area.dataset.vectorHit}
-    $('#canvasToolName').textContent=help[0];
-    $('#canvasToolHint').textContent=help[1];
-    var guide=$('#toolGuide');
-    if(guide)guide.textContent=help[1];
+      E.hand?['Hand','Zoom in, then drag to move around. Click Hand again to return to your tool.']:TOOL_HELP[E.tool];
+    $('#canvasToolName').textContent=help[0];$('#canvasToolHint').textContent=help[1];
+    var guide=$('#toolGuide');if(guide)guide.textContent=help[1];
   }
+
   function sync(refreshLayers){
-    if(!isVectorMode())textureColors();
+    textureColors();
     if(refreshLayers!==false)renderLayers();
     $('#brushCustom').value=E.size;
-    toolButtons.forEach(function(b){b.setAttribute('aria-pressed',!isVectorMode()&&b.dataset.t===E.tool)});
+    toolButtons.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.t===E.tool)});
     if(lastTool!==E.tool){var more=$('#morePaintTools');if(more)more.open=!!more.querySelector('[data-t="'+E.tool+'"]');lastTool=E.tool;}
     $$('.sg',$('#edSize')).forEach(function(b){b.setAttribute('aria-pressed',+b.dataset.v===E.size)});
     $('#edCat').value=E.cat.split('/')[0];
@@ -1184,17 +1092,16 @@
     if(d){$('#canvasTextureName').textContent=d.e.n||d.id.split('/').pop();$('#canvasDocumentMeta').textContent=d.layout?(d.frameView?'Editing frame '+(d.frame+1)+' of '+d.layout.steps.length:'Full animation sheet'):'';}
     renderCanvasGuidance();
     $('#canvasPan').setAttribute('aria-pressed',String(!!E.hand));area.classList.toggle('hand-mode',!!E.hand);
-    updateCanvasGrid();syncVectorView();
+    updateCanvasGrid();
     $('#tintRow').hidden=!d||!MT.tintColor(d.e);$('#tintToggle').setAttribute('aria-checked',String(!!d&&d.viewTint));
     $('#edUndo').style.opacity=$('#edUndo').disabled?.4:1;$('#edRedo').style.opacity=$('#edRedo').disabled?.4:1;
     $('#edAlpha').value=E.alpha;
-    renderEditorPanel();animationControls.refresh();vectorTools.refresh();
+    renderEditorPanel();animationControls.refresh();
   }
   function chooseRasterTool(tool){
     releaseSpaceHand();E.hand=false;E.tool=tool;
     if(tool!=='select'&&E.doc)E.doc.selection=null;
-    if(isVectorMode())selectEditorPanel('edit');
-    else{sync();ovl()}
+    sync();ovl();
   }
   ed.addEventListener('click',function(e){
     var t=e.target,b;
@@ -1216,11 +1123,6 @@
     if(t.closest('#layerJoin')){changeLayer('join');return}
     if(b=t.closest('[data-layer-group]')){groupAction(b.dataset.layerGroup,false);return}
     if(b=t.closest('[data-layer-ungroup]')){groupAction(b.dataset.layerUngroup,true);return}
-    if(t.closest('#layerRasterize')){
-      var layer=E.doc&&activeLayer(E.doc);
-      if(layer?.vector)vectorLayerAction('rasterize',layer);
-      return;
-    }
     if(b=t.closest('[data-layer-select]')){changeLayer('select',b.dataset.layerSelect,e.shiftKey);return}
     if(b=t.closest('[data-layer-visibility]')){changeLayer('visibility',b.dataset.layerVisibility);return}
     if(b=t.closest('[data-layer-up]')){changeLayer('up',b.dataset.layerUp);return}
@@ -1239,7 +1141,7 @@
     }
     if(t.closest('#edC')&&!t.closest('#canvasBar')&&(ed.classList.contains('l-open')||ed.classList.contains('r-open')))setSidebar(null);
     if(b=t.closest('#edTools .tb')){chooseRasterTool(b.dataset.t);return}
-    if(t.closest('#canvasPan')){vectorTools.cancel();E.hand=!E.hand;sync();ovl();return}
+    if(t.closest('#canvasPan')){E.hand=!E.hand;sync();ovl();return}
     if(t.closest('#canvasGrid')){var grid=canvasGridSetting();E[grid]=!E[grid];updateCanvasGrid();return}
     if(t.closest('#canvasZoomIn')){setZoom(E.zoom*1.25,false);return}
     if(t.closest('#canvasZoomOut')){setZoom(E.zoom/1.25,false);return}
@@ -1299,7 +1201,6 @@
   function releaseSpaceHand(){if(spaceHand===null)return;endPan();E.hand=spaceHand;spaceHand=null;sync();ovl();}
   document.addEventListener('keyup',function(e){if(e.code==='Space'||e.key===' ')releaseSpaceHand()});
   window.addEventListener('blur',releaseSpaceHand);
-  window.addEventListener('blur',function(){if(vectorTools.gesture)vectorTools.cancel()});
   document.addEventListener('paste',function(e){
     if(e.defaultPrevented||!ed.classList.contains('show')||document.querySelector('dialog[open]')||!picker.panel.hidden||e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return;
     var files=e.clipboardData&&Array.from(e.clipboardData.files);if(files&&files.length===1){e.preventDefault();importImage(files[0]);}
@@ -1320,7 +1221,6 @@
     if(mod&&!e.altKey&&k==='f'){e.preventDefault();$('#edQ').focus();$('#edQ').select();return}
     if(mod&&e.shiftKey&&!e.altKey&&k==='i'){e.preventDefault();if(!e.repeat)importImage();return}
     if(mod&&k==='e'&&(e.shiftKey||e.altKey)){e.preventDefault();if(!e.repeat){if(e.altKey)exportPNG();else window.ResourcePacks.exportProject(E.p)}return}
-    if(isVectorMode()&&E.doc&&!comparison&&vectorTools.keydown(e))return;
     if(mod&&E.doc&&E.doc.layout&&!e.altKey&&(k==='d'||e.shiftKey&&(k==='c'||k==='x'||k==='v'))){
       e.preventDefault();if(!e.repeat)frameAction({d:'duplicate',c:'copy',x:'cut',v:'paste'}[k]);return;
     }
@@ -1371,7 +1271,7 @@
       return;
     }
     if(k===' '&&e.shiftKey&&E.doc.layout){e.preventDefault();if(!e.repeat){openAnimationPanel();animationControls.playing?animationControls.stop():animationControls.play()}return}
-    if(k===' '&&!t.closest('button')){e.preventDefault();if(spaceHand===null){if(drag)end();vectorTools.cancel();spaceHand=E.hand;E.hand=true;sync();ovl()}return}
+    if(k===' '&&!t.closest('button')){e.preventDefault();if(spaceHand===null){if(drag)end();spaceHand=E.hand;E.hand=true;sync();ovl()}return}
     if(k==='f'&&e.shiftKey){
       e.preventDefault();
       if(!e.repeat){
@@ -1402,8 +1302,7 @@
     if(k==='0'){e.preventDefault();setZoom(1,false);return}
     if(k==='c'){
       e.preventDefault();
-      if(isVectorMode()){if(compactEditor.matches)setSidebar('right');vectorTools.openColor()}
-      else picker.open();
+      picker.open();
       return;
     }
     var tool=toolKeys.get(k);
@@ -1451,7 +1350,7 @@
   async function importImage(file){
     var d=E.doc,token=activeToken;if(!d||E.cur==='preview'||E.loading){CB.toast('Open a texture on the canvas first, then import your image.');return;}
     if(!canPaintPixels(d))return;
-    if(drag)end();picker.close(false);vectorTools.cancel();releaseSpaceHand();endPan();
+    if(drag)end();picker.close(false);releaseSpaceHand();endPan();
     var version=d.version,project=E.p,frame=d.layout?TA.frameRect(d.layout,d.frame):null;
     try{
       var shared=d.layout?d.layout.steps.filter(function(step){return step.index===d.layout.steps[Math.min(d.frame,d.layout.steps.length-1)].index;}).length:1;
@@ -1487,7 +1386,7 @@
   }
   async function open(p){
     await CB.ready;
-    picker.close(false);vectorTools.cancel();
+    picker.close(false);
     closeComparison();
     endPan();E.hand=false;
     lastTool=null;$$('#edRight details').forEach(function(details){details.open=false});
@@ -1496,7 +1395,7 @@
     if(packSession){packSession.release();packSession=null;}
     E.loading=true;E.doc=null;E.catalog=MT;$('#edQ').disabled=true;
     E.p=p;p.edits=p.edits||{};E.docs={};E.pending={};BC={};E.faceModel=null;E.open=[];E.cur=null;E.last=null;E.q='';E.page=0;E.tool='pencil';E.size=1;E.mx=E.my=false;E.alpha=100;E.grid=D.set.grid!==false;hover=null;
-    drawingPanel='edit';vectorTools.useTool('select');renderEditorPanel();animationControls.refresh();
+    drawingPanel='edit';renderEditorPanel();animationControls.refresh();
     textureTabs.replaceChildren();textureTabs.scrollLeft=0;previewTab.setAttribute('aria-selected','false');
     $('#edName').textContent=p.name;$('#edPath').textContent='';$('#edArea').style.display='none';$('#edPv').classList.remove('on');$('#edEdit').inert=true;
     $('#rowUV').hidden=p.type!=='skin';
@@ -1527,7 +1426,7 @@
     preview.reset();setColor((D.set.recent||[])[0]||'#7ac24a');setAlpha(100);refreshDetails();return activate(cur);
   }
   function close(){
-    picker.close(false);vectorTools.cancel();
+    picker.close(false);
     closeComparison();
     releaseSpaceHand();endPan();E.hand=false;
     if(drag)end();activeToken++;preview.stop();preview.setSky(null);ImageImporter.close();animationControls.suspend();
@@ -1535,7 +1434,7 @@
     setSidebar(null);ed.classList.remove('show');document.body.style.overflow='';
     $('#app>.main').inert=false;$('#app>.sb').inert=false;
     if(packSession){packSession.release();packSession=null;}
-    E.doc=null;E.p=null;E.loading=false;E.docs={};E.pending={};BC={};E.catalog=MT;drag=null;vectorDraft=null;vectorView.hide();CB.save();CB.renderAll();
+    E.doc=null;E.p=null;E.loading=false;E.docs={};E.pending={};BC={};E.catalog=MT;drag=null;CB.save();CB.renderAll();
   }
   function prepareExport(){picker.close(false);if(drag)end();CB.save()}
   window.Ed={open:open,close:close,refreshDetails:refreshDetails,readPNG:readPNG,importImage:importImage,replacePNG:importImage,exportPNG:exportPNG,selectionAction:selectionAction,toolShortcuts:toolShortcuts,refreshLayout:function(light){if(E.p&&!E.loading&&ed.classList.contains('show')){if(!light)renderLeft();if(E.cur==='preview')preview.transform();else fitViewport()}},prepareExport:prepareExport};

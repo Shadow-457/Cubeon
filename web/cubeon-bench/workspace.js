@@ -64,7 +64,7 @@
         ids.add(layer.id);
         var image=TextureCodec.decode(layer.pixels,p);
         if(image.width!==composite.width||image.height!==composite.height)throw new Error('The backup contains layers with mismatched dimensions.');
-        if(layer.vector!==undefined&&!window.BenchVectors.valid(layer.vector,image.width,image.height))throw new Error('The backup contains an invalid vector shape.');
+        delete layer.vector;
         if(layer.groupId!==undefined&&(typeof layer.groupId!=='string'||!/^l[a-z0-9]{1,32}$/.test(layer.groupId)))throw new Error('The backup contains an invalid layer group.');
       });
       if(typeof stack.activeLayerId!=='string'||!ids.has(stack.activeLayerId))throw new Error('The backup contains an invalid active layer.');

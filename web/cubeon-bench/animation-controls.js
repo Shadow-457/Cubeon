@@ -2,7 +2,6 @@
   'use strict';
   var TA = window.TextureAnimation, MT = window.MinecraftTextures;
   function Controls(options) {
-    this.texturePainter = new window.BenchVectorView.Painter();
     var self = this; this.options = options; this.doc = null; this.playing = false; this.raf = 0; this.signature = ''; this.version = -1; this.selected = -1;
     this.panel = document.getElementById('edAnimation');
     this.$ = function (id) { return document.getElementById(id); };
@@ -122,8 +121,7 @@
     var ctx = canvas.getContext('2d'), scale = Math.min(canvas.width / frame.w, canvas.height / frame.h);
     var w = frame.w * scale, h = frame.h * scale;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    var vector = this.texturePainter.frame(ctx, doc, frame, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
-    canvas.classList.toggle('vector-texture', vector);
+    TA.paintFrame(ctx, doc.cv, frame, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
   };
   Controls.prototype.refresh = function () {
     var doc = this.options.read(), previous = this.doc;
@@ -168,7 +166,7 @@
     this.$('animRemove').disabled = info.steps.length <= 1; this.$('animEarlier').disabled = doc.frame === 0; this.$('animLater').disabled = doc.frame === info.steps.length - 1;
     this.$('animView').querySelectorAll('[data-anim-view]').forEach(function (b) { b.setAttribute('aria-pressed', String((b.dataset.animView === 'frame') === doc.frameView)); });
     var preview = this.$('animPreview');
-    var previewSize = window.BenchVectorView.hasShapes(doc) ? Math.max(96, Math.ceil(80 * Math.min(3, window.devicePixelRatio || 1))) : 96;
+    var previewSize = 96;
     if (preview.width !== previewSize) { preview.width = preview.height = previewSize; this.previewKey = ''; }
     var dirty = this.version !== doc.version, self = this;
     this.$('animFrames').querySelectorAll('[data-frame]').forEach(function (button, i) {

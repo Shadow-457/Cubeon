@@ -336,8 +336,6 @@ svg.i{width:19px;height:19px}
 .ed .animation-remove {justify-content:flex-start;gap:8px;color:var(--muted)}
 .ed .animation-move-actions .animation-move {width:28px;height:28px;min-height:28px}
 .pv-texture {display:block;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
-.pv-face.vector-texture,.pv-texture.vector-texture,:is(.animation-preview,.anim-frame) canvas.vector-texture {image-rendering:auto}
-.pv-face.pv-vector-wall {pointer-events:none;backface-visibility:visible;filter:brightness(.79)}
 .animation-clipboard-actions {display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0 14px}
 .ed .animation-clipboard-actions .gb {padding:0 6px;font-size:10px;text-align:center}
 .animation-clipboard-actions .gb:last-child {grid-column:1/-1}
@@ -689,13 +687,7 @@ svg.i{width:19px;height:19px}
 }
 .canvas-meta :empty {display:none}
 .ed .canvas-bar .gb {font-size:12px}
-.edwrap #vectorView {position:absolute;z-index:1;pointer-events:none;image-rendering:auto}
-.vector-filters {position:absolute;pointer-events:none}
-.edwrap.has-vector-view #ec {opacity:0}
-.edwrap.has-vector-view #et {visibility:hidden}
-.edwrap.has-vector-view:has(#ec:focus-visible) {outline:2px solid var(--acc);outline-offset:2px}
 .edwrap.is-comparing :is(#ec,#et) {clip-path:inset(0 0 0 var(--comparison-split))}
-.edwrap.is-comparing #vectorView {clip-path:inset(0 0 0 max(0px,calc(var(--comparison-edge) - var(--vector-view-left))))}
 .edwrap.is-comparing:has(#et:not([hidden])) #ec,
 .edwrap.is-comparing #eo,.edwrap.is-comparing::after {visibility:hidden}
 .canvas-comparison {position:absolute;inset:0;z-index:4}
@@ -854,7 +846,6 @@ svg.i{width:19px;height:19px}
   flex:none;
   border-bottom:1px solid var(--line);
 }
-.editor-panel-tabs:has(#vectorTab:not([hidden])) {--editor-panel-count:4}
 .editor-panel-tabs::after {
   content:"";
   position:absolute;
@@ -869,7 +860,6 @@ svg.i{width:19px;height:19px}
 }
 .editor-panel-tabs[data-active=animation] {--panel-underline:100%}
 .editor-panel-tabs[data-active=layers] {--panel-underline:200%}
-.editor-panel-tabs[data-active=vector] {--panel-underline:300%}
 .editor-panel-tabs button {
   min-height:44px;
   padding:0 var(--space-1);
@@ -895,39 +885,8 @@ svg.i{width:19px;height:19px}
   overscroll-behavior-y:contain;
   scrollbar-gutter:stable;
 }
-:is(#edEdit,#edLayers,#edVector)[inert] {opacity:.45}
+:is(#edEdit,#edLayers)[inert] {opacity:.45}
 .tool-panel-message {font-size:12px;line-height:1.6;color:var(--muted)}
-.vector-toolbar {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-1)}
-.vector-primary-tools {grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:var(--space-1)}
-.ed .vector-toolbar .sg {display:flex;align-items:center;justify-content:center;gap:var(--space-1);min-width:0;height:40px;padding:0}
-.vector-primary-tools .sg span {font-size:10px}
-.vector-toolbar .i,.vector-actions .i {width:16px;height:16px}
-.vector-appearance,.vector-objects {display:grid;gap:var(--space-1)}
-.vector-property {display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:36px;font-size:12px}
-.vector-property label,.vector-width {display:flex;align-items:center;gap:var(--space-2)}
-.vector-property input[type=checkbox] {margin:0;accent-color:var(--acc)}
-.vector-width {color:var(--muted)}
-.ed .vector-width input {width:6ch;height:var(--control-height);padding:0 var(--space-1);text-align:right;font-size:12px;appearance:textfield}
-.vector-width input::-webkit-inner-spin-button {appearance:none;margin:0}
-.ed .vector-color,.ed .vector-object {
-  display:flex;align-items:center;gap:var(--space-2);min-height:var(--control-height);
-  padding:var(--space-1) var(--space-2);background:var(--btn);color:var(--ink);
-  border:1px solid var(--line);font:inherit;font-size:11px;cursor:pointer;
-}
-.ed .vector-color {width:100px;height:auto;font-variant-numeric:tabular-nums}
-.ed .vector-object {width:100%;text-align:left;overflow-wrap:anywhere}
-.ed :is(.vector-color,.vector-object):hover {background:var(--control-hover)}
-.ed .vector-object[aria-pressed=true] {background:var(--side);border-color:var(--control-border);box-shadow:inset 2px 0 var(--acc)}
-.vector-color:disabled,.vector-hidden {opacity:.5}
-.vector-swatch {width:18px;height:18px;flex:none;border:1px solid var(--line);background:transparent}
-.vector-swatch.is-empty {background-image:linear-gradient(135deg,transparent 46%,var(--muted) 48% 52%,transparent 54%)}
-.vector-actions {display:flex;flex-wrap:wrap;gap:var(--space-1);margin-top:var(--space-2)}
-.ed .vector-actions .gb {display:grid;place-items:center;min-width:var(--control-height);padding:0 var(--space-2)}
-.vector-anchor-editor {margin-top:var(--space-3);padding-top:var(--space-3);border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
-.edarea:is([data-vector-mode=select],[data-vector-mode=nodes]) #ec {cursor:default}
-.edarea[data-vector-hit=shape] #ec {cursor:move}
-.edarea[data-vector-hit=handle] #ec {cursor:crosshair}
-.edarea[data-vector-hit=close] #ec {cursor:alias}
 .ed .panel-action {
   display:flex;
   align-items:center;
