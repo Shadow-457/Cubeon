@@ -194,26 +194,32 @@ class TabEntryQueue:
 
     def __init__(self, page, prepare):
         self.page, self.prepare = page, prepare
-        self.deferred = thread_safe_ui.has_ui_loop(page)
         self._lock = threading.Lock()
         self._generation = 0
         self._pending = None
         self._running = False
+
+    @property
+    def deferred(self):
+        # The page loop can close after construction in headless drivers and
+        # during shutdown. Do not retain a stale startup-time loop decision.
+        return thread_safe_ui.has_ui_loop(self.page)
 
     def is_current(self, generation):
         with self._lock:
             return generation == self._generation
 
     def request(self, key):
+        deferred = self.deferred
         with self._lock:
             self._generation += 1
             generation = self._generation
-            if self.deferred:
+            if deferred:
                 self._pending = key, generation
                 if self._running:
                     return
                 self._running = True
-        if not self.deferred:
+        if not deferred:
             self.prepare(key, generation)
             return
         try:
