@@ -922,7 +922,7 @@ def skin_mod_installed(mc_version: str | None, loader: str | None) -> bool:
 
 def render_local_skin_preview(filename: str, out_path: str, scale: int = 8,
                               src_path: str | None = None,
-                              view: str = "front") -> str:
+                              view: str = "front", *, model: str | None = None) -> str:
     """Composites a Minecraft-style full body preview from the uploaded skin.
 
     Front view, built from the real pixels: head, torso, arms, and legs at
@@ -947,10 +947,9 @@ def render_local_skin_preview(filename: str, out_path: str, scale: int = 8,
         legacy = sheet.size == (64, 32)
         # Preview workers read the saved choice without migrating/writing
         # metadata; a thumbnail must not race a user changing the arm model.
-        model = "auto"
-        if src_path is None:
-            model = next((s.get("model", "auto") for s in list_custom_skins()
-                          if s.get("filename") == filename), "auto")
+        if model is None and src_path is None:
+            model = next((s.get("model") for s in list_custom_skins()
+                          if s.get("filename") == filename), None)
         slim = (not legacy) and (model == "slim" or
                                  (model != "classic" and _detect_slim_model(sheet)))
         arm_w = 3 if slim else 4
@@ -1073,7 +1072,7 @@ def get_skin_face_url(username: str) -> str:
 
 
 def get_discord_face_url(username: str) -> str | None:
-    """Return a public face URL for Discord RPC, preferring the immutable texture hash."""
+    """Return the immutable face URL once publication has been confirmed."""
     clean = (username or "").strip()
     if not clean:
         return None
@@ -1083,4 +1082,4 @@ def get_discord_face_url(username: str) -> str | None:
             and str(state.get("username", "")).lower() == clean.lower()
             and isinstance(face, str) and re.fullmatch(r"[a-f0-9]{64}", face)):
         return csl.CUBEON_API_BASE + "/textures/" + face
-    return get_skin_face_url(clean)
+    return None

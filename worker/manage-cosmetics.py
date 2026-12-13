@@ -79,7 +79,7 @@ def prepare_cape(path, item_id, name, description):
     if not mime:
         raise ValueError("Publish a PNG or animated GIF cape.")
     # Same validation, normalized layout and animation bounds as launcher import.
-    frames, _, _ = capes._decode_cape(str(path))
+    frames, _, _, _ = capes._decode_cape(str(path))
     sheet = frames[0]
     scale = sheet.width // 64
     preview = sheet.crop((scale, scale, 11 * scale, 17 * scale)).resize(
@@ -161,6 +161,8 @@ def prepare_model(path, kind):
     if not isinstance(item, dict):
         raise ValueError(f"{path.name} needs model geometry or a valid based_on id.")
     item.update(id=item_id, name=name.strip(), blurb=description)
+    if kind == "pet":
+        item = cosmetic_packages.normalize_pet_attachment(item)
     textures = {}
     for model, key in ((item, "texture"), (item.get("flat"), "flat_texture")):
         if not model:

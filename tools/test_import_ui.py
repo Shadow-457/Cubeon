@@ -23,7 +23,7 @@ class SettingsImport(unittest.TestCase):
             cls.driver = app_driver.build_headless()
             cls.driver.open_tab("settings")
         switch = inspect.getclosurevars(cls.driver.tabs()["settings"].on_click).nonlocals["switch_tab"]
-        cls.settings = inspect.getclosurevars(switch).nonlocals["tabs"]["settings"]
+        cls.settings = inspect.getclosurevars(switch).nonlocals["tabs"]["settings"].content
         cls.settings.select_section("import")
         cls.pane = next(c for c in walk(cls.settings) if getattr(c, "data", "") == "settings-pane-import")
         cls.view = next(c for c in walk(cls.pane) if getattr(c, "data", "") == "fastclient-import-section")

@@ -1,6 +1,7 @@
 """Offline camera, per-pixel occlusion, and preview frame lifecycle checks."""
 import inspect
 import copy
+import math
 import os
 import sys
 from unittest.mock import patch
@@ -251,6 +252,15 @@ difference = ImageChops.difference(frames[0].convert("RGB"), cape_front.convert(
 masked_difference = ImageChops.multiply(difference, frames[0].getchannel("A").convert("RGB"))
 check("the cape cannot paint through the opaque front of the character", masked_difference.getbbox() is None)
 check("the cape is visible on the character's back", cape_model.render(180, 0).getpixel((160, 220)) != frames[3].getpixel((160, 220)))
+
+idle_frames = [{face.index: face.points for face in cape_model.project(145, 10, idle_phase=phase, cape_pitch=14)}
+               for phase in (0, math.pi / 2)]
+changed_joints = {cape_model.faces[index].joint for index in idle_frames[0].keys() & idle_frames[1].keys()
+                  if idle_frames[0][index] != idle_frames[1][index]}
+check("idle moves each shoulder and the cape while the rest of the player stays planted",
+      changed_joints == {"left_arm", "right_arm", "cape"})
+check("the cape swatch reuses the equipped model's rear texture", cape_model.cape_art in
+      [face.texture for face in cape_model.faces if face.joint == "cape" and face.normal[2] == -1])
 
 def correct_orbit_occlusion(yaw, pitch):
     # The native UI displays a single raster frame. Verify its actual depth

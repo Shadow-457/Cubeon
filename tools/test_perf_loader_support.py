@@ -64,7 +64,7 @@ class LoaderBoost(unittest.TestCase):
             with self.subTest(loader=loader):
                 self.calls.clear(); self.downloads.clear()
                 result = self.install(loader)
-                expected = ['embeddium', 'canary', *perf.PERF_MOD_SLUGS[2:]] if loader == 'forge' else list(perf.PERF_MOD_SLUGS)
+                expected = ['embeddium', 'canary', *[s for s in perf.PERF_MOD_SLUGS[2:] if s not in perf._SODIUM_COMPANIONS]] if loader == 'forge' else list(perf.PERF_MOD_SLUGS)
                 self.assertEqual(result['installed'], expected)
                 self.assertEqual(result['failed'], [])
                 self.assertTrue(all(call[1]['loader'] == ('fabric' if loader == 'quilt' else loader) for call in self.calls))
@@ -90,14 +90,15 @@ class LoaderBoost(unittest.TestCase):
         self.calls.clear()
         result = perf.ensure_installed('1.20.1', 'fabric', version_id='fabric',
                                       repair_dependencies=False, optional_mods=['ebe', 'untrusted-project'])
-        self.assertEqual(result['installed'], ['ebe'])
-        self.assertEqual([slug for slug, _ in self.calls], ['ebe'])
+        self.assertEqual(result['installed'], [])
+        self.assertIn('obe', result['kept'])
+        self.assertEqual(self.calls, [])
         self.assertEqual(perf.prune_retired_perf_mods('1.20.1', 'fabric', 'fabric'), [])
         self.assertIn('badoptimizations', perf._present('1.20.1', 'fabric', 'fabric'))
 
     def test_vulkanmod_provisioning_across_client_versions(self):
         brackets = json.loads(Path(__file__).resolve().parents[1].joinpath('mod/brackets.json').read_text())['brackets']
-        excluded = {'sodium', 'immediatelyfast', 'exordium'}
+        excluded = {'sodium', 'immediatelyfast', 'exordium', 'sodium-extra', 'cull-fewer-leaves'}
         for bracket in brackets:
             version = bracket['key']
             with self.subTest(version=version):
@@ -117,7 +118,7 @@ class LoaderBoost(unittest.TestCase):
         self.jar(profile, 'VulkanMod-like-filename.jar', 'differentmod', 'fabric')
         report = perf.ensure_installed('1.21.11', 'fabric', version_id='vulkan-disabled',
             optional_mods=['exordium'], repair_dependencies=False)
-        self.assertTrue(excluded.issubset(report['installed']))
+        self.assertTrue({'sodium', 'immediatelyfast', 'exordium', 'sodium-extra', 'cull-fewer-leaves'}.issubset(report['installed']))
 
     def test_optional_removals_and_disabled_jars_are_never_undone(self):
         profile = Path(mods.get_profile_dir('1.20.1', 'fabric', 'fabric'))
@@ -129,6 +130,61 @@ class LoaderBoost(unittest.TestCase):
         self.assertIn('ebe', result['skipped'])
         self.assertIn('exordium', result['kept'])
         self.assertFalse({'ebe', 'exordium'} & {slug for slug, _ in self.calls})
+
+    def test_expanded_suite_contains_every_requested_mod(self):
+        requested = {'c2me-fabric', 'cull-fewer-leaves', 'debugify', 'entityculling',
+            'fabric-api', 'fabric-language-kotlin', 'ferrite-core', 'fzzy-config',
+            'immediatelyfast', 'ixeris', 'krypton', 'lithium', 'modernfix', 'obe',
+            'particle-core', 'placeholder-api', 'quick-pack', 'resourceful-config',
+            'scalablelux', 'sciophobia', 'servercore', 'sodium', 'sodium-extra',
+            'structure-layout-optimizer', 'vmp-fabric', 'appleskin', 'mouse-tweaks', 'modmenu'}
+        self.assertTrue(requested <= set(self.install('fabric')['installed']))
+
+    def test_renamed_descriptor_ids_and_removals_prevent_duplicates(self):
+        profile = Path(mods.get_profile_dir('1.20.1', 'fabric', 'fabric'))
+        identities = {'c2me-fabric': 'c2me', 'fzzy-config': 'fzzy_config',
+                      'particle-core': 'particle_core', 'resourceful-config': 'resourcefulconfig',
+                      'structure-layout-optimizer': 'structure_layout_optimizer', 'vmp-fabric': 'vmp'}
+        for i, (slug, identity) in enumerate(identities.items()):
+            filename = f'custom-{i}.jar'
+            self.jar(profile, filename, identity, 'fabric')
+            if i % 2:
+                mods.delete_mod('1.20.1', 'fabric', filename, version_id='fabric')
+        report = self.install('fabric')
+        self.assertTrue(set(identities).isdisjoint(slug for slug, _ in self.calls))
+        self.assertTrue(set(identities) <= set(report['kept'] + report['skipped']))
+
+    def test_existing_or_selected_culling_and_block_entity_alternatives(self):
+        fresh = perf.ensure_installed('1.20.1', 'fabric', version_id='fresh-options',
+            optional_mods=['moreculling', 'ebe'], repair_dependencies=False)
+        self.assertTrue({'moreculling', 'ebe'} <= set(fresh['installed']))
+        self.assertTrue({'cull-fewer-leaves', 'obe'}.isdisjoint(fresh['installed']))
+        for existing, optional, excluded in (
+            ('moreculling', [], {'cull-fewer-leaves'}),
+            ('cull-fewer-leaves', ['moreculling'], {'moreculling'}),
+            ('ebe', [], {'obe'}),
+            ('obe', ['ebe'], {'ebe'}),
+        ):
+            with self.subTest(existing=existing):
+                self.calls.clear()
+                profile = Path(mods.get_profile_dir('1.20.1', 'fabric', existing))
+                self.jar(profile, 'renamed.jar', existing, 'fabric')
+                perf.ensure_installed('1.20.1', 'fabric', version_id=existing,
+                    optional_mods=optional, repair_dependencies=False)
+                self.assertTrue(excluded.isdisjoint(slug for slug, _ in self.calls))
+
+    def test_disabled_or_removed_sodium_does_not_return_through_companions(self):
+        for disabled in (True, False):
+            instance = f'sodium-{disabled}'
+            profile = Path(mods.get_profile_dir('1.20.1', 'fabric', instance))
+            self.jar(profile, 'custom.jar.disabled' if disabled else 'custom.jar', 'sodium', 'fabric')
+            if not disabled:
+                mods.delete_mod('1.20.1', 'fabric', 'custom.jar', version_id=instance)
+            self.calls.clear()
+            report = self.install('fabric', instance)
+            self.assertTrue({'sodium', 'sodium-extra', 'cull-fewer-leaves'}.isdisjoint(
+                slug for slug, _ in self.calls))
+            self.assertTrue(perf._SODIUM_COMPANIONS <= set(report['skipped']))
 
     def test_unavailable_is_distinct_from_a_failed_download(self):
         self.missing = {'modernfix', 'ebe', 'exordium'}
@@ -147,7 +203,7 @@ class LoaderBoost(unittest.TestCase):
             result = self.install('neoforge', instance)
             self.assertIn(renderer, result['kept'])
             self.assertIn('radium', result['kept'])
-            self.assertEqual(result['installed'], list(perf.PERF_MOD_SLUGS[2:]))
+            self.assertEqual(result['installed'], [s for s in perf.PERF_MOD_SLUGS[2:] if s not in perf._SODIUM_COMPANIONS])
 
     def test_renderer_removal_does_not_install_a_different_port(self):
         profile = Path(mods.get_profile_dir('1.20.1', 'neoforge', 'neoforge'))
@@ -165,11 +221,23 @@ class LoaderBoost(unittest.TestCase):
         self.assertIn('optifine', result['kept'])
         self.assertNotIn('embeddium', result['installed'])
 
-    def test_connection_failure_stops_remaining_jobs_and_fallbacks(self):
+    def test_one_failed_lookup_does_not_skip_the_remaining_suite(self):
+        def lookup(slug, **kwargs):
+            if slug == 'modernfix':
+                raise net.DownloadError('lookup timed out')
+            return self.lookup(slug, **kwargs)
+
+        with patch.object(perf, 'get_mod_download', side_effect=lookup):
+            result = self.install('fabric')
+        self.assertEqual(result['failed'], ['modernfix'])
+        self.assertIn('c2me-fabric', result['installed'])
+        self.assertIn('modmenu', result['installed'])
+
+    def test_repeated_connection_failures_stop_remaining_jobs_and_fallbacks(self):
         with patch.object(perf, 'get_mod_download', side_effect=net.DownloadError('offline')) as fetch:
             result = self.install('neoforge')
-        self.assertEqual(fetch.call_count, 1)
-        self.assertEqual(len(result['failed']), len(perf.PERF_MODS))
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(len(result['failed']), len(perf.PERF_MODS) - len(perf._SODIUM_COMPANIONS))
         self.assertEqual(self.downloads, [])
 
     def launch_boost(self, loader, cfg):
@@ -188,7 +256,10 @@ class LoaderBoost(unittest.TestCase):
         with patch.object(perf, 'prune_retired_perf_mods', return_value=[]):
             exec(compile(ast.Module(body=[block], type_ignores=[]), 'launch.py', 'exec'),
                  {'__package__': 'cubeon', 'cfg': cfg, 'mc_version': '1.20.1',
+                  'is_modpack_profile': mods.is_modpack_profile,
                   'loader': loader, 'version_id': loader, 'game_dir': str(game),
+                  'java_path': None, 'find_java_for_version': lambda *args: 'fixture-java',
+                  'java_major_version': lambda path: 21,
                   'status_cb': None, 'logging': logging, '__name__': 'cubeon.launch'})
         return options
 
@@ -220,8 +291,18 @@ class LoaderBoost(unittest.TestCase):
                 before = pinned.read_bytes()
                 with patch.object(mods, 'read_instance_meta', return_value={'profile': loader, 'pack_version': '1'}), \
                         patch.object(mod_dependencies, 'run_dependency_doctor') as repair:
-                    for _ in range(3):
-                        self.launch_boost(loader, {'fps_boost_enabled': True, 'perf_mods_enabled': True})
+                    game = self.root / ('game-' + loader)
+                    (game / 'config').mkdir(parents=True)
+                    (game / 'options.txt').write_text('renderDistance:18\nparticles:0\n')
+                    (game / 'config/iris.properties').write_text('enableShaders=true\n')
+                    (game / 'config/sodium-options.json').write_text('{"performance": {"use_fog_occlusion": false}}')
+                    def snapshot():
+                        return {f: f.read_bytes() for f in game.rglob('*') if f.is_file()}
+                    original = snapshot()
+                    for enabled in (True, False, True):
+                        self.launch_boost(loader, {'fps_boost_enabled': enabled, 'perf_mods_enabled': True,
+                                                   'fps_boost_sync_settings': True})
+                        self.assertEqual(snapshot(), original)
                     repair.assert_not_called()
                 self.assertEqual(self.calls, [])
                 self.assertEqual(self.downloads, [])

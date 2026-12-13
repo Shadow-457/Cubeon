@@ -95,7 +95,7 @@ public final class ExtraHud {
                 || feature == HudFeatures.COMBO && combo(now) == 0)) return;
         int width = width(feature, canvas::width);
         // Same light black backing and white shadowed text as FPS/CPS; no green rim/card.
-        canvas.fill(x, y, x + width, y + height(feature), 0x88000000);
+        ClientUi.hudCard(canvas, x, y, width, height(feature), 0x88000000);
         switch (feature) {
             case CLOCK -> {
                 if (now / 1000 != clockSecond) { clockSecond = now / 1000; clock = LocalTime.now().format(CLOCK); }

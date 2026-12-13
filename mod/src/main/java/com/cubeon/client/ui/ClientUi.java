@@ -2,22 +2,27 @@ package com.cubeon.client.ui;
 
 /** Cubeon's black/green palette and small, Minecraft-free drawing primitives. */
 public final class ClientUi {
+    public static final boolean V2_MENUS = ClientUi.class.getResource("/cubeon-client-v2.ui.mixins.json") != null;
+    public static final int HUD_CARD_RADIUS = 4;
     public static final int BACKDROP = 0xA0050505, SURFACE = 0xF80B0D0A,
             SURFACE_HI = 0xFF131711, BORDER = 0xFF242B1E, BORDER_HI = 0xFF39422F,
             TEXT = 0xFFDDF6D5, DIM = 0xFF9DB394, FAINT = 0xFF68755F,
             ACCENT = 0xFF46BA34, ACCENT_HI = 0xFF5FD24B,
             SELECTED = 0xFF142710, ON_ACCENT = 0xFF04120A;
-    public interface Canvas {
+    public interface Shapes {
         void fill(int x0, int y0, int x1, int y1, int color);
+        default boolean textures() { return false; }
+        default void image(String path, int x, int y, int w, int h, int u, int v,
+                           int regionW, int regionH, int textureW, int textureH, int color) { }
+    }
+    public interface Canvas extends Shapes {
         void text(String value, int centerX, int y, int color);
         default void textScaled(String value, int centerX, int y, int color, float scale) {
             text(value, centerX, y, color);
         }
         String translate(String key);
         default int width(String value) { return value.length() * 5; }
-        default boolean textures() { return false; }
-        default void image(String path, int x, int y, int w, int h, int u, int v,
-                           int regionW, int regionH, int textureW, int textureH, int color) { }
+        default void symbol(String glyph, int x, int y, int color, float scale) { }
     }
     private ClientUi() { }
     public static int alpha(int color, float opacity) {
@@ -30,8 +35,8 @@ public final class ClientUi {
                     + ((to >>> shift) & 255) * amount) << shift;
         return result;
     }
-    public static void rounded(Canvas canvas, int x, int y, int w, int h, int radius, int color) {
-        if (w <= 0 || h <= 0) return;
+    public static void rounded(Shapes canvas, int x, int y, int w, int h, int radius, int color) {
+        if (w <= 0 || h <= 0 || color >>> 24 == 0) return;
         int r = Math.max(0, Math.min(radius, Math.min(w, h) / 2));
         if (canvas.textures() && r > 0) {
             // High resolution corner masks keep edges smooth at the physical display scale.
@@ -55,6 +60,10 @@ public final class ClientUi {
                              int fill, int border, float fade) {
         rounded(canvas, x, y, w, h, radius, alpha(border, fade));
         rounded(canvas, x + 1, y + 1, w - 2, h - 2, radius - 1, alpha(fill, fade));
+    }
+    public static void hudCard(Canvas canvas, int x, int y, int width, int height, int color) {
+        if (V2_MENUS) rounded(canvas, x, y, width, height, HUD_CARD_RADIUS, color);
+        else canvas.fill(x, y, x + width, y + height, color);
     }
     public static String fit(Canvas canvas, String value, int width) {
         if (canvas.width(value) <= width) return value;

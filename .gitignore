@@ -29,6 +29,9 @@ instructions.txt
 .antigravity
 # Local agent references and completion notes are retained on disk.
 /agents/
+# Private Cubeon Client v2 sources, local game runs, and packaged artwork.
+/cubeon-client-v2/
+/assets/jars/client-v2/
 # Owner artwork and model recipes are published to Neon, never bundled in Git.
 /cosmetics/
 # Keep existing CI/build scripts tracked; new local tooling stays out of Git.
@@ -37,6 +40,7 @@ instructions.txt
 !/tools/gen_emoji.py
 !/tools/test_onboarding.py
 !/tools/test_client_startup.py
+!/tools/test_client_delivery.py
 !/tools/check_macos_game_startup.py
 !/tools/test_macos_package.py
 !/tools/test_lod.py

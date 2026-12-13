@@ -24,6 +24,7 @@ drawn by ``tools/gen_cosmetics.py``.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 import logging
 import os
@@ -57,6 +58,7 @@ _REPO_ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fi
                             "assets", "cosmetics")
 
 _lock = threading.Lock()
+SELECTION_LOCK = threading.RLock()
 _catalog = None
 _catalog_dir = None
 _library_revision = 0
@@ -453,20 +455,53 @@ def active(cfg: dict, slot: str) -> str | None:
 
 
 def set_active(cfg: dict, slot: str, item_id: str | None, *,
-               game_dir: str | None = None, strict: bool = False) -> None:
-    """Select (or clear) one slot, save, and mirror the choice into the game."""
+               game_dir: str | None = None, strict: bool = False, live_game_dirs=()) -> bool:
+    """Save one choice and return whether a running game needs a fresh launch."""
     if slot not in SLOTS:
         raise ValueError(f"Unknown cosmetic slot: {slot}")
     if item_id is not None and get(item_id, None) is None:
         raise ValueError(f"Unknown cosmetic: {item_id}")
     if item_id is not None and get(item_id)["slot"] != slot:
         raise ValueError(f"{item_id} is not a {slot} item")
-    cfg[f"active_{slot}_item"] = item_id
-    sync_to_game(cfg, game_dir, strict=strict)
-    save_config(cfg)
+    key = f"active_{slot}_item"
+    with SELECTION_LOCK:
+        previous, present = cfg.get(key), key in cfg
+        cfg[key] = item_id
+        pending = False
+        try:
+            updates = []
+            for directory in live_game_dirs:
+                payload, deferred = _live_selection(cfg, directory)
+                if strict and slot in deferred:
+                    raise ValueError("This download will be available after restarting Minecraft.")
+                pending = pending or slot in deferred
+                updates.append((game_config_path(directory), payload))
+            if updates:
+                if not strict:
+                    save_config(cfg)
+                for path, payload in updates:
+                    try:
+                        _write_selection(path, payload)
+                    except OSError:
+                        if strict:
+                            raise
+                        logging.getLogger(__name__).warning("Could not update a running game's cosmetics", exc_info=True)
+                        pending = True
+                if strict:
+                    save_config(cfg)
+            else:
+                sync_to_game(cfg, game_dir, strict=strict)
+                save_config(cfg)
+        except Exception:
+            if present:
+                cfg[key] = previous
+            else:
+                cfg.pop(key, None)
+            raise
     if cfg.get("manage_skin_mod", True):
         from .skins import _publish_skin_async
         _publish_skin_async(cfg)
+    return pending
 
 
 def selection_payload(cfg: dict) -> dict:
@@ -476,16 +511,26 @@ def selection_payload(cfg: dict) -> dict:
     }
 
 
-def delete_downloaded(cfg: dict, item_id: str) -> None:
+def delete_downloaded(cfg: dict, item_id: str, *, live_game_dirs=()) -> None:
     """Remove a downloaded revision and clear only its equipped slot."""
     from . import cosmetic_packages
     item = get(item_id)
     if item is None or not item.get("_store_directory"):
         raise ValueError("Only downloaded cosmetics can be deleted.")
-    if cfg.get(f"active_{item['slot']}_item") == item_id:
-        set_active(cfg, item["slot"], None, strict=True)
-    cosmetic_packages.remove(item_id)
-    sync_to_game(cfg, strict=True)
+    with SELECTION_LOCK:
+        slot = item["slot"]
+        if cfg.get(f"active_{slot}_item") == item_id:
+            set_active(cfg, slot, None, strict=not live_game_dirs, live_game_dirs=live_game_dirs)
+        else:
+            for game_dir in live_game_dirs:
+                path = game_config_path(game_dir)
+                worn = _read_small_json(path, 64 * 1024)
+                if worn.get(slot) == item_id:
+                    worn[slot] = None
+                    _write_selection(path, worn)
+        cosmetic_packages.remove(item_id)
+        if not live_game_dirs:
+            sync_to_game(cfg, strict=True)
 
 
 def game_config_path(game_dir: str | None = None) -> str:
@@ -501,8 +546,71 @@ def game_config_path(game_dir: str | None = None) -> str:
                         "cubeon-cosmetics.json")
 
 
+def _read_small_json(path, limit):
+    try:
+        with open(path, "rb") as source:
+            raw = source.read(limit + 1)
+        if len(raw) <= limit:
+            payload = json.loads(raw)
+            if isinstance(payload, dict):
+                return payload
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+@lru_cache(maxsize=16)
+def _prepared_store_ids(path, stamp):
+    from .cosmetic_packages import MAX_GAME_CATALOG_BYTES
+
+    entries = _read_small_json(path, MAX_GAME_CATALOG_BYTES).get("items", [])
+    if not isinstance(entries, list):
+        return frozenset()
+    return frozenset(item["id"] for item in entries
+                     if isinstance(item, dict) and isinstance(item.get("id"), str))
+
+
+def _live_selection(cfg, game_dir):
+    payload = selection_payload(cfg)
+    downloaded = [slot for slot in SLOTS if (payload[slot] or "").startswith("store_")]
+    deferred = set()
+    if downloaded:
+        path = os.path.join(game_dir, "config", "cubeon-store.json")
+        try:
+            stat = os.stat(path)
+            ready = _prepared_store_ids(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            ready = ()
+        deferred = {slot for slot in downloaded if payload[slot] not in ready}
+        if deferred:
+            previous = _read_small_json(game_config_path(game_dir), 64 * 1024)
+            for slot in deferred:
+                worn = previous.get(slot)
+                payload[slot] = worn if isinstance(worn, str) else None
+    return payload, deferred
+
+
+def _write_selection(path, payload):
+    text = json.dumps(payload, indent=2) + "\n"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        with open(path, encoding="utf-8") as source:
+            if source.read() == text:
+                return
+    except (OSError, UnicodeError):
+        pass
+    handle, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".cubeon-cosmetics-", suffix=".json")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as source:
+            source.write(text)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def sync_to_game(cfg: dict, game_dir: str | None = None, *, strict: bool = False,
-                 mc_version: str | None = None, version_id: str | None = None) -> str:
+                 mc_version: str | None = None, version_id: str | None = None, preload: bool = False) -> str:
     """Write the active ids where the client mod looks for them.
 
     Atomic and change-aware: the mod polls the file's mtime, so rewriting an
@@ -512,39 +620,21 @@ def sync_to_game(cfg: dict, game_dir: str | None = None, *, strict: bool = False
     from . import cosmetic_packages
     game_dir = game_dir or active_game_dir()
     path = game_config_path(game_dir)
-    payload = selection_payload(cfg)
-    try:
-        cosmetic_packages.sync_game(cfg, game_dir, mc_version=mc_version, version_id=version_id)
-    except (OSError, ValueError) as error:
-        if strict:
-            raise
-        logging.getLogger(__name__).warning("Could not prepare downloaded cosmetics: %s", error)
-        # The store pack may be incomplete. Keep built-in slots visible and
-        # retry the saved store selections when the instance next launches.
-        for slot in SLOTS:
-            if payload[slot] and payload[slot].startswith("store_"):
-                payload[slot] = None
-    text = json.dumps(payload, indent=2) + "\n"
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+    with SELECTION_LOCK:
+        payload = selection_payload(cfg)
         try:
-            with open(path, encoding="utf-8") as fh:
-                if fh.read() == text:
-                    return path
-        except (OSError, UnicodeError):
-            pass
-        handle, temporary = tempfile.mkstemp(dir=os.path.dirname(path),
-                                            prefix=".cubeon-cosmetics-",
-                                            suffix=".json")
+            cosmetic_packages.sync_game(cfg, game_dir, mc_version=mc_version, version_id=version_id, preload=preload)
+        except (OSError, ValueError) as error:
+            if strict:
+                raise
+            logging.getLogger(__name__).warning("Could not prepare downloaded cosmetics: %s", error)
+            for slot in SLOTS:
+                if (payload[slot] or "").startswith("store_"):
+                    payload[slot] = None
         try:
-            with os.fdopen(handle, "w", encoding="utf-8") as fh:
-                fh.write(text)
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-    except OSError as error:
-        if strict:
-            raise
-        logging.getLogger(__name__).warning("Could not write the instance cosmetic selection: %s", error)
+            _write_selection(path, payload)
+        except OSError as error:
+            if strict:
+                raise
+            logging.getLogger(__name__).warning("Could not write the instance cosmetic selection: %s", error)
     return path

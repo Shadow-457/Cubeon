@@ -18,7 +18,7 @@ def build_boost_options(cfg, save_config, set_status, *, accent, text_color):
                 cfg[key] = previous
             else:
                 cfg.pop(key, None)
-            set_status(i18n.t("Couldn't save FPS boost settings. Try again."))
+            set_status(i18n.t("Couldn't save Performance/tweaks settings. Try again."))
             return False
         return True
 
@@ -31,7 +31,7 @@ def build_boost_options(cfg, save_config, set_status, *, accent, text_color):
         tooltip=hover_hint(i18n.t("Reapply fast video settings before every launch: 4-chunk render distance, "
                        "5-chunk simulation, VSync off and unlimited FPS. Tunes the renderer and turns off "
                        "Iris/Oculus shaders and Cubeon motion blur. Overrides in-game video edits. "
-                       "Turn FPS boost off to restore previous unchanged settings.")),
+                       "Turn Performance/tweaks off to restore previous unchanged settings.")),
         data="play-fps-sync",
     )
     optional = ft.PopupMenuButton(

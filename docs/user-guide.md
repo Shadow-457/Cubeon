@@ -49,13 +49,25 @@ OpenGL and Vulkan dependencies. This preserves normal hardware rendering.
 If you are running the source rather than a release, follow
 [Development setup](development/setup.md).
 
+## System tray
+
+On Windows and Linux desktops with a supported tray, closing the window keeps
+Cubeon running. Choose **Open Cubeon** from the tray to return to the same
+window and page. Choose **Quit Cubeon** to exit the launcher, or turn off
+**Close to system tray** under **Settings → Appearance** to make closing the
+window exit directly. On desktops without a tray, closing the window exits.
+
+Cubeon reopens on the last launcher tab and Settings section after a normal
+exit. It also restores the selected installed instance and window placement.
+
 ## First game launch
 
 First-time setup walks through **Welcome → Player name → Start**. Your name
 is saved when you select **Open launcher**; **Back** keeps your draft. **Skip**
 uses your existing valid name, or Steve. You can replay setup from Settings.
 
-1. Set your local player name during setup or in **Settings → Account**.
+1. Set your local player name during setup, in **Settings → Account**, or by
+   clicking the name tag above the **Wardrobe** preview.
 2. Open **Instances** in Play and select **New instance**.
 3. Fabric is selected by default. Choose another loader if needed, then choose
    a compatible Minecraft version and a block or mob icon.
@@ -109,11 +121,13 @@ Each Java instance remembers its **Maximum RAM** in **Settings → Performance
 and set a different value. Existing RAM settings supply the default for new
 instances. The advanced Java memory readout follows your selection.
 
-Selecting an existing instance restores its version and loader. Your render and
-simulation distances stay saved for that instance. FPS boost applies performance
+Selecting an existing instance restores its version and loader. The folder icon
+opens its game folder. **Upload cover image** sets its background and **Use
+version artwork** restores the default. Your render and
+simulation distances stay saved for that instance. Performance/tweaks applies performance
 defaults once, then preserves later video changes. Turning it off restores previous
 graphics settings where you have not changed the boosted values yourself.
-Enable **Sync game settings** beside FPS boost to reapply its video preset before
+Enable **Sync game settings** beside Performance/tweaks to reapply its video preset before
 every launch, including after in-game edits. It uses 4-chunk render distance,
 5-chunk simulation distance where supported, VSync off, unlimited FPS, minimal
 particles, disabled clouds/shadows/smooth lighting, and reduced entity distance.
@@ -123,31 +137,54 @@ shaders and Cubeon motion-blur effects. Shader-pack selections are retained.
 The shorter view and reduced effects trade visual detail for less rendering work.
 Driver and rendering-compatibility workarounds stay preserved.
 New instances receive version-appropriate settings on their first launch.
-Turning sync off stops enforcement; turning FPS boost off restores eligible
+Turning sync off stops enforcement; turning Performance/tweaks off restores eligible
 original video and mod settings from per-instance backups. FPS gains depend on the machine
 and scene; the preset does not guarantee a particular frame rate.
 Boost works independently of the Cubeon Client switch on Fabric, Quilt, Forge
 and NeoForge. In ordinary instances it installs compatible performance mods
-when builds exist for that Minecraft version: Sodium, Lithium, ImmediatelyFast,
-Entity Culling, FerriteCore, ModernFix and BadOptimizations. Forge uses Embeddium and
-Canary/Radium, while NeoForge prefers Sodium and Lithium. The small options
-button beside FPS boost lets you select More Culling, Enhanced Block Entities
-and Exordium individually. These are off by default and may change visual/HUD
-behavior; a missing compatible build is skipped. Unchecking stops automatic
-additions; disable already installed copies in Mods → Installed.
+when builds exist for that Minecraft version. The automatic suite includes Sodium,
+Lithium, ImmediatelyFast, Entity Culling, FerriteCore, ModernFix,
+BadOptimizations, C2ME, Cull Fewer Leaves, Debugify, Ixeris, Krypton,
+Optimized Block Entities (OBE), Particle Core, quick-pack, ScalableLux,
+Sciophobia, ServerCore, Sodium Extra, Structure Layout Optimizer, VMP,
+AppleSkin, Mouse Tweaks and Mod Menu. It also installs compatible Fabric API,
+Fabric Language Kotlin, Fzzy Config, Placeholder API and Resourceful Config
+builds, and resolves required dependencies before Play using the selected
+Java runtime. YACL is installed automatically when Sciophobia requires it.
+Optional Fabric modules that need a newer runtime can remain unloaded when
+no mod requires them, as with C2ME's native math module on Java 21. ServerCore and the
+world-generation optimizers can benefit the singleplayer integrated server;
+they do not optimize a remote multiplayer server from your client.
+Forge uses Embeddium and Canary/Radium, while NeoForge prefers Sodium and
+Lithium. Every download must match the selected Minecraft version and loader;
+a missing compatible build is skipped.
+The small options button beside Performance/tweaks lets you select More
+Culling, Enhanced Block Entities and Exordium individually. These are off by
+default and may change visual/HUD behavior. Selecting More Culling skips
+Cull Fewer Leaves; selecting Enhanced Block Entities skips automatic OBE.
+Existing copies of either block-entity optimizer prevent adding the other.
+An installed More Culling also prevents adding Cull Fewer Leaves, and an
+installed Cull Fewer Leaves prevents adding More Culling. Sodium Extra and
+Cull Fewer Leaves require enabled Sodium; they are skipped with VulkanMod,
+alternative renderers, or disabled/removed Sodium. Unchecking optional mods
+stops automatic additions; disable already installed copies in Mods → Installed.
 Existing alternatives and disabled/removed mods
 are respected. Turning Boost off stops new additions and restores eligible
 graphics settings; installed mods remain manageable under Mods → Installed.
 
 Modpacks keep their author's selected mods and library versions during install
-and launch. FPS boost can still apply its video settings, but adds no mods and
+and launch. Performance/tweaks can still apply its video settings, but adds no mods and
 does not automatically replace pack dependencies. Install extra performance
 mods, Cubeon Client or CustomSkinLoader explicitly from Mods if you want them;
 existing copies remain usable. The Client and skin support switches still apply.
 
 With Discord desktop running, Cubeon's Rich Presence uses **Cubeon** as the
-status name and shows the version and loader on the card, for example
-`1.21.11 (Fabric)`. Discord can also detect Minecraft when Cubeon launches it.
+status name. The card includes **Cubeon website** and **Join Discord**
+buttons and shows your version and loader while playing, for example
+`1.21.11 (Fabric)`. The small icon uses your published skin face when
+available and the Cubeon icon otherwise.
+
+Discord can also detect Minecraft when Cubeon launches it.
 The Minecraft entry alone doesn't tell you which launcher or account a player
 used.
 
@@ -177,7 +214,7 @@ Cubeon. Each import uses FastClient's asset index revision. Missing required
 files or changes to reviewed files stop the import. If the optional Minecraft
 logging configuration is missing, the game uses its default logging in Cubeon.
 FastClient's original profile stays intact. Accounts, launcher Java and memory
-settings, and FastClient's HUD stay with FastClient.
+settings, FastClient's HUD and its config/cache folders stay with FastClient.
 You can cancel the copy from the same Settings page.
 
 ## Mods, packs, and cosmetics
@@ -188,7 +225,7 @@ You can cancel the copy from the same Settings page.
   work just because another loader is installed. Disable or remove optional
   performance mods such as More Culling in **Mods → Installed**; Play respects
   that choice for this instance. You can install them again from the Mods browser.
-  More Culling requires an explicit choice in the FPS boost options. On first
+  More Culling requires an explicit choice in the Performance/tweaks options. On first
   Play after updating, old launcher-managed copies in ordinary profiles are
   disabled once and remain recoverable in Installed. Manual jars, modpack
   content, and mods requiring More Culling are preserved. An old browser install
@@ -202,10 +239,13 @@ You can cancel the copy from the same Settings page.
   the pack's requirements before installing it. Cubeon installs the files
   selected by the pack manifest and preserves their versions during automatic
   preparation. Dependency repairs remain explicit actions in Mods.
-- **Wardrobe:** choose Skin, Cape, Pets, Back, Head, Feet or Aura under **My items**.
-  Use **Browse** to download more items, then select one in its category to equip it.
-  Item grids scroll independently; card menus contain Delete and skin arm-model actions.
-  Use the rotation arrows or drag to inspect your look.
+- **Wardrobe:** choose Skin, Cape, Pets, Back, Head, Feet or Aura. Use **Store**
+  to download more items, then select one in its category to equip it.
+  Item grids scroll independently. Card menus contain Delete and skin arm-model actions.
+  Skin and Cape share a player preview with an idle motion at the shoulders and
+  cape. Skin shows the equipped cape's design beside the front view. Drag the
+  player or use the rotation arrows to turn. The Cape tab starts with a rear
+  view. Gear and Store use the full library width.
   Shoulder and back items are drawn in
   game by Cubeon Client. Skins and capes need compatible skin support.
   The launcher copies your Wardrobe selections to the instance when you play.
@@ -294,7 +334,7 @@ You can cancel the copy from the same Settings page.
   system and do not have it yet.
 - **Freelook:** hold Left Alt and move the mouse to orbit your player without
   changing your aim. Scroll up to bring the camera closer, down to move it
-  farther (1–12 blocks, with normal wall collision). Release to restore your
+  farther (1–32 blocks, with normal wall collision). Release to restore your
   previous perspective. Menus and focus loss also stop freelook; press the key
   again to resume. F5 keeps the perspective you choose. Rebind Left Alt under
   Controls → Key Binds → Cubeon Client. Available in all supported client
@@ -313,8 +353,9 @@ You can cancel the copy from the same Settings page.
   and both players must join using the same server address. Offline emotes remain visible to you. Unmodified
   Minecraft clients cannot display these animations.
 - **In-game cosmetics:** on supported Fabric versions from Minecraft 1.20 through
-  26.3, choose **Cosmetics** at the top right of Minecraft's main menu, or open
-  **K → Cosmetics** while playing. **Back** selects wings/back items and **Shoulder** selects pets;
+  26.4, open **K → Cosmetics** while playing. The compatibility client also
+  has a **Cosmetics** button on Minecraft's main menu.
+  **Back** selects wings/back items and **Shoulder** selects pets;
   preview an item, then **Confirm** to equip it, or confirm **None** to remove that slot.
   **Show wings in preview** hides wings only in the wardrobe viewport while keeping them equipped.
   The **Skins** tab lets you browse saved skins, drag the 3D preview or
@@ -426,8 +467,11 @@ For Java mods you already have, choose **Mods → Import mods** and select one o
 JARs. Review the target instance, compatibility and dependency warnings before
 importing. Identical files are skipped even if renamed. Select a replacement
 explicitly to keep the previous build disabled as a backup. Each file reports
-its result, so a bad file does not stop the rest. Use **Check compatibility** afterward
-and choose **Install** in the results to fetch missing dependencies.
+its result, so a bad file does not stop the rest. Cubeon reserves the bundled
+client's mod ID. A different mod can use a similar filename. If an installed
+integration already uses that exact filename, the review shows the available
+name Cubeon will use. Use **Check compatibility** afterward and choose
+**Install** in the results to fetch missing dependencies.
 
 Installed search is fuzzy: full names, filenames, IDs, slugs, common typos and
 name initials can match. For example, `concurent`, `ccme` and `c2me` find
@@ -483,8 +527,8 @@ inside a mod. Launch-time configuration checks stay non-interactive; declared mo
 issues in ordinary mod profiles stop launch without holding a launch worker open
 while you review them. Curated modpacks use the installed loader's resolution.
 
-With VulkanMod enabled, FPS Boost skips adding Sodium, ImmediatelyFast, and
-Exordium to the selected instance. The compatibility screen flags active
+With VulkanMod enabled, Performance/tweaks skips adding Sodium, Sodium Extra,
+Cull Fewer Leaves, ImmediatelyFast, and Exordium to the selected instance. The compatibility screen flags active
 Sodium and Exordium copies and any mod that declares a matching VulkanMod
 conflict. Use the screen's **Disable** action to keep the JAR and try the
 compatible combination. VulkanMod availability follows its published
@@ -636,6 +680,21 @@ Turn either switch back on to restore the copy disabled by that setting.
 You can also switch **Cubeon Client** on or off in **Mods → Installed**.
 It shares the Settings preference for all instances and stays available after
 the client has been disabled.
+
+On ordinary Fabric instances from Minecraft 1.20 through 26.4, **Play** installs
+the matching Cubeon Client when the switch is enabled. The private v2 bundle
+supplies the full client on 26.3 with Fabric API and a compatible Fabric Loader.
+The other releases use native compatibility builds with the HUD, zoom, camera
+blur, Friends and cosmetics. The v2 builds use Minecraft's original title
+panorama and native buttons in the title and pause menus. **Client settings**,
+**Cosmetics** and **Chat** appear on the right as space permits.
+
+On 26.3, use the gear beside a HUD widget in **Mods** to change its settings and
+see them in the preview. **Edit** opens the v2 HUD editor with support for saved
+legacy placements. The client menu defaults to 120% scale. The **Server Address**
+HUD shows the current multiplayer address and uses `cubeon.play` in singleplayer
+and previews outside a server. **Nametag Icon** can show the Cubeon logo beside
+known Cubeon players in Tab and on visible in-world nametags.
 
 Managed skins prefer Cubeon, then TLauncher and Ely.by, with Mojang as the
 final fallback. Cubeon Client also loads these player skins directly when CSL

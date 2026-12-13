@@ -30,7 +30,7 @@ _THUMB_OVERSCAN = 320
 _PLACEHOLDER = "icon.svg"
 
 
-def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Control, callable]:
+def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None, initial_scan=False) -> tuple[ft.Control, callable]:
     """Build the full-canvas screenshots tab and return its refresh callback."""
     state = {"items": [], "selected": None, "scanned": False, "copying": False}
     thumb_refs = {}
@@ -363,10 +363,15 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
     scans = BackgroundRefresh(lambda: store.list_screenshots(), _apply_scan,
                               name="cubeon-screenshot-scan", failed=_scan_failed)
 
-    def _refresh(e=None):
+    def _refresh(e=None, *, background=True):
         ft.context.disable_auto_update()
         try:
-            scans.request()
+            if background:
+                scans.request()
+            else:
+                items = store.list_screenshots()
+                with thread_safe_ui.TREE_LOCK:
+                    _apply_scan(items)
         except Exception as error:
             with thread_safe_ui.TREE_LOCK:
                 _scan_failed(error)
@@ -532,4 +537,6 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None) -> tuple[ft.Con
 
     gallery_tab.on_size_change = layout_changed
     gallery_tab.size_change_interval = 100
+    if initial_scan:
+        _refresh(background=False)
     return gallery_tab, _refresh

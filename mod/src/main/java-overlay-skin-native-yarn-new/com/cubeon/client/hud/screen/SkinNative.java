@@ -31,9 +31,12 @@ public final class SkinNative extends Screen implements SkinMenu.Layers {
         context.fill(0,0,w,h,0x9309090C);
     }
     public void frost(DrawContext context,int w,int h,float delta) {
+        blurBackground(context,w,h,delta);
+        context.fill(0,0,w,h,0x22000000);
+    }
+    public void blurBackground(DrawContext context,int w,int h,float delta) {
         this.width=w; this.height=h;
         if(client.world==null) renderPanoramaBackground(context,delta);
         applyBlur();
-        context.fill(0,0,w,h,0x22000000);
     }
 }

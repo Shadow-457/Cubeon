@@ -12,10 +12,12 @@ import signal
 import subprocess
 import sys
 import unittest
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from cubeon.window_close import WindowCloser
+from cubeon.tray import TrayController
 
 
 class Page:
@@ -25,18 +27,31 @@ class Page:
         self.gate = gate
         self.calls = 0
         self.tasks = []
+        self.prevent_close = False
+        self.visible = True
+        self.minimized = False
+        self.fronts = 0
+        self.updates = []
 
     async def close(self):
+        if self.prevent_close:
+            raise AssertionError('Native close is still intercepted')
         self.calls += 1
         if self.gate:
             await self.gate.wait()
         if self.error:
             raise self.error
 
-    def run_task(self, handler):
-        task = asyncio.create_task(handler())
+    def run_task(self, handler, *args):
+        task = asyncio.create_task(handler(*args))
         self.tasks.append(task)
         return task
+
+    def update(self):
+        self.updates.append((self.visible, self.prevent_close))
+
+    async def to_front(self):
+        self.fronts += 1
 
 
 class WindowCloseTests(unittest.IsolatedAsyncioTestCase):
@@ -88,6 +103,98 @@ class WindowCloseTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(closer.request())
         self.assertTrue(await closer.close())
         self.assertEqual(page.calls, 0)
+
+    async def test_failed_quit_restores_native_close_interception(self):
+        page = Page(RuntimeError("Native close rejected"))
+        page.prevent_close = True
+        closer = WindowCloser(page)
+        with self.assertLogs("cubeon.window_close", level="ERROR"):
+            self.assertFalse(await closer.close())
+        self.assertEqual(page.updates, [(True, False), (True, True)])
+        page.error = None
+        self.assertTrue(await closer.close())
+        self.assertFalse(page.prevent_close)
+
+
+class TrayTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.page = Page()
+        self.save = Mock()
+        self.closer = WindowCloser(self.page)
+        self.backend = Mock()
+        self.ready = True
+        self.gate = None
+        self.backend.start = self.start_backend
+        self.callbacks = {}
+        self.tray = TrayController(self.page, 'icon.png', on_hide=self.save,
+                                   on_quit=self.closer.request, backend_factory=self.make_backend)
+        self.addCleanup(self.tray.stop)
+
+    def make_backend(self, path, **callbacks):
+        self.callbacks.update(callbacks)
+        return self.backend
+
+    async def start_backend(self):
+        if self.gate is not None:
+            await self.gate.wait()
+        return self.ready
+
+    async def drain(self):
+        tasks, self.page.tasks = self.page.tasks, []
+        await asyncio.gather(*tasks)
+
+    async def test_absent_tray_leaves_native_close_available(self):
+        self.ready = False
+        self.tray.set_enabled(True)
+        await self.drain()
+        self.assertFalse(self.tray.request_hide())
+        self.assertFalse(self.page.prevent_close)
+        self.assertTrue(self.page.visible)
+        self.backend.stop.assert_called_once()
+
+    async def test_hide_restore_and_quit_use_the_same_window(self):
+        self.tray.set_enabled(True)
+        await self.drain()
+        self.assertTrue(self.tray.request_hide())
+        self.assertTrue(self.tray.request_hide())
+        await self.drain()
+        self.save.assert_called_once()
+        self.assertTrue(self.tray.hidden)
+        self.assertFalse(self.page.visible)
+        self.assertEqual(self.page.calls, 0)
+        self.callbacks['on_open']()
+        await self.drain()
+        self.assertTrue(self.page.visible)
+        self.assertEqual(self.page.fronts, 1)
+        self.assertFalse(self.tray.hidden)
+        self.callbacks['on_quit']()
+        await self.drain()
+        self.assertEqual(self.page.calls, 1)
+        self.assertFalse(self.page.prevent_close)
+
+    async def test_losing_the_tray_restores_a_hidden_window(self):
+        self.tray.set_enabled(True)
+        await self.drain()
+        self.tray.request_hide()
+        await self.drain()
+        self.callbacks['on_lost']()
+        await self.drain()
+        self.assertTrue(self.page.visible)
+        self.assertFalse(self.tray.hidden)
+        self.assertEqual(self.page.calls, 0)
+        self.assertFalse(self.page.prevent_close)
+        self.backend.stop.assert_called_once()
+
+    async def test_disable_during_registration_leaves_window_visible(self):
+        self.gate = asyncio.Event()
+        self.tray.set_enabled(True)
+        await asyncio.sleep(0)
+        self.tray.set_enabled(False)
+        self.gate.set()
+        await self.drain()
+        self.assertTrue(self.page.visible)
+        self.assertFalse(self.page.prevent_close)
+        self.backend.stop.assert_called_once()
 
 
 def native_child():

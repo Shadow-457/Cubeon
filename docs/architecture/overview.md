@@ -49,22 +49,20 @@ transcripts. Content changes repaint their own controls or hosts. Ordinary
 full-page updates retain normal traversal for existing handlers; the isolation
 scope is applied during the actual diff, including queued worker updates.
 `ui.chrome.TabReveal` keeps the launcher panes in fixed Stack slots. The rail
-icon projects a center onto the adjacent pane edge. A 400 ms native circular
-clip reveals the next page as a matching cutout uncovers it through the
-outgoing page. Both pages keep their layout bounds. A scoped shell update starts
-the transition and a second update settles it. Reduced Motion and Server chip
-switches select immediately. Server chips keep a fixed overlay position and
-reserve space only in Server panes. Settings sections retain their slide and tint.
-`ui.chrome.TabEntryQueue` prepares native tab entries on one page-context worker.
-First visits reveal a loading cover while the worker prepares the tab. The
-cover is replaced when the content is ready and the reveal has settled. Warm
-navigation refreshes wait for the reveal to settle.
-Server forms first appear once the initial snapshot or load error has been
-applied. Same-server refreshes keep the form editable and preserve values
-that differ from the last snapshot. Settings and Screenshots use deferred
-entry too. An Account shortcut
-selects its section when Settings is ready. Later visits reuse the mounted
-controls. The screenshot gallery retains its cards and selected preview.
+icon projects a center onto the adjacent pane edge. One 580 ms native mask
+animates the front pane while both pages keep their layout bounds. An incoming
+front pane grows a circular clip. An outgoing front pane opens a circular
+cutout. A scoped shell update starts the transition and a second update settles
+it. Reduced Motion and switches within Servers select immediately. The Server
+chips are part of the shared Server viewport and reveal with its page.
+`ui.chrome.TabEntryQueue` prepares native first visits on one page-context
+worker. The current page stays visible while it prepares the requested pane.
+Server forms are ready after the initial snapshot or load error. Same-server
+refreshes preserve drafts and keep forms editable. Stats and Screenshots read
+their initial local data before opening. Settings applies the selected section
+and fits its navigation to the pane width before the first paint.
+Warm navigation refreshes wait for the reveal to settle. The screenshot
+gallery retains its cards and selected preview.
 One worker loads thumbnail PNG bytes for the current viewport, nearby rows
 and the first screen that Flet shows on re-entry. It releases artwork beyond
 those rows and drops late loads for cards that have left the window.
@@ -90,11 +88,13 @@ Mods' content selectors retain the supplied Mods, Modpacks, Resource Packs and
 Shaders SVGs and their original artwork colors.
 
 Feature pages share the current version's bundled blurred artwork. The sidebar
-and title bar add a darker tint to the same artwork. Play keeps the sharp
-cover with the instance heading and tools at the top. Its footer crops the
-pre-blurred artwork at the window's coordinates and contains the instance
-picker, FPS Boost and native launch buttons. Settings → Account owns username
-editing.
+and title bar add a darker tint to the same artwork. Overview and Stats tint
+that artwork behind their panels. Wardrobe uses the same translucent card fills
+and rims as Mods and lets the artwork show through its library grid. Play keeps
+the sharp cover with the instance heading and tools at the top. Its footer
+crops the pre-blurred artwork at the window's coordinates and contains the
+instance picker, FPS Boost and native launch buttons. The profile chip opens
+Wardrobe. Its name tag and Settings → Account edit the same launcher username.
 
 `ui/mods_tab.py::ModsView` loads the selected content pane through
 `_load_visible_content()`. Browse starts the first provider page, then requests

@@ -105,12 +105,28 @@ class ResolverTests(unittest.TestCase):
     def test_java_25_requester_resolves_to_a_java_21_build_without_removing_it(self):
         original = self.local('c2me', '3', depends={'java': '>=25'})
         original_bytes = original.read_bytes()
-        self.remote_mod('c2me', '3', depends={'java': '>=25'})
-        compatible = self.remote_mod('c2me', '2', latest=False, depends={'java': '>=21'})
+        self.remote_mod('c2me', '3', project='c2me-fabric', depends={'java': '>=25'})
+        compatible = self.remote_mod('c2me', '2', project='c2me-fabric', latest=False, depends={'java': '>=21'})
         report = self.run_doctor(runtime_versions={'java': '21'})
         self.assertEqual(report['unfixed'], [])
         self.assertTrue(self.profile.joinpath(compatible['filename']).exists())
         self.assertEqual(self.profile.joinpath('c2me-3.jar.disabled').read_bytes(), original_bytes)
+
+    def test_optional_nested_native_module_can_be_omitted_on_java_21(self):
+        original = self.local('c2me', '3', depends={'java': '>=21', 'c2me-base': '*'},
+            nested={'base': jar('c2me-base', '3'),
+                    'natives': jar('c2me-opts-natives-math', '3', {'java': '>=25'})})
+        with patch.object(mods, 'get_mod_download', side_effect=AssertionError('no download needed')):
+            report = deps.run_dependency_doctor(self.mc, 'fabric', version_id=self.instance,
+                runtime_versions={'java': 21}, check_online=False, auto_fix=False)
+        self.assertEqual(report['unfixed'], [], report)
+        self.assertTrue(original.exists())
+
+    def test_required_nested_native_module_still_checks_java(self):
+        self.local('c2me', '3', depends={'c2me-opts-natives-math': '*'},
+            nested={'natives': jar('c2me-opts-natives-math', '3', {'java': '>=25'})})
+        report = self.run_doctor(runtime_versions={'java': 21}, auto_fix=False, check_online=False)
+        self.assertTrue(any(p['dependency'] == 'java' for p in report['unfixed']))
 
     def test_two_mods_change_together_and_no_intermediate_set_is_activated(self):
         sodium = self.local("sodium", "0.8.14", breaks={"iris": "<=1.10.7"})

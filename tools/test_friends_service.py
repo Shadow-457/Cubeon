@@ -2339,6 +2339,24 @@ def test_chat_http():
     ok(call("GET", "/chat?friend=alice&after=abc")[0] == 200,
        "a garbage ?after isn't a crash either")
 
+    for line in range(43):
+        service._chat_append("bob", "in", "Bob", f"History {line}", line)
+    _, latest = call("GET", "/chat?friend=Bob&view=0")
+    ok(latest.get("has_more") and len(latest.get("messages", [])) == 40
+       and not service._chat_read.get("bob"), "background polling preserves unread state")
+    service.set_open_conversation("Bob", viewer="bridge")
+    before = latest["messages"][0]["seq"]
+    url = f"/chat?friend=Bob&before={before}"
+    ok(call("GET", url, tok="invalid")[0] == 401, "older history requires the bridge token")
+    _, earlier = call("GET", url)
+    ok(not earlier.get("has_more") and [m["text"] for m in earlier.get("messages", [])]
+       == ["History 0", "History 1", "History 2"], "before cursor returns the preceding page")
+    ok(("bridge", "bob") in service._chat_open and not service._chat_read.get("bob"),
+       "paging older messages preserves the open lease and unread state")
+    _, delta = call("GET", f'/chat?friend=Bob&after={latest["messages"][-1]["seq"]}')
+    ok(not delta["messages"] and service._chat_read.get("bob"), "visible tail acknowledges the messages")
+    service.close_bridge_chat("Bob")
+
     # Validation before any handler runs.
     ok(call("POST", "/dm", {})[0] == 400, "POST /dm with no to/text -> 400")
     ok(call("POST", "/dm", {"to": "alice", "text": ""})[0] == 400,

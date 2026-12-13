@@ -18,6 +18,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import java.util.regex.Pattern;
 
 /**
  * Bounded native fallback: Cubeon, TLauncher, Ely.by, then Mojang.
@@ -33,6 +34,7 @@ public final class RemoteSkins {
     private static final long MISSING_TTL = TimeUnit.MINUTES.toNanos(15);
     private static final int MAX_PROFILE_BYTES = 4096;
     private static final int MAX_SKIN_BYTES = 24 * 1024;
+    private static final Pattern USERNAME = Pattern.compile("[A-Za-z0-9_]{3,16}");
     private static LongSupplier clock = System::nanoTime;
     private enum Source { CUBEON, TLAUNCHER, ELYBY, MOJANG }
     private static final Source[] PEER_SOURCES = Source.values();
@@ -47,7 +49,9 @@ public final class RemoteSkins {
                 thread.setDaemon(true);
                 return thread;
             });
-    public record Skin(byte[] png, boolean slim, String id) { }
+    public record Skin(byte[] png, boolean slim, String id, int[] facePixels) {
+        public Skin(byte[] png, boolean slim, String id) { this(png, slim, id, null); }
+    }
     private record Entry(Skin skin, boolean cubeonPlayer, long expires, boolean pending) { }
     private static final LinkedHashMap<String, Entry> CACHE = new LinkedHashMap<>(128, .75f, true);
     private static Object world;
@@ -79,7 +83,17 @@ public final class RemoteSkins {
 
     /** Cached skin or {@code null}; a miss queues one non-blocking lookup. */
     public static synchronized Skin get(String username) {
-        if (world == null || username == null || !username.matches("[A-Za-z0-9_]{3,16}")) return null;
+        return world == null ? null : byUsername(username);
+    }
+
+    /** The chat roster is available before entering a world. */
+    public static synchronized int[] avatarPixels(String username) {
+        Skin skin = byUsername(username);
+        return skin == null ? null : skin.facePixels();
+    }
+
+    private static Skin byUsername(String username) {
+        if (username == null || !USERNAME.matcher(username).matches()) return null;
         return lookup(username.toLowerCase(Locale.ROOT), false);
     }
 
@@ -245,9 +259,17 @@ public final class RemoteSkins {
         if (png == null) return null;
         if (!isSkinPng(png)) throw new IllegalArgumentException("Invalid skin PNG");
         boolean legacy = readInt(png, 20) == 32;
-        png = normalize(png);
+        BufferedImage skin = normalize(png);
+        var bytes = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(skin, "PNG", bytes);
+        png = bytes.toByteArray();
         String id = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(png));
-        return new Skin(png, slim && !legacy, id);
+        int[] face = skin.getRGB(8, 8, 8, 8, null, 0, 8);
+        for (int row = 0; row < 8; row++) for (int col = 0; col < 8; col++) {
+            int hat = skin.getRGB(40 + col, 8 + row);
+            if ((hat >>> 24) >= 128) face[row * 8 + col] = hat | 0xFF000000;
+        }
+        return new Skin(png, slim && !legacy, id, face);
     }
 
     private static final class Unavailable extends Exception {
@@ -271,7 +293,7 @@ public final class RemoteSkins {
     }
 
     /** Vanilla's legacy limb mirror and opaque base layers, decoded off-thread. */
-    private static byte[] normalize(byte[] png) throws Exception {
+    private static BufferedImage normalize(byte[] png) throws Exception {
         BufferedImage original = CapeFrames.decodePng(png, true);
         BufferedImage image = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
         image.setRGB(0, 0, 64, original.getHeight(), original.getRGB(0, 0, 64, original.getHeight(), null, 0, 64), 0, 64);
@@ -288,9 +310,7 @@ public final class RemoteSkins {
         }
         for (int[] r : new int[][]{{0,0,32,16},{0,16,64,32},{16,48,48,64}})
             for (int y=r[1];y<r[3];y++) for (int x=r[0];x<r[2];x++) image.setRGB(x,y,image.getRGB(x,y)|0xff000000);
-        var bytes = new ByteArrayOutputStream();
-        javax.imageio.ImageIO.write(image, "PNG", bytes);
-        return bytes.toByteArray();
+        return image;
     }
 
     private static HttpURLConnection open(String url) throws Exception {

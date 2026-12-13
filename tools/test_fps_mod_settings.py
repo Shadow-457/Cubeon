@@ -28,6 +28,17 @@ class ModSettings(unittest.TestCase):
     def sync(self, enabled=True, sync=True):
         return fps.sync_mod_settings(self.root, enabled=enabled, sync_settings=sync)
 
+    def test_private_client_blur_is_reversible_and_keeps_other_modules(self):
+        (self.directory / 'cubeon-client').mkdir()
+        original = {'Motion Blur': {'enabled': True, 'settings': {'strength': 1.5}},
+                    'FPS': {'enabled': True}}
+        path = self.write_json('cubeon-client/modules.json', original)
+        self.assertEqual(self.sync()['changed'], ['cubeon-client/modules.json'])
+        self.assertEqual(json.loads(path.read_text()), {
+            **original, 'Motion Blur': {**original['Motion Blur'], 'enabled': False}})
+        self.sync(False)
+        self.assertEqual(json.loads(path.read_text()), original)
+
     def test_renderer_flags_sync_and_restore_without_touching_driver_workarounds(self):
         original = {'performance': {'chunk_builder_threads': 8, 'use_fog_occlusion': False,
                                     'use_no_error_g_l_context': False, 'unknown': 'keep'},
@@ -40,7 +51,7 @@ class ModSettings(unittest.TestCase):
         self.assertEqual(report['errors'], [])
         for path in paths:
             data = json.loads(path.read_text())
-            self.assertEqual(data['performance']['chunk_builder_threads'], 2)
+            self.assertEqual(data['performance']['chunk_builder_threads'], 8)
             self.assertTrue(data['performance']['use_fog_occlusion'])
             self.assertFalse(data['performance']['use_no_error_g_l_context'])
             self.assertEqual(data['advanced'], original['advanced'])
@@ -54,18 +65,28 @@ class ModSettings(unittest.TestCase):
         for path in paths:
             self.assertEqual(json.loads(path.read_text()), original)
 
+    def test_legacy_scheduling_restored_unless_player_retuned_it(self):
+        threads = 'performance.chunk_builder_threads'
+        defer = 'performance.chunk_build_defer_mode'
+        for current, expected in (((2, 'ALWAYS'), (6, 'ONE_FRAME')), ((0, 'ZERO_FRAMES'), (0, 'ZERO_FRAMES'))):
+            path = self.write_json('sodium-options.json', {'performance': {
+                'chunk_builder_threads': current[0], 'chunk_build_defer_mode': current[1]}})
+            self.write_json(fps.BACKUP, {'schema': 1, 'files': {path.name: {
+                'before': {threads: 6, defer: 'ONE_FRAME'}, 'applied': {threads: 2, defer: 'ALWAYS'}}}})
+            for enabled in (True, True, False):
+                self.assertEqual(self.sync(enabled)['errors'], [])
+                perf = json.loads(path.read_text())['performance']
+                self.assertEqual((perf['chunk_builder_threads'], perf['chunk_build_defer_mode']), expected)
+                self.assertEqual(json.loads((self.directory / fps.BACKUP).read_text())['files'], {})
+
     def test_repeat_sync_preserves_first_backup_and_off_preserves_later_edits(self):
-        path = self.write_json('sodium-options.json', {'performance': {'chunk_builder_threads': 6}})
+        path = self.write_json('sodium-options.json', {'performance': {'use_fog_occlusion': False}})
         self.sync()
-        path.write_text(json.dumps({'performance': {'chunk_builder_threads': 1}}))
+        path.write_text(json.dumps({'performance': {'use_fog_occlusion': False}}))
         self.sync()
-        self.assertEqual(json.loads(path.read_text())['performance']['chunk_builder_threads'], 2)
+        self.assertTrue(json.loads(path.read_text())['performance']['use_fog_occlusion'])
         self.sync(False)
-        self.assertEqual(json.loads(path.read_text())['performance']['chunk_builder_threads'], 6)
-        self.sync()
-        path.write_text(json.dumps({'performance': {'chunk_builder_threads': 3}}))
-        self.sync(False)
-        self.assertEqual(json.loads(path.read_text())['performance']['chunk_builder_threads'], 3)
+        self.assertFalse(json.loads(path.read_text())['performance']['use_fog_occlusion'])
 
     def test_animation_preferences_are_preserved_by_new_syncs(self):
         for name in ('sodium-options.json', 'embeddium-options.json', 'rubidium-options.json'):
@@ -107,16 +128,16 @@ class ModSettings(unittest.TestCase):
         path = self.legacy_animation()
         key = 'performance.animate_only_visible_textures'
         self.write_json(path.name, {'performance': {'animate_only_visible_textures': True,
-                                                   'chunk_builder_threads': 2}})
+                                                   'use_fog_occlusion': True}})
         self.write_json(fps.BACKUP, {'schema': 1, 'files': {path.name: {
-            'before': {key: False, 'performance.chunk_builder_threads': 8},
-            'applied': {key: True, 'performance.chunk_builder_threads': 2}}}})
+            'before': {key: False, 'performance.use_fog_occlusion': False},
+            'applied': {key: True, 'performance.use_fog_occlusion': True}}}})
         self.assertEqual(self.sync()['errors'], [])
         saved = json.loads((self.directory / fps.BACKUP).read_text())['files'][path.name]
-        self.assertEqual(saved['before'], {'performance.chunk_builder_threads': 8})
+        self.assertEqual(saved['before'], {'performance.use_fog_occlusion': False})
         self.assertEqual(self.sync(False)['errors'], [])
         self.assertEqual(json.loads(path.read_text())['performance'],
-                         {'animate_only_visible_textures': False, 'chunk_builder_threads': 8})
+                         {'animate_only_visible_textures': False, 'use_fog_occlusion': False})
 
     def test_animation_restore_failure_keeps_old_journal_for_retry(self):
         path = self.legacy_animation()
@@ -137,7 +158,7 @@ class ModSettings(unittest.TestCase):
         self.assertFalse(json.loads(path.read_text())['performance']['animate_only_visible_textures'])
 
     def test_sync_off_is_a_true_noop_even_with_a_bad_backup(self):
-        path = self.write_json('sodium-options.json', {'performance': {'chunk_builder_threads': 8}})
+        path = self.write_json('sodium-options.json', {'performance': {'use_fog_occlusion': False}})
         original = path.read_bytes()
         (self.directory / fps.BACKUP).write_text('{broken')
         self.assertEqual(self.sync(sync=False), {'changed': [], 'errors': []})
@@ -191,7 +212,7 @@ class ModSettings(unittest.TestCase):
                 self.assertEqual(shader.read_text(), original)
 
     def test_backup_failure_never_changes_a_config(self):
-        path = self.write_json('sodium-options.json', {'performance': {'chunk_builder_threads': 8}})
+        path = self.write_json('sodium-options.json', {'performance': {'use_fog_occlusion': False}})
         original = path.read_bytes()
         with patch.object(fps, 'write_json', side_effect=OSError('read-only')):
             report = self.sync()
@@ -200,7 +221,7 @@ class ModSettings(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
 
     def test_config_write_failure_keeps_backup_and_retry_recovers(self):
-        path = self.write_json('sodium-options.json', {'performance': {'chunk_builder_threads': 8}})
+        path = self.write_json('sodium-options.json', {'performance': {'use_fog_occlusion': False}})
         original = path.read_bytes()
         real_write = fps.write_json
 
@@ -218,7 +239,7 @@ class ModSettings(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text()), json.loads(original))
 
     def test_corrupt_backups_and_configs_do_not_reset_player_settings(self):
-        path = self.write_json('sodium-options.json', {'performance': {'chunk_builder_threads': 8}})
+        path = self.write_json('sodium-options.json', {'performance': {'use_fog_occlusion': False}})
         original = path.read_bytes()
         marker = self.directory / fps.BACKUP
         marker.write_text('{broken')
@@ -253,7 +274,7 @@ class ModSettings(unittest.TestCase):
     def test_no_fresh_configs_and_no_recreation_of_removed_files(self):
         self.assertEqual(self.sync(), {'changed': [], 'errors': []})
         self.assertEqual(list(self.directory.iterdir()), [])
-        path = self.write_json('sodium-options.json', {'performance': {'chunk_builder_threads': 8}})
+        path = self.write_json('sodium-options.json', {'performance': {'use_fog_occlusion': False}})
         self.sync()
         path.unlink()
         self.sync(False)

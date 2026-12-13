@@ -1,8 +1,8 @@
 """Compact catalogue tiles with a lazy, width-aware native grid."""
 import flet as ft
-from cubeon import motion, thread_safe_ui
+from cubeon import thread_safe_ui
+from ui.chrome import SNAP
 from cubeon.theme import RADIUS, attach_hover, BORDER, SURFACE, CARD_FILL, CARD_BORDER
-from ui.chrome import PaneFade, SNAP, position_pane
 
 
 # Frosted-glass tiles for tabs that sit on the blurred key art.
@@ -11,9 +11,11 @@ GLASS_DARK = ft.Colors.with_opacity(0.68, '#000000')
 GLASS_HOVER = ft.Colors.with_opacity(0.36, '#000000')
 GLASS_EDGE = ft.Colors.with_opacity(0.07, '#ffffff')
 GLASS_FIELD = ft.Colors.with_opacity(0.45, '#000000')
-GLASS_BLUR = ft.Blur(18, 18)
 
 CARD_HEIGHT = 268  # browse cover cards (name, author, blurb, install)
+
+
+SEARCH_DELAY = 0.16
 
 
 def tile_grid(*, rows=False, cards=False, glass=False):
@@ -122,7 +124,9 @@ def style_tile(tile, surface, border, hover, *, height=96, glass=False):
     tile.padding = ft.padding.Padding.symmetric(horizontal=14, vertical=12)
     tile.height = height
     tile.content.spacing = 14
-    return attach_hover(tile, surface, hover)
+    attach_hover(tile, surface, hover)
+    tile.animate = None
+    return tile
 
 
 def downloads_label(count):
@@ -139,36 +143,28 @@ def content_header(subtitle, view_action, *actions):
                   spacing=12, height=46, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
 
-def catalogue_views(browse, installed, *, fill=SURFACE):
-    """Retain both grids and animate the selection in the shared viewport."""
-    browse.visible = installed.visible = True
-    browse_host = ft.Container(browse, expand=True, opacity=1, animate_opacity=SNAP)
-    installed_host = ft.Container(installed, expand=True, opacity=0, animate_opacity=SNAP,
-                                  ignore_interactions=True, disabled=True)
-    position_pane(browse_host, True, animate=False)
-    position_pane(installed_host, False, animate=False)
-    fades = {view: PaneFade(fill) for view in ('browse', 'installed')}
-    viewport = ft.Stack([browse_host, installed_host, *(fade.control for fade in fades.values())],
-                        expand=True, fit=ft.StackFit.EXPAND)
-    selected_view = 'browse'
+def set_catalogue_active(host, active):
+    # Changing visible or ignore_interactions rebuilds the native GridView.
+    # Keep the same zero-duration wrappers and park hit targets outside the stack.
+    host.opacity = int(active)
+    host.offset = ft.Offset(0, 0 if active else 1, transform_hit_tests=True)
 
-    def select(view, *, animate=True):
-        nonlocal selected_view
-        if view == selected_view:
+
+def catalogue_views(browse, installed):
+    """Switch instantly while keeping both native scroll positions."""
+    browse.visible = installed.visible = True
+    browse_host = ft.Container(browse, expand=True, animate_opacity=SNAP, animate_offset=SNAP)
+    installed_host = ft.Container(installed, expand=True, animate_opacity=SNAP, animate_offset=SNAP)
+    set_catalogue_active(browse_host, True)
+    set_catalogue_active(installed_host, False)
+    viewport = ft.Stack([browse_host, installed_host], expand=True, fit=ft.StackFit.EXPAND)
+
+    def select(view):
+        browsing = view == 'browse'
+        if browse_host.opacity == int(browsing):
             return
-        fades[selected_view].select(False, animate=False)
-        fades[view].select(True, animate=animate)
-        selected_view = view
-        selected = browse_host if view == 'browse' else installed_host
-        for host in (browse_host, installed_host):
-            active = host is selected
-            position_pane(host, active, animate=animate)
-            host.ignore_interactions = not active
-            host.disabled = not active
-            # The incoming host rests at 0, so one update fades it in; the
-            # outgoing host leaves instantly instead of dimming the glass.
-            host.animate_opacity = motion.BASE if active and animate else SNAP
-            host.opacity = int(active)
+        set_catalogue_active(browse_host, browsing)
+        set_catalogue_active(installed_host, not browsing)
         thread_safe_ui.refresh(viewport)
 
     return viewport, browse_host, installed_host, select

@@ -8,7 +8,7 @@ from cubeon import activity, milestones, thread_safe_ui
 from cubeon.theme import FONT_BODY, hover_hint
 from cubeon.background_refresh import BackgroundRefresh
 from ui.content_states import skeleton_block
-from ui.content_tiles import GLASS_BLUR, GLASS_DARK, GLASS_EDGE
+from ui.content_tiles import GLASS_DARK, GLASS_EDGE
 from ui.stats_chart import PlaytimeChart
 
 DAYS = 30
@@ -36,7 +36,8 @@ def _chart_values(summary, grouping="Day"):
 def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
                     section_label, go_to_tab,
                     BG, SURFACE, SURFACE_HI, BORDER, ACCENT, ACCENT_DIM,
-                    TEXT, TEXT_DIM, DANGER, FONT_DISPLAY, FONT_MONO):
+                    TEXT, TEXT_DIM, DANGER, FONT_DISPLAY, FONT_MONO,
+                    initial_background=True):
     layout = {"viewport": None, "overview": None}
     cached_series = None
 
@@ -45,7 +46,7 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
 
     def panel(content, *, padding=16, **kwargs):
         return ft.Container(content=content, bgcolor=GLASS_DARK,
-                            border=ft.Border.all(1, GLASS_EDGE), blur=GLASS_BLUR,
+                            border=ft.Border.all(1, GLASS_EDGE),
                             border_radius=12, padding=padding, **kwargs)
 
     metric_values, metric_details, metrics, metric_skeletons = [], [], [], []
@@ -238,9 +239,14 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
             worker.request()
         else:
             worker.invalidate()
-            result = read_stats()
-            with thread_safe_ui.TREE_LOCK:
-                apply_stats(result)
+            try:
+                result = read_stats()
+            except Exception as error:
+                with thread_safe_ui.TREE_LOCK:
+                    failed_stats(error)
+            else:
+                with thread_safe_ui.TREE_LOCK:
+                    apply_stats(result)
 
-    refresh_stats(background=True)
+    refresh_stats(background=initial_background)
     return root, refresh_stats

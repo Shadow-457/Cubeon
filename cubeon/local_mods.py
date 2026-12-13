@@ -5,14 +5,12 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
-import threading
 import zipfile
 import zlib
 
 from . import mods, global_mod_cache
 from .file_safety import download_name, entry_name
 
-_IMPORT_LOCK = threading.RLock()
 MAX_FILES = 100
 MAX_JAR_BYTES = 256 * 1024 * 1024
 
@@ -52,7 +50,7 @@ def _inspect(path, mc_version, loader):
     if metadata.get('environment') == 'server':
         raise ValueError('This is a server-only mod. Choose a client or universal build.')
     # Forge archives can declare several top-level mods; Fabric provides aliases.
-    identities = {metadata['id'].lower(), *(metadata.get('provided') or {})}
+    identities = mods.declared_mod_ids(metadata)
     return metadata, identities, _digest(source), download_name(source.name, ('.jar',))
 
 
@@ -66,14 +64,14 @@ def _installed(directory, loader):
         entry_name(name, extensions=('.jar', '.jar.disabled'))
         path = os.path.join(directory, name)
         metadata = mods.read_mod_metadata(path, loader) or {}
-        identities = {str(metadata.get('id') or '').lower(), *(metadata.get('provided') or {})} - {''}
+        identities = mods.declared_mod_ids(metadata)
         try:
             digest = _digest(path)
         except OSError:
             digest = None
         entries.append({'filename': name, 'sha256': digest, 'ids': identities,
                         'enabled': not name.endswith('.disabled'),
-                        'protected': mods.is_protected_mod(mods._read_meta(directory, name), name),
+                        'protected': mods.is_protected_mod(mods._read_meta(directory, name), name, mod_ids=identities),
                         'metadata': metadata})
     return entries
 
@@ -84,17 +82,30 @@ def _classify(entry, installed):
         entry.update(status='duplicate', existing_filename=same['filename'], detail=f"Already installed as {same['filename']}" +
                      ('' if same['enabled'] else ' (disabled; enable it in Installed).'))
         return
-    collisions = [item for item in installed
-                  if item['filename'].removesuffix('.disabled') == entry['filename']
-                  or (item['enabled'] and item['ids'] & set(entry['ids']))]
-    if (any(item['protected'] for item in collisions) or mods.is_protected_mod(None, entry['filename'])
-            or any(mods.is_protected_mod(None, identity + '.jar') for identity in entry['ids'])):
-        entry.update(status='blocked', detail='Cubeon manages this mod. Its installed build is protected.')
+    filename, identities = entry['filename'], set(entry['ids'])
+    if mods.is_protected_mod(filename=filename, mod_ids=identities):
+        entry.update(status='blocked', detail='Cubeon reserves this mod identity for a managed integration.')
         return
+    if any(item['protected'] and item['filename'].removesuffix('.disabled').casefold() == filename.casefold()
+           for item in installed):
+        occupied = {item['filename'].removesuffix('.disabled').casefold() for item in installed}
+        stem, index = Path(filename).stem, 1
+        while filename.casefold() in occupied:
+            index += 1
+            filename = f'{stem}.local-{index}.jar'
+    collisions = [item for item in installed
+                  if item['filename'].removesuffix('.disabled') == filename
+                  or (item['enabled'] and item['ids'] & identities)]
+    if any(item['protected'] for item in collisions):
+        entry.update(status='blocked', detail='This file conflicts with an installed Cubeon-managed mod.')
+        return
+    entry['target_filename'] = filename
     entry['replaces'] = [{'filename': item['filename'], 'sha256': item['sha256']} for item in collisions]
     entry['status'] = 'replace' if collisions else 'ready'
     entry['detail'] = ('Replace ' + ', '.join(item['filename'] for item in collisions) +
-                       '; keep the old files disabled.' if collisions else 'Ready to import')
+                       ' and keep the old files disabled.' if collisions else 'Ready to import')
+    if filename != entry['filename']:
+        entry['detail'] = f"Import as {filename}. " + (entry['detail'] if collisions else 'Keeps the installed file.')
 
 
 def review_files(paths, mc_version, loader, *, version_id=None):
@@ -167,33 +178,36 @@ def import_entry(entry, mc_version, loader, *, version_id=None, replace=False):
     storage.assert_writable()
     """Revalidate preview bytes/conflicts, stage, then publish with rollback."""
     mods.require_mod_loader(mc_version, loader, 'import a local mod')
-    with _IMPORT_LOCK:
-        metadata, identities, digest, filename = _inspect(entry['path'], mc_version, loader)
+    with mods.MOD_JAR_WRITE_LOCK:
+        _, identities, digest, filename = _inspect(entry['path'], mc_version, loader)
         if digest != entry.get('sha256') or filename != entry.get('filename'):
             raise ValueError('The selected file changed. Choose it again to review the new contents.')
         directory = mods.resolve_profile_dir(mc_version, loader, version_id)
         if directory != entry.get('profile'):
             raise ValueError('The instance profile changed since this review. Choose the files again.')
         directory = mods.get_profile_dir(mc_version, loader, version_id)
-        fresh = dict(entry, replaces=[])
+        fresh = dict(entry, ids=sorted(identities), replaces=[])
         _classify(fresh, _installed(directory, loader))
         if fresh['status'] == 'duplicate':
             return {'status': 'duplicate', 'filename': fresh['existing_filename'], 'detail': fresh['detail']}
         if fresh['status'] == 'blocked':
             raise ValueError(fresh['detail'])
-        if fresh['replaces'] != entry.get('replaces', []):
+        if (fresh['replaces'] != entry.get('replaces', [])
+                or fresh['target_filename'] != entry.get('target_filename', filename)):
             raise ValueError('Installed mods changed since this review. Choose the files again.')
         if fresh['replaces'] and not replace:
             raise ValueError('Another build is installed. Review and select Replace before importing.')
+        filename = fresh['target_filename']
         moved = []
         published = False
         destination = os.path.join(directory, filename)
         with tempfile.TemporaryDirectory(prefix='.local-import-', dir=directory) as stage:
             staged = os.path.join(stage, filename)
             global_mod_cache.put_file(entry['path'], staged, hashes={'sha256': digest})
-            final = dict(entry, replaces=[])
+            final = dict(fresh, replaces=[])
             _classify(final, _installed(directory, loader))
-            if final['status'] not in ('ready', 'replace') or final['replaces'] != fresh['replaces']:
+            if (final['status'] not in ('ready', 'replace') or final['replaces'] != fresh['replaces']
+                    or final['target_filename'] != filename):
                 raise ValueError('Installed mods changed while staging. Review the files again.')
             try:
                 for previous in fresh['replaces']:

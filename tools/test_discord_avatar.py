@@ -101,7 +101,8 @@ class RpcTests(unittest.TestCase):
 
     def announce(self):
         self.rpc.set_activity(state='1.21.11 (Fabric)', start=123,
-                              large_image='cubeon', small_text='bgkiller_91',
+                              large_image='cubeon', small_image='cubeon-fallback',
+                              small_text='bgkiller_91',
                               small_image_provider=lambda: self.avatar)
 
     def replay_once(self):
@@ -110,7 +111,9 @@ class RpcTests(unittest.TestCase):
 
     def test_replay_adds_ready_face_without_resetting_game_or_timer(self):
         self.announce()
-        self.assertNotIn('small_image', self.sent[-1]['args']['activity']['assets'])
+        initial = self.sent[-1]['args']['activity']
+        self.assertEqual(initial['assets']['small_image'], 'cubeon-fallback')
+        self.assertEqual(initial['assets']['small_text'], 'bgkiller_91')
         self.avatar = 'https://skins.example/textures/'+'a'*64
         self.replay_once()
         activity = self.sent[-1]['args']['activity']
@@ -119,9 +122,13 @@ class RpcTests(unittest.TestCase):
         self.assertEqual(activity['assets']['large_image'], 'cubeon')
         self.assertEqual(activity['state'], '1.21.11 (Fabric)')
         self.assertEqual(activity['timestamps']['start'], 123)
+        self.assertEqual(activity['buttons'], initial['buttons'])
         self.avatar = 'https://skins.example/textures/'+'b'*64
         self.replay_once()
         self.assertEqual(self.sent[-1]['args']['activity']['assets']['small_image'], self.avatar)
+        self.avatar = None
+        self.replay_once()
+        self.assertEqual(self.sent[-1]['args']['activity'], initial)
 
     def test_status_uses_app_name_in_launcher_and_game(self):
         self.rpc.set_activity(state='In the launcher')

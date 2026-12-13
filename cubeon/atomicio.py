@@ -15,7 +15,7 @@ import os
 import tempfile
 
 
-def write_json(path: str, data, indent: int | None = 2) -> None:
+def write_json(path: str, data, indent: int | None = 2, *, separators=None) -> None:
     """Atomically write `data` as JSON to `path`. Raises OSError on failure
     (the previous file is left intact); callers that must never raise can
     catch OSError around this."""
@@ -24,7 +24,10 @@ def write_json(path: str, data, indent: int | None = 2) -> None:
     fd, tmp = tempfile.mkstemp(prefix=".atomic-", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=indent)
+            if separators is None:
+                json.dump(data, f, indent=indent)
+            else:
+                f.write(json.dumps(data, indent=indent, separators=separators))
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)

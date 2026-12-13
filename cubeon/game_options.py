@@ -362,7 +362,7 @@ def sync_fps_boost(enabled: bool, path: str | None = None, *,
             data_version = _initial_data_version(mc_version)
             if data_version is not None:
                 wanted = dict(wanted, version=data_version)
-        result = _set_options(target, wanted, "FPS boost" if enabled else "previous graphics restored",
+        result = _set_options(target, wanted, "Performance/tweaks" if enabled else "previous graphics restored",
                               allow_missing=enabled and sync_settings)
         if result["detail"] == "options.txt is not writable":
             return result

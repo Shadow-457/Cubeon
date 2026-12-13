@@ -603,8 +603,38 @@ public class AnimationTest {
         posed.set(q, CosmeticAnimation.sample(20, 1, true));
         near(posed.x[0], 5, "Unrigged X"); near(posed.y[0], 6, "Unrigged Y"); near(posed.z[0], 7, "Unrigged Z");
     }
+    static void verifyShoulderPets(CosmeticCatalog.Catalog catalog) {
+        var posed = new CosmeticAnimation.PosedQuad();
+        for (var item : catalog.items()) {
+            if (!"shoulder".equals(item.slot)) continue;
+            var quads = CosmeticGeometry.quads(item, 0);
+            var head = item.boxes.stream().filter(b -> b.motion.endsWith("head")).findFirst().orElse(null);
+            for (int tick = 0; tick < 1200; tick++) {
+                var frame = CosmeticAnimation.sample(tick / 40f, 0, false).forItem(item);
+                for (var q : quads) {
+                    posed.set(q, frame);
+                    for (int v = 0; v < 4; v++)
+                        check(!(posed.x[v] > -4.25f && posed.y[v] < .25f && posed.y[v] > -8.25f
+                                && Math.abs(posed.z[v]) < 4.25f),
+                                "Pet clears the outer player head throughout its glance: " + item.id);
+                    if (head != null && q.motion.endsWith("head")) {
+                        near(q.pivotX, head.pivotX, "Head details share their X attachment");
+                        near(q.pivotY, head.pivotY, "Head details share their Y attachment");
+                        near(q.pivotZ, head.pivotZ, "Head details share their Z attachment");
+                    }
+                }
+            }
+            float[] rest = points(item, null);
+            check(difference(rest, points(item, new CosmeticAnimation.Tracker().disabled())) == 0,
+                    "Pet motion OFF preserves the exact rest mesh");
+        }
+    }
     public static void main(String[] args) throws Exception {
         var catalog = CosmeticCatalog.Catalog.parse(Files.readString(Path.of(args[0])));
+        verifyShoulderPets(catalog);
+        if (args.length > 1) {
+            verifyShoulderPets(CosmeticCatalog.Catalog.parse(Files.readString(Path.of(args[1]))));
+        }
         verifyFrames(catalog);
         verifyAmbientAnimations(catalog);
         verifyOrbitalAura();
@@ -695,13 +725,25 @@ public class AuraTest {
             root = Path(folder)
             harness = root / 'AnimationTest.java'
             harness.write_text(HARNESS)
+            # Collection owner files are optional in a fresh checkout. When
+            # present, exercise their real installed-manifest repair as well.
+            import json
+            import sys
+            sys.path.insert(0, str(ROOT))
+            from cubeon.cosmetic_packages import normalize_pet_attachment
+            collection = root / 'pets.json'
+            models = []
+            for path in sorted((ROOT / 'cosmetics/pets').rglob('*.json')):
+                value = json.loads(path.read_text())
+                models.append(normalize_pet_attachment(dict(value['model'], id=value['id'])))
+            collection.write_text(json.dumps(dict(items=models)))
             sources = [JAVA / 'Json.java'] + [JAVA / 'cosmetics' / (name + '.java')
                        for name in ('CosmeticCatalog', 'CosmeticGeometry', 'CosmeticAnimation', 'WingAction')]
             compiled = subprocess.run(['javac', '--release', '17', '-d', folder,
                                        *map(str, sources), str(harness)], capture_output=True, text=True, timeout=60)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             tested = subprocess.run(['java', '-cp', folder, 'AnimationTest',
-                                     str(ROOT / 'assets/cosmetics/catalog.json')],
+                                     str(ROOT / 'assets/cosmetics/catalog.json'), str(collection)],
                                     capture_output=True, text=True, timeout=120)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             print(tested.stdout.strip())

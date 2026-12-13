@@ -437,7 +437,7 @@ with patch.object(launch, "find_java_for_version", return_value="java"), \
 
 # ------------------------------------------- too-old Java must NOT slip past ---
 # Existing Java 8 must never reach an installer requiring a newer runtime.
-print("\n8bb. switching Fabric builds keeps the instance and isolates later installs")
+print("\n8bb. pinned Fabric builds preserve an existing customized instance")
 
 from cubeon import versions as version_files  # noqa: E402
 
@@ -459,55 +459,40 @@ def fabric_profile(mc, loader):
 
 with tempfile.TemporaryDirectory() as tmp:
     mc, old, new = "1.20.1", "0.16.9", "0.17.0"
-    profile = fabric_profile(mc, old)
-    vid = profile["id"]
+    # Legacy profiles may still carry a different build than their folder ID.
+    vid = fabric_profile(mc, old)["id"]
+    profile = dict(fabric_profile(mc, new), id=vid, cubeon_test_setting="retained")
     profile["libraries"].append({"name": "example:custom:1"})
     profile["arguments"]["jvm"].append("-Dcustom=true")
-    profile["cubeon_test_setting"] = "retained"
     destination = Path(tmp, "versions", vid, vid + ".json")
     destination.parent.mkdir(parents=True)
     destination.write_text(json.dumps(profile), encoding="utf-8")
     original_bytes = destination.read_bytes()
     with patch.object(mod_loaders, "MINECRAFT_DIR", tmp), \
          patch.object(version_files, "MINECRAFT_DIR", tmp), \
-         patch.object(watchdog, "live_sessions", return_value=[]) as sessions, \
          patch.object(mod_loaders, "_fabric_profile", side_effect=fabric_profile), \
-         patch.object(mod_loaders, "_download_fabric_libraries") as download:
+         patch.object(mod_loaders, "_download_fabric_libraries") as download, \
+         patch.object(mod_loaders, "get_installed_versions", return_value=[{"id": vid}]), \
+         patch.object(mod_loaders, "install_version"), \
+         patch.object(mod_loaders, "loader_java", return_value=_fake_java), \
+         patch.object(mod_loaders.mll.mod_loader, "get_mod_loader", return_value=_FabricLoaderWithCanonicalId()):
+        def pinned_install():
+            return mod_loaders.install_mod_loader("fabric", mc, *([lambda _value: None] * 3),
+                                                  loader_version=old)
         download.side_effect = OSError("fixture interrupted the download")
         try:
-            mod_loaders.change_fabric_loader_version(vid, mc, new)
+            pinned_install()
         except OSError:
             pass
-        check(destination.read_bytes() == original_bytes, "failed download leaves the original launch profile intact")
-
-        download.side_effect = None
-        sessions.return_value = [{"version": vid}]
-        try:
-            mod_loaders.change_fabric_loader_version(vid, mc, new)
-        except RuntimeError:
-            pass
         check(download.call_count == 1 and destination.read_bytes() == original_bytes,
-              "live Minecraft blocks Fabric writes")
-
-        sessions.return_value = []
-        mod_loaders.change_fabric_loader_version(vid, mc, new)
-        changed = json.loads(destination.read_text(encoding="utf-8"))
-        check(changed["id"] == vid and changed["inheritsFrom"] == mc
-              and mod_loaders.get_installed_fabric_loader_version(vid) == new
-              and {"name": "example:custom:1"} in changed["libraries"]
-              and changed["arguments"]["jvm"] == [f"-Dloader={new}", "-Dcustom=true"]
-              and changed["cubeon_test_setting"] == "retained",
-              "switching replaces Fabric defaults and preserves custom profile data")
-
-        with patch.object(mod_loaders, "get_installed_versions", return_value=[{"id": vid}]), \
-             patch.object(mod_loaders, "install_version"), \
-             patch.object(mod_loaders, "loader_java", return_value=_fake_java), \
-             patch.object(mod_loaders.mll.mod_loader, "get_mod_loader", return_value=_FabricLoaderWithCanonicalId()):
-            sibling = mod_loaders.install_mod_loader("fabric", mc, *([lambda _value: None] * 3),
-                                                     loader_version=old)
-        check(sibling != vid and mod_loaders.get_installed_fabric_loader_version(sibling) == old
-              and json.loads(destination.read_text(encoding="utf-8")) == changed,
-              "installing an older pinned build preserves the switched instance")
+              "failed download leaves the existing Fabric profile intact")
+        download.side_effect = None
+        sibling = pinned_install()
+        installed = json.loads(Path(tmp, "versions", sibling, sibling + ".json").read_text())
+        check(sibling != vid and mod_loaders._fabric_library_version(installed) == old
+              and installed["id"] == sibling and pinned_install() == sibling
+              and destination.read_bytes() == original_bytes,
+              "pinned installs reuse a matching sibling and leave the existing profile intact")
 
 print("\n8c. outdated Java automatically prepares the correct runtime")
 

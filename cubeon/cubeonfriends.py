@@ -5,12 +5,14 @@ menus without the player ever installing anything. (Shipped as "Cubeon Friends"
 until the rename; see LEGACY_JAR_GLOBS.)
 
 The mod is built once per Minecraft bracket at dev time (see mod/brackets.json
-and tools/build_mod_jars.py) and shipped with the launcher. At launch we put
+and tools/build_mod_jars.py). Fabric fetches enabled releases through the public
+Neon delivery service, with verified cached and bundled builds for offline use.
+At launch we put
 the jar matching the version being launched into the global mods store (one
 physical copy, shared by every profile that wants it) and link it into the
 per-(mc_version, loader) mod profile - the same folder sync_mods_to_game()
 copies from - so it lands in the game's mods directory like any other mod,
-but is always up to date and doesn't need a Modrinth download.
+using the exact bracket's verified bytes without a Modrinth client download.
 
 Why one jar per Minecraft version: two reasons, and the second is new.
 
@@ -74,7 +76,7 @@ JAR_GLOB = "cubeon-client-*.jar"
 # the Cubeon Client. A profile set up by one of those launchers still has that
 # jar, and the rename changed the mod id, so Fabric would happily load BOTH -
 # two Cubeon buttons, two bridges, two pollers. Every cleanup pass therefore
-# sweeps the old name as well as the current one; nothing installs it.
+# checks legacy candidates as well as current ones.
 LEGACY_JAR_GLOBS = ("cubeon-friends-*.jar",)
 CLIENT_JAR_PREFIXES = ("cubeon-client-", "cubeon-friends-")
 _MC_VERSION_RE = re.compile(r"(?<![A-Za-z0-9.])\d+(?:\.\d+)*(?![A-Za-z0-9]*[A-Za-z])")
@@ -147,14 +149,15 @@ def client_support_status(mc_version: str | None, loader: str | None) -> str | N
     if (loader == "rust" and version == (26, 3, 0)) or (loader == "forge" and version == (1, 8, 9)):
         return "beta"
     if loader in ("fabric", "quilt") and pick_bracket(mc_version) is not None:
-        return "supported"
+        supported = _matrix().get("client_v2", {}).get("supported_versions", [])
+        return "supported" if version in {parse_mc_version(v) for v in supported} else "beta"
     return None
 
 
-def jar_name(bracket: dict) -> str:
+def jar_name(bracket: dict, *, version: str | None = None) -> str:
     pattern = _matrix().get("jar_name", "cubeon-client-{version}+mc{key}.jar")
     return (pattern
-            .replace("{version}", str(_matrix().get("mod_version", "1.0.0")))
+            .replace("{version}", version or str(_matrix().get("mod_version", "1.0.0")))
             .replace("{key}", str(bracket.get("key", ""))))
 
 
@@ -193,10 +196,10 @@ def mod_stamp(mc_version: str | None, loader: str | None = None) -> str:
 _mod_stamp_cache: dict = {}
 
 
-def _jar_info(path, loader="fabric"):
+def _jar_info(path, loader="fabric", *, v2_descriptor=None):
     try:
         stat = os.stat(path)
-        key = (path, loader, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns)
+        key = (path, loader, v2_descriptor, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns)
         if key in _jar_info_cache:
             return _jar_info_cache[key]
         with open(path, "rb") as fh:
@@ -216,25 +219,59 @@ def _jar_info(path, loader="fabric"):
                 if entry[:4] != b"\xca\xfe\xba\xbe" or int.from_bytes(entry[6:8], "big") > 52:
                     return None
             else:
-                metadata = jar.getinfo("fabric.mod.json")
-                json.loads(jar.read(metadata))
+                metadata = json.loads(jar.read("fabric.mod.json"))
+                if v2_descriptor:
+                    version, minecraft, required = v2_descriptor
+                    if (metadata["id"] != "cubeon-client" or metadata["version"] != version
+                            or metadata["depends"]["minecraft"] != minecraft
+                            or any(entry not in jar.namelist() for entry in required)):
+                        return None
             stamp = max(item.date_time for item in jar.infolist())
         result = (digest, stamp)
         if len(_jar_info_cache) >= 16:
             _jar_info_cache.pop(next(iter(_jar_info_cache)))
         _jar_info_cache[key] = result
         return result
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
         return None
 
 
 _jar_info_cache = {}
 
 
-def find_jar(mc_version: str | None, loader: str | None = None) -> str | None:
+def _full_v2_version(bracket, spec):
+    key = bracket["key"]
+    if key == spec.get("full_bracket"):
+        return spec.get("version")
+    return spec.get("full_ports", {}).get(key)
+
+
+def _find_v2_bundle(bracket, *, include_port=True):
+    from . import client_delivery
+    remote = client_delivery.cached(bracket)
+    if remote and include_port:
+        return remote
+    spec = _matrix().get("client_v2", {})
+    full_version = _full_v2_version(bracket, spec)
+    version_order = (full_version if include_port else None, spec.get("version"))
+    for version in dict.fromkeys(version_order):
+        if not version:
+            continue
+        required = ("cubeon-client-v2.ui.mixins.json",)
+        if version == full_version:
+            required += ("net/cubeonclient/hud/gui/screens/ClickGUIScreen.class",)
+        path = _resource_path("assets", "jars", "client-v2", jar_name(bracket, version=version))
+        descriptor = (f"{version}+mc{bracket['key']}", bracket["depends"], required)
+        if _jar_info(path, v2_descriptor=descriptor):
+            return path
+    return None
+
+
+def find_jar(mc_version: str | None, loader: str | None = None, *, prefer_v2=True) -> str | None:
     """Find the client JAR for the exact Minecraft bracket and loader.
 
-    Packaged launchers prefer their validated bundle. Source checkouts can use
+    Fabric prefers the validated private bundle when it was built. Packaged
+    launchers then prefer their validated public bundle. Source checkouts can use
     a newer locally built JAR. A valid cache can supply a missing or damaged
     bundle, and source checkouts also have the Gradle output as a fallback.
     """
@@ -247,6 +284,8 @@ def find_jar(mc_version: str | None, loader: str | None = None) -> str | None:
         bracket = pick_bracket(mc_version)
         if bracket is None:
             return None
+        if loader == "fabric" and prefer_v2 and (v2 := _find_v2_bundle(bracket)):
+            return v2
         name = jar_name(bracket)
     else:
         return None
@@ -270,11 +309,12 @@ def find_jar(mc_version: str | None, loader: str | None = None) -> str | None:
     return path
 
 
-def _remove_other_jars(profile_dir: str, keep: str | None, *, strict=False) -> None:
+def _remove_other_jars(profile_dir: str, keep: str | None, *, loader=None, strict=False) -> None:
     """Deletes every Cubeon Client jar in the profile except `keep`."""
     for pattern in (JAR_GLOB, *LEGACY_JAR_GLOBS):
         for path in glob.glob(os.path.join(profile_dir, pattern)):
-            if keep and os.path.basename(path) == keep:
+            name = os.path.basename(path)
+            if name == keep or not _is_client_jar(profile_dir, name, loader, filename_fallback=True):
                 continue
             try:
                 os.remove(path)
@@ -283,11 +323,10 @@ def _remove_other_jars(profile_dir: str, keep: str | None, *, strict=False) -> N
                     raise
 
 
-def _is_client_jar(profile_dir, name, loader=None):
-    from .mods import read_mod_metadata
+def _is_client_jar(profile_dir, name, loader=None, *, filename_fallback=False):
+    from .mods import is_cubeon_client_mod, read_mod_metadata
     metadata = read_mod_metadata(os.path.join(profile_dir, name), loader) or {}
-    identity = str(metadata.get("id") or "").lower().replace("-", "").replace("_", "")
-    return identity in ("cubeonclient", "cubeonfriends")
+    return is_cubeon_client_mod(name if filename_fallback else None, mod_ids=(metadata.get("id"),))
 
 
 def set_enabled(profile_dir, loader, enabled):
@@ -296,9 +335,9 @@ def set_enabled(profile_dir, loader, enabled):
     from .mods import set_managed_mod_enabled
 
     def active_names():
-        return (name for name in os.listdir(profile_dir) if name.endswith(".jar") and
-                (name.startswith(CLIENT_JAR_PREFIXES)
-                 or _is_client_jar(profile_dir, name, loader)))
+        return (name for name in os.listdir(profile_dir) if name.endswith(".jar")
+                and _is_client_jar(profile_dir, name, loader,
+                                   filename_fallback=name.startswith(CLIENT_JAR_PREFIXES)))
 
     return set_managed_mod_enabled(
         profile_dir, ".cubeon-client-disabled.json", enabled, active_names,
@@ -317,7 +356,7 @@ def remove_installed(profile_dir: str | None, *, strict=False) -> None:
 
 def ensure_installed(mc_version: str | None, loader: str | None,
                      profile_dir: str | None = None, *, automatic: bool = False,
-                     version_id: str | None = None) -> bool:
+                     version_id: str | None = None, status_cb=None) -> bool:
 
 
     """Drops the right mod jar into the active (mc_version, loader) profile.
@@ -329,7 +368,7 @@ def ensure_installed(mc_version: str | None, loader: str | None,
     """
     if not profile_dir:
         return False
-    from .mods import is_modpack_profile
+    from .mods import MOD_JAR_WRITE_LOCK, is_modpack_profile
     if automatic and is_modpack_profile(mc_version, loader, version_id, profile_dir=profile_dir):
         # The browse Install action remains explicit; automatic preparation
         # uses an existing pack copy without changing its pinned bytes/state.
@@ -344,7 +383,7 @@ def ensure_installed(mc_version: str | None, loader: str | None,
         # A profile that switched away from Fabric must not keep the jar: the
         # game would either ignore it or, on Forge, fail to read it.
         if os.path.isdir(profile_dir):
-            _remove_other_jars(profile_dir, None)
+            _remove_other_jars(profile_dir, None, loader=loader)
         return False
 
     # A restored, renamed client already supplies the mod ID. Adding the
@@ -356,24 +395,53 @@ def ensure_installed(mc_version: str | None, loader: str | None,
     if any(name.endswith(".jar") for name in renamed):
         return True
     if automatic:
+        def matches_client(name):
+            return _is_client_jar(profile_dir, name, loader, filename_fallback=True)
+
         has_named_client = any(name.endswith(".jar") and name.startswith(CLIENT_JAR_PREFIXES)
+                               and matches_client(name)
                                for name in names)
-        if not has_named_client and (renamed or storage.managed_removed(profile_dir, CLIENT_JAR_PREFIXES)):
+        if not has_named_client and (renamed or storage.managed_removed(
+                profile_dir, CLIENT_JAR_PREFIXES, matches_name=matches_client)):
             return False
 
+    if loader == "fabric" and (delivery_bracket := pick_bracket(mc_version)):
+        from . import client_delivery
+        try:
+            client_delivery.fetch(delivery_bracket, status_cb, force=not automatic)
+        except (OSError, ValueError, RuntimeError):
+            import logging
+            logging.getLogger(__name__).warning("Client delivery unavailable; using a verified local build")
     src = find_jar(mc_version, loader=loader)
+    bracket = pick_bracket(mc_version) if loader == "fabric" else None
+    v2 = _matrix().get("client_v2", {})
+    full_v2 = False
+    if src and bracket:
+        try:
+            with zipfile.ZipFile(src) as archive:
+                full_v2 = "net/cubeonclient/hud/gui/screens/ClickGUIScreen.class" in archive.namelist()
+        except (OSError, zipfile.BadZipFile):
+            pass
+    if full_v2 and not _prepare_full_v2_runtime(src, mc_version, version_id, status_cb):
+        src = _find_v2_bundle(bracket, include_port=False) if bracket["key"] in v2.get("full_ports", {}) else None
+        if not src:
+            src = find_jar(mc_version, loader=loader, prefer_v2=False)
     name = os.path.basename(src) if src else None
     try:
-        os.makedirs(profile_dir, exist_ok=True)
-        _remove_other_jars(profile_dir, name)
-        if not src:
-            return False
-        dst = os.path.join(profile_dir, name)
-        # Stored once in the global mods store, linked into the profile: a
-        # second profile on the same bracket reuses the same physical jar
-        # instead of holding its own copy. (Both the shipped jar and any
-        # already-stored copy are the same bytes, so put_file dedupes.)
-        global_mod_cache.put_file(src, dst)
+        with MOD_JAR_WRITE_LOCK:
+            os.makedirs(profile_dir, exist_ok=True)
+            if name:
+                stem, extension = os.path.splitext(name)
+                index = 1
+                while os.path.lexists(os.path.join(profile_dir, name)) and not _is_client_jar(
+                        profile_dir, name, loader, filename_fallback=True):
+                    index += 1
+                    name = f"{stem}.bundled-{index}{extension}"
+            _remove_other_jars(profile_dir, name, loader=loader)
+            if not src:
+                return False
+            # Reuse the same bundle bytes from the store across profiles.
+            global_mod_cache.put_file(src, os.path.join(profile_dir, name))
         return True
     except OSError:
         return False
@@ -406,7 +474,8 @@ def _looks_like_fabric_api(mod: dict) -> bool:
 
 
 def fabric_api_installed(mc_version: str | None, loader: str | None,
-                         version_id: str | None = None) -> bool:
+                         version_id: str | None = None, *,
+                         assume_installed_on_error: bool = True) -> bool:
     """Whether Fabric API is already in this instance's mod profile."""
     if not mc_version or loader not in ("fabric", "quilt"):
         return False
@@ -417,7 +486,32 @@ def fabric_api_installed(mc_version: str | None, loader: str | None,
     except Exception:
         # Best-effort: unreadable profile means "don't know", and the caller
         # should not download on top of a copy it failed to see.
-        return True
+        return assume_installed_on_error
+
+
+def _prepare_full_v2_runtime(src, mc_version, version_id, status_cb):
+    """Check the full client's hard dependencies before replacing a working JAR."""
+    try:
+        if version_id:
+            from .mod_loaders import _fabric_library_version
+            from .mods import read_mod_metadata
+            from .versions import _load_version_json, version_folder
+
+            profile = _load_version_json(version_folder(version_id), f"{version_id}.json") or {}
+            installed = parse_mc_version(_fabric_library_version(profile))
+            requirement = (read_mod_metadata(src, "fabric") or {}).get("depends", {}).get("fabricloader")
+            minimum = parse_mc_version(requirement) if isinstance(requirement, str) else None
+            if installed and minimum and installed < minimum:
+                if status_cb:
+                    status_cb("Using the compatibility client for this Fabric Loader version.")
+                return False
+
+        if fabric_api_installed(mc_version, "fabric", version_id, assume_installed_on_error=False):
+            return True
+        ensure_fabric_api(mc_version, "fabric", status_cb=status_cb, version_id=version_id)
+        return fabric_api_installed(mc_version, "fabric", version_id, assume_installed_on_error=False)
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+        return False
 
 
 def ensure_fabric_api(mc_version: str | None, loader: str | None,

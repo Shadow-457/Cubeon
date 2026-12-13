@@ -29,20 +29,27 @@ class WindowCloser:
             self._inflight = True
         if self.on_state_change:
             self.on_state_change(True)
+        intercepted = False
         try:
-            await self.page.window.close()
-        except RuntimeError as error:
-            if str(error) != "Session closed":
+            window = self.page.window
+            intercepted = bool(getattr(window, "prevent_close", False))
+            if intercepted:
+                window.prevent_close = False
+                window.update()
+            await window.close()
+        except Exception as error:
+            if not isinstance(error, RuntimeError) or str(error) != "Session closed":
                 log.exception("Could not close the launcher window")
+                if intercepted and not self._closed:
+                    try:
+                        window.prevent_close = True
+                        window.update()
+                    except Exception:
+                        log.debug("Could not restore tray close handling", exc_info=True)
                 if self.on_state_change:
                     self.on_state_change(False)
                 return False
             # The native window/session disappeared before its RPC replied.
-        except Exception:
-            log.exception("Could not close the launcher window")
-            if self.on_state_change:
-                self.on_state_change(False)
-            return False
         finally:
             with self._lock:
                 self._inflight = False

@@ -727,24 +727,8 @@ def headwear():
         sun.tube([root,end],.5,'#fff0a8',motion="float")
     output.append(sun.item())
 
-    crown=Model("head","tidal-crown","Tidal Crown","A floating obsidian diadem with tapered jagged spires, a luminous aqua edge and a faceted central shard.")
-    silhouette=Image.new('L',(80,66))
-    ImageDraw.Draw(silhouette).polygon([(0,58),(0,30),(8,42),(13,10),(20,33),(28,47),(37,1),
-        (44,25),(52,44),(61,14),(67,42),(79,26),(79,58),(65,64),(52,60),(40,65),(26,60),(12,64)],fill=255)
-    face=painted_mask(silhouette,'#111f2a','#63eee6','#b9fff4',grain='metal')
-    d=ImageDraw.Draw(face)
-    d.line([(37,5),(39,43),(31,52),(40,59),(49,51),(43,45)],fill='#b4fff1',width=1)
-    d.polygon([(40,42),(48,52),(40,61),(32,52)],fill='#72cec9')
-    d.polygon([(40,44),(40,52),(34,52)],fill='#b2fff2')
-    crown.mesh(face,(-5,-18,-4.25),depth=.75,motion="float")
-    for origin,size in (((-5,-11.25,3.25),(10,1,.75)),((-5.25,-11.25,-3.5),(.75,1,7)),((4.5,-11.25,-3.5),(.75,1,7))):
-        crown.box(origin,size,'#15222b',motion="float")
-    for x in (-5.25,4.5):
-        for z,height in ((-1,3.75),(1.75,4.75)):
-            crown.box((x,-11.25-height,z),(.75,height,1.25),'#13242e',motion="float")
-            crown.box((x+.125,-11.75-height,z+.25),(.5,.5,.75),'#69ebe5',motion="float")
-            crown.box((x-.125,-11.25-height,z-.125),(.25,height,1.5),'#66d8d2',motion="float")
-    output.append(crown.item())
+    from gen_headwear import tidal_crown
+    output.append(tidal_crown())
 
     wreath=Model("head","morpho-orbit","Morpho Orbit Halo","Three shaped blue morpho butterflies circle at different heights, with bright silk lobes and independent wing beats.")
     wing=butterfly_wing()
@@ -775,40 +759,11 @@ def headwear():
         blurb='A pair of layered ivory feather fins with softly moving tips, worn beside your head.',
         boxes=boxes,_faces=painted,feathers=[],wing_flare=False))
 
-    for key,name,color,trim,ears in (("trailhead-cap","Trailhead Cap",'#a93d39','#ede8dc',False),
-                                    ("starlit-cat-cap","Starlit Cat Cap",'#7875b6','#c0c8ed',True),
-                                    ("dune-runner-cap","Dune Runner Cap",'#b58b59','#6e5039',False)):
-        cap=Model("head",key,name,"A rounded baseball cap with a curved brim, restrained panel seams and a small embroidered patch.")
-        # Rounded voxel cross-sections produce a fitted dome, rather than
-        # stacked rectangular plates. Lower layers form a hollow cloth shell.
-        for y,edge,radius,hollow in ((-7.5,18,5,True),(-8.125,18,5,True),(-8.625,17,6,False),
-                                     (-9.125,15,7,False),(-9.5,12,8,False),(-9.875,8,6,False)):
-            mask=Image.new('L',(40,40));d=ImageDraw.Draw(mask)
-            d.rounded_rectangle((20-edge,20-edge,19+edge,19+edge),radius=radius,fill=255)
-            if hollow:
-                d.rounded_rectangle((23-edge,23-edge,16+edge,16+edge),radius=max(1,radius-2),fill=0)
-            cap.slab(mask,y,color,thickness=.625 if y>-8.5 else .5,motif=None)
-        cap.box((-.25,-10.125,-.25),(.5,.25,.5),trim)
-        brim=Image.new('L',(40,40));d=ImageDraw.Draw(brim)
-        d.ellipse((4,0,35,19),fill=255)
-        d.rectangle((0,15,39,39),fill=0)
-        cap.slab(brim,-6.75,art.shade(color,-.12),thickness=.25,offset=(0,-2.75))
-        cap.slab(brim,-6.875,color,thickness=.125,offset=(0,-2.75))
-        front='#e8e2d2' if not ears and key=='trailhead-cap' else art.shade(color,.18)
-        cap.box((-1.875,-8.625,-4.625),(3.75,1.75,.125),front)
-        cap.box((-.5,-8.25,-4.875),(1,1,.125),art.shade(trim,-.05),'badge')
-        for x in (-2.25,2):
-            cap.box((x,-8.75,-4.5),(.125,1.75,.125),art.shade(color,-.13))
-            cap.box((x,-8.125,-4.75),(.25,.25,.125),art.shade(trim,-.15))
-        cap.box((-1.75,-7.25,4.5),(3.5,.5,.125),art.shade(color,-.17))
-        if ears:
-            for side in (-1,1):
-                x=-3.5 if side<0 else 1.75
-                ear=Image.new('RGBA',(20,24));d=ImageDraw.Draw(ear)
-                d.polygon([(0,23),(3,5),(8,0),(14,5),(19,23)],fill=art.C(color),outline=art.C(art.shade(color,-.23)),width=1)
-                d.polygon([(5,19),(8,7),(13,19)],fill=art.C(trim))
-                cap.mesh(ear,(x,-12,-1.25),px=8,depth=.5)
-        output.append(cap.item())
+    from gen_headwear import cap
+    output.extend([
+        cap("trailhead-cap", "Trailhead Cap", '#a93d39', '#ded9cb'),
+        cap("starlit-cat-cap", "Starlit Cat Cap", '#7875b6', '#c0c8ed', True),
+    ])
 
     sprite=Model("head","zephyr-sprite","Zephyr Sprite","A floating storm spirit with a chamfered face, expressive amber eyes and curling wind ribbons around a tapered cloud core.")
     body=(-10,-3,0);head=(-10,-7,0)
@@ -846,247 +801,18 @@ def headwear():
 
 
 def bat_cowl():
-    """Fitted, faceted cowl; sculpted details use the existing sealed atlas rig."""
-    bat=Model("head","midnight-cowl","Midnight Bat Cowl",
-        "A sculpted matte-charcoal cowl with swept pointed ears, a raised angular brow, softly luminous pearl-white eye lenses and a shaped open jaw.")
-    # Two shallow chamfered crown tiers meet the native square head cleanly.
-    for size,y,thickness,inset,color in ((70,-8.5,.375,5,'#252b35'),(68,-8.75,.25,6,'#2a313c')):
-        mask=Image.new('L',(size,size));d=ImageDraw.Draw(mask);end=size-1
-        d.polygon([(inset,0),(end-inset,0),(end,inset),(end,end-inset),
-                   (end-inset,end),(inset,end),(0,end-inset),(0,inset)],fill=255)
-        bat.slab(mask,y,color,thickness=thickness,unit=.125)
-    bat.box((-4.375,-8.125,-3.875),(.375,8.25,8),'#171d27')
-    bat.box((4,-8.125,-3.875),(.375,8.25,8),'#171d27')
-    bat.box((-4,-8.125,4),(8,8.25,.375),'#1b212b')
-    bat.box((-3.5,-.375,4.125),(7,.5,.25),'#111721')
-
-    mask=Image.new('L',(70,70));d=ImageDraw.Draw(mask)
-    d.polygon([(0,3),(3,0),(66,0),(69,3),(69,62),(65,68),(58,57),
-               (55,45),(45,43),(35,53),(24,43),(14,45),(11,57),(4,68),(0,62)],fill=255)
-    face=material(mask.size,'#242b35','front')
-    d=ImageDraw.Draw(face)
-    # Broad restrained facets replace the old conspicuous sinusoidal streaks.
-    d.polygon([(3,1),(34,1),(27,28),(7,24)],fill='#2c3440')
-    d.polygon([(36,1),(66,1),(63,24),(43,28)],fill='#222a35')
-    d.polygon([(34,3),(39,25),(35,45),(30,25)],fill='#343e4b')
-    d.polygon([(2,34),(12,40),(13,50),(5,63)],fill='#1a212b')
-    d.polygon([(68,34),(58,40),(57,50),(65,63)],fill='#151c26')
-    d.line([(5,7),(7,22)],fill='#39434f',width=1)
-    d.line([(65,7),(63,22)],fill='#2e3845',width=1)
-    face.putalpha(mask)
-    bat.mesh(face,(-4.375,-8.375,-4.5),px=8,depth=.25)
-
-    # Each lens is enclosed by a dark rim, with a raised brow above it.
-    for flip in (False,True):
-        lens=Image.new('RGBA',(70,70));d=ImageDraw.Draw(lens)
-        d.polygon([(7,27),(29,33),(30,38),(24,42),(12,38),(8,32)],fill='#090f18')
-        d.polygon([(11,31),(27,35),(25,38),(14,35)],fill='#dce8ec')
-        d.line([(12,31),(26,35)],fill='#ffffff',width=1)
-        if flip:lens=lens.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-        bat.mesh(lens,(-4.375,-8.375,-4.75),px=8,depth=.125)
-        brow=Image.new('L',(70,70));d=ImageDraw.Draw(brow)
-        points=[(5,24),(23,28),(32,32),(29,35),(8,28)]
-        d.polygon([(69-x,y) for x,y in points] if flip else points,fill=255)
-        bevel=material(brow.size,'#303946','front');bevel.putalpha(brow)
-        bat.mesh(bevel,(-4.375,-8.375,-4.875),px=8,depth=.125)
-    nose=Image.new('L',(70,70));d=ImageDraw.Draw(nose)
-    d.polygon([(32,34),(38,34),(40,43),(35,53),(30,43)],fill=255)
-    ridge=material(nose.size,'#202936','front');d=ImageDraw.Draw(ridge)
-    d.polygon([(34,35),(35,49),(32,43)],fill='#3b4654')
-    d.line([(35,37),(37,44),(35,51)],fill='#101822',width=1)
-    ridge.putalpha(nose)
-    bat.mesh(ridge,(-4.375,-8.375,-5),px=8,depth=.25)
-
-    # Swept tapered ears carry a narrow lit ridge and a substantial dark side.
-    for side in (-1,1):
-        mask=Image.new('L',(20,40));d=ImageDraw.Draw(mask)
-        d.polygon([(1,39),(3,5),(6,0),(9,4),(19,39)],fill=255)
-        ear=material(mask.size,'#232c38','front');d=ImageDraw.Draw(ear)
-        d.polygon([(6,2),(7,6),(10,35),(5,37)],fill='#3a4655')
-        d.polygon([(8,7),(18,38),(11,37)],fill='#111923')
-        ear.putalpha(mask)
-        bat.mesh(ear,(-4.5 if side<0 else 4.5,-13.125,-1.75),px=8,depth=1.75,flip=side>0)
-        bat.box((-4.125 if side<0 else 2.375,-8.625,-1.875),(1.75,.5,2),'#222b37')
-    item=bat.item()
-    # Finished side/back panels use quiet seams and bevels, not random grain.
-    for box in item['boxes'][:len(bat.pieces)]:
-        faces=item['_faces'][box['part']]
-        if box['size'][1] < 7:continue
-        for side in ('left','right','back'):
-            tile=faces[side];d=ImageDraw.Draw(tile);w,h=tile.size
-            if w<12:continue
-            d.line([(w//2,3),(w//2,h-5)],fill='#111822',width=1)
-            d.line([(w//2+1,4),(w//2+1,h-6)],fill='#29333f',width=1)
-            d.line([(3,h-8),(w-4,h-8)],fill='#0f1620',width=1)
-    return item
+    from gen_headwear import bat_cowl as build
+    return build()
 
 
 def spider_mask():
-    """Sculpted fitted mask, with actual relief webs and layered eye frames."""
-    web=Model("head","crimson-web-mask","Crimson Web Mask",
-        "A sculpted scarlet mask with raised graphite webbing, sweeping three-dimensional eye frames, pearl-white lenses and a fitted beveled crown.")
-    web.box((-4.125,-8.125,-4.125),(8.25,8.25,8.25),'#a71f35')
-    base=web.item()
-    # Fine woven material and coherent webs wrap the whole fitted shell.
-    for side,tile in base['_faces'][0].items():
-        d=ImageDraw.Draw(tile);w,h=tile.size
-        cx,cy=w/2,h*.48
-        for angle in range(0,360,45):
-            a=math.radians(angle)
-            d.line((cx,cy,cx+math.cos(a)*w,cy+math.sin(a)*h),fill='#401c2a',width=1)
-        for radius in range(9,max(w,h),11):
-            points=[(cx+math.cos(i*math.tau/8)*radius,cy+math.sin(i*math.tau/8)*radius) for i in range(9)]
-            d.line(points,fill='#4a1e2c',width=1)
-        if side in ('left','right','back'):
-            d.line((w//2,1,w//2,h-2),fill='#7b162e',width=1)
-
-    side_web=Image.new('RGBA',(66,66));d=ImageDraw.Draw(side_web)
-    for angle in range(0,360,45):
-        a=math.radians(angle)
-        d.line((33,31.68,33+math.cos(a)*66,31.68+math.sin(a)*66),fill='#401c2a',width=1)
-    for radius in range(9,66,11):
-        d.line([(33+math.cos(i*math.tau/8)*radius,31.68+math.sin(i*math.tau/8)*radius)
-                for i in range(9)],fill='#4a1e2c',width=1)
-    side_parts=[]
-    for side,origin,dimensions in (('left',(-4.25,-8.125,-4.125),(.125,8.25,8.25)),
-                                   ('right',(4.125,-8.125,-4.125),(.125,8.25,8.25)),
-                                   ('back',(-4.125,-8.125,4.125),(8.25,8.25,.125))):
-        side_parts.append((len(web.pieces),side))
-        web.box(origin,dimensions,'#401c2a')
-
-    # An octagonal cap and a second narrow rim soften the square head outline.
-    crown_start=len(web.pieces)
-    for size,y,thickness,color in ((68,-8.375,.25,'#c02a40'),(66,-8.5,.125,'#d43048')):
-        mask=Image.new('L',(size,size));d=ImageDraw.Draw(mask);end=size-1
-        d.polygon([(4,0),(end-4,0),(end,4),(end,end-4),
-                   (end-4,end),(4,end),(0,end-4),(0,4)],fill=255)
-        web.slab(mask,y,color,thickness=thickness,unit=.125)
-    crown_end=len(web.pieces)
-
-    size=68
-    face=Image.new('RGBA',(size,size))
-    for y in range(size):
-        for x in range(size):
-            # Smooth broad cloth lighting; the model supplies the raised shape.
-            centre=1-abs(x-33.5)/34
-            light=.05+.10*centre-.12*y/67+((x*5+y*3)%7-3)/500
-            face.putpixel((x,y),art.shade('#c82740',light))
-    face_mask=Image.new('L',(size,size));d=ImageDraw.Draw(face_mask)
-    d.polygon([(4,0),(63,0),(67,4),(67,59),(62,67),(5,67),(0,59),(0,4)],fill=255)
-    face.putalpha(face_mask)
-    webs=Image.new('RGBA',face.size);d=ImageDraw.Draw(webs)
-    centre=(33.5,33)
-    for angle in range(0,360,45):
-        a=math.radians(angle)
-        d.line((*centre,centre[0]+math.cos(a)*80,centre[1]+math.sin(a)*80),fill='#311c29',width=1)
-    for radius in (10,21,32,43,54):
-        points=[(centre[0]+math.cos(i*math.tau/8)*radius,
-                 centre[1]+math.sin(i*math.tau/8)*radius) for i in range(9)]
-        d.line(points,fill='#361b28',width=1)
-    webs.putalpha(ImageChops.multiply(webs.getchannel('A'),face_mask))
-
-    def relief(image, extra=0, cutout=False):
-        # Broad stepped planes give the nose/cheeks depth without texel cubes.
-        for y in range(0,size,8):
-            for x in range(0,size,8):
-                tile=image.crop((x,y,min(size,x+8),min(size,y+8)))
-                if not tile.getbbox():continue
-                cx=x+tile.width/2;cy=y+tile.height/2
-                crown=max(0,1-abs(cx-34)/30)
-                cheek=max(0,1-abs(cy-36)/35)
-                depth=round((.125+.25*crown+.125*crown*cheek)*8)/8
-                build=web.panel if cutout else web.mesh
-                build(tile,(-4.25+x/8,-8.25+y/8,-4.125-depth-extra),px=8,depth=.125)
-    relief(face)
-    relief(webs,.125,cutout=True)
-
-    # Three physical tiers: beveled outer frame, dark gasket, inset white lens.
-    outer=[(4,17),(13,21),(27,28),(31,33),(28,42),(23,47),
-           (16,46),(10,40),(6,31)]
-    gasket=[(7,21),(14,24),(26,30),(28,33),(25,40),(21,44),
-            (17,43),(12,37),(9,29)]
-    inner=[(10,25),(16,27),(24,31),(25,34),(22,39),(20,41),
-           (17,40),(14,35),(12,29)]
-    for flip in (False,True):
-        for points,color,z,depth in ((outer,'#31323d',-5.125,.25),
-                                    (gasket,'#111923',-5.125,.125),
-                                    (inner,'#e5edf2',-5.0625,.125)):
-            mask=Image.new('L',(size,size));d=ImageDraw.Draw(mask)
-            d.polygon([(67-x,y) for x,y in points] if flip else points,fill=255)
-            if points is not inner:
-                hole=gasket if points is outer else inner
-                d.polygon([(67-x,y) for x,y in hole] if flip else hole,fill=0)
-            layer=Image.new('RGBA',mask.size,color);d=ImageDraw.Draw(layer)
-            if points is outer:
-                edge=[(5,18),(13,22),(27,29)]
-                d.line([(67-x,y) for x,y in edge] if flip else edge,fill='#60616a',width=1)
-            elif points is inner:
-                for y in range(size):
-                    d.line((0,y,size,y),fill=art.shade('#eaf1f5',.04-.1*y/67))
-                edge=[(11,26),(16,28),(23,32)]
-                d.line([(67-x,y) for x,y in edge] if flip else edge,fill='#ffffff',width=1)
-            layer.putalpha(mask)
-            build=web.mesh if points is outer else web.panel
-            build(layer,(-4.25,-8.25,z),px=8,depth=depth)
-
-    # A narrow scarlet bridge between the eyes joins the facial planes.
-    bridge=Image.new('L',(size,size));d=ImageDraw.Draw(bridge)
-    d.polygon([(32,29),(35,29),(37,40),(34,46),(30,40)],fill=255)
-    tile=Image.new('RGBA',bridge.size,'#ac2038');d=ImageDraw.Draw(tile)
-    d.line([(33,30),(33,39),(34,43)],fill='#e84757',width=1)
-    d.line([(34,31),(35,40),(34,45)],fill='#5d172e',width=1)
-    tile.putalpha(bridge)
-    web.mesh(tile,(-4.25,-8.25,-4.875),px=8,depth=.25)
-    item=web.item()
-    item['_faces'][0]=base['_faces'][0]
-    for part,side in side_parts:
-        tiles=item['_faces'][part]
-        item['_faces'][part]={face:side_web.copy() if face==side else Image.new('RGBA',tile.size)
-                              for face,tile in tiles.items()}
-        item['boxes'][part]['faces']=[side]
-    crown_web=Image.new('RGBA',(68,68));d=ImageDraw.Draw(crown_web)
-    for angle in range(0,360,45):
-        a=math.radians(angle)
-        d.line((34,34,34+math.cos(a)*68,34+math.sin(a)*68),fill='#501e2d',width=1)
-    for radius in (12,25,38):
-        d.line([(34+math.cos(i*math.tau/8)*radius,34+math.sin(i*math.tau/8)*radius)
-                for i in range(9)],fill='#5b2030',width=1)
-    for part in range(crown_start,crown_end):
-        box=item['boxes'][part];tile=item['_faces'][part]['top']
-        x,z=(round((box['origin'][axis]+4.25)*8) for axis in (0,2))
-        tile.alpha_composite(crown_web.crop((x,z,x+tile.width,z+tile.height)))
-    return item
+    from gen_headwear import spider_mask as build
+    return build()
 
 
 def themed_headwear():
-    """Head-fitted cloth accessories using the existing box/painted mesh rig."""
-    hat=Model("head","winter-snowcap","Christmas Snowcap",
-        "A crimson knitted Christmas hat with an ivory fur cuff, a curved drooping crown and a round snow-white pompom.")
-    cuff=Image.new('L',(80,80));d=ImageDraw.Draw(cuff)
-    d.rounded_rectangle((1,1,78,78),radius=13,fill=255)
-    d.rounded_rectangle((9,9,70,70),radius=9,fill=0)
-    hat.slab(cuff,-8.875,'#f0eadf',thickness=1.25,unit=.125,motif='cloth')
-    hat.slab(cuff,-8.875,'#fff8e9',thickness=.25,unit=.125,motif='cloth')
-    for i in range(14):
-        t=i/13
-        width=8.75-7.25*t
-        mask=Image.new('L',(72,72));d=ImageDraw.Draw(mask)
-        d.rounded_rectangle((1,1,70,70),radius=18,fill=255)
-        hat.slab(mask,-9.25-i*.375,'#b83d46' if i%3 else '#c94a50',thickness=.5,
-                 unit=width/72,offset=(3.75*t*t,.25*t),motif='cloth')
-    hat.tube([(3.75,-14.125,.25),(4.375,-13.875,.25),(4.875,-13.25,.25),
-              (5,-12.625,.25)],1.25,'#bf4149',motif='cloth')
-    for i in range(9):
-        y=-13.75+i*.375
-        radius=math.sqrt(max(0,1.75**2-(y+12.25)**2))
-        if radius<.2:continue
-        mask=Image.new('L',(32,32));ImageDraw.Draw(mask).ellipse((1,1,30,30),fill=255)
-        hat.slab(mask,y,'#fff8eb' if i%2 else '#e8e4d9',thickness=.5,
-                 unit=radius*2/32,offset=(5,.25),motif='cloth')
-
-    bat=bat_cowl()
-
-    return [hat.item(),bat,spider_mask()]
+    from gen_headwear import snowcap
+    return [snowcap(), bat_cowl(), spider_mask()]
 
 
 def pets():
@@ -1167,6 +893,56 @@ def pets():
     return [dragon.item(),capsule.item()]
 
 
+def paint_pet_face(model, image, key):
+    """Replace the original seven companions' glossy faces with native pixels.
+
+    Work inside existing UV rectangles so the supplied atlas, palette and model
+    remain reusable. This can also repaint the owner recipes without rebuilding
+    their meshes or touching unrelated textures.
+    """
+    colors = {
+        "amber-honey-bee": '#f6a71b', "amethyst-moon-bunny": '#a66bf0',
+        "emerald-pond-frog": '#41be52', "rose-petal-axolotl": '#fe9fc5',
+        "ruby-ember-fox": '#da4a2b', "sapphire-scarf-penguin": '#2e65da',
+        "sunny-pocket-chick": '#ffd33b',
+    }
+    if key not in colors:
+        return image
+    tile = art.Tile(16)
+    tile.r(0, 0, 16, 16, colors[key])
+    ink = '#28252b'
+    if key == 'sapphire-scarf-penguin':
+        # One stepped face mask, rather than two cartoon eyeballs.
+        tile.r(2, 3, 12, 12, '#e7e7de')
+        tile.r(6, 0, 4, 6, colors[key])
+        for x in (4, 10):
+            tile.r(x, 7, 2, 3, ink)
+    elif key == 'ruby-ember-fox':
+        tile.r(0, 10, 16, 6, '#e4d7b6')
+        tile.r(1, 9, 3, 2, '#e4d7b6'); tile.r(12, 9, 3, 2, '#e4d7b6')
+        for x in (3, 11):
+            tile.r(x, 7, 2, 2, ink)
+            tile.hline(x, 6, 2, '#9c3a24')
+    elif key == 'rose-petal-axolotl':
+        for x in (2, 12):
+            tile.r(x, 7, 2, 2, '#44303b')
+        tile.hline(6, 12, 4, '#a65c76')
+    elif key == 'emerald-pond-frog':
+        tile.r(0, 9, 16, 7, '#b9d48d')
+        tile.hline(2, 10, 12, '#28683b')
+    else:
+        for x in (3, 11):
+            tile.r(x, 7, 2, 3 if key == 'amethyst-moon-bunny' else 2, ink)
+        if key == 'amber-honey-bee':
+            tile.hline(7, 12, 2, '#83531c')
+    heads = [box for box in model['boxes'] if box.get('motion', '').endswith('head')]
+    head = max(heads, key=lambda box: box['size'][0] * box['size'][1])
+    x, y, width, height = (round(value) for value in art.face_rects(head)['front'])
+    image = image.copy()
+    image.paste(tile.im.resize((width, height), Image.Resampling.NEAREST), (x, y))
+    return image
+
+
 def footwear():
     shoe=Model("feet","harbor-high-tops","Harbor High Tops","Sculpted ruby and ivory high tops with padded collars, raised tongues, copper eyelets, crossed laces and layered rubber soles.")
     for side,x in (("left_leg",0),("right_leg",-4)):
@@ -1206,6 +982,8 @@ def generate(folder=None, *, celestial_only=False):
         key=item["id"].removeprefix(item["slot"]+"_")
         texture=key+".png"
         image,boxes=art.render_item(item)
+        if item['slot'] == 'shoulder':
+            image=paint_pet_face(dict(boxes=boxes), image, key)
         image.save(directory/texture,optimize=True)
         model=dict(slot=item["slot"],texture=texture,tex_w=image.width,tex_h=image.height,
                    boxes=boxes,feathers=item.get("feathers",[]),wing_flare=item.get("wing_flare",False),
@@ -1213,8 +991,11 @@ def generate(folder=None, *, celestial_only=False):
         for field in ("orbital_burst", "head_gather"):
             if item.get(field):
                 model[field] = True
-        from cubeon.cosmetic_packages import normalize_wing_attachment
+        from cubeon.cosmetic_packages import normalize_pet_attachment, normalize_wing_attachment
         model=normalize_wing_attachment(model)
+        if item["slot"] == "shoulder":
+            model=normalize_pet_attachment(dict(model, id="cubeon-"+key))
+            model.pop("id", None)
         if item.get("soft_glow"):
             glow, _ = art.render_item({**item, "_faces": item["_glow_faces"]})
             model["soft_glow"] = True

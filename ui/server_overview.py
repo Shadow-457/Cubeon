@@ -13,7 +13,7 @@ from cubeon.instances import format_size
 from cubeon.theme import (
     ACCENT, DANGER, FONT_BODY, FONT_MONO, TEXT, TEXT_DIM, TEXT_FAINT, block, hover_hint,
 )
-from ui.content_tiles import GLASS_BLUR, GLASS_DARK, GLASS_EDGE
+from ui.content_tiles import GLASS_DARK, GLASS_EDGE
 
 _WINDOW_SECONDS = 60
 _PLOT_HEIGHT = 158
@@ -90,7 +90,7 @@ class ServerOverview:
                        alignment=ft.MainAxisAlignment.END, col={"xs": 12, "md": 6}),
             ], spacing=12, run_spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ft.Container(readings, bgcolor=GLASS_DARK,
-                         border=ft.Border.all(1, GLASS_EDGE), blur=GLASS_BLUR,
+                         border=ft.Border.all(1, GLASS_EDGE),
                          border_radius=12, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, padding=18),
         ], spacing=20, expand=True, scroll=ft.ScrollMode.AUTO, visible=False,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH, data="server-overview-view")

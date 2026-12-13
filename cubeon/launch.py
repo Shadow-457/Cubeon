@@ -43,7 +43,7 @@ mll = LazyModule("minecraft_launcher_lib")
 from .paths import (MINECRAFT_DIR, APP_NAME, CUBEON_HOME, game_dir_for,
                     set_active_game_dir)
 from .config import stable_uuid, save_config, get_system_ram_mb
-from .mods import sync_mods_to_game
+from .mods import is_modpack_profile, sync_mods_to_game
 from .mod_loaders import MOD_CAPABLE_LOADERS
 from . import csl
 from .skins import sync_local_skin_to_csl
@@ -1438,6 +1438,8 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
     _check_game_available(version_id, game_dir)
     setup_started = time.perf_counter()
     _startup_mark("Play setup: preparing instance", since=setup_started)
+    from .features import friends_enabled
+    client_enabled = friends_enabled() and (cfg or {}).get("client_mod_enabled", True)
     if cfg is not None:
         # Each install plays in its OWN game folder (worlds, configs,
         # options.txt), with the shared staging folders linked into it - see
@@ -1493,13 +1495,12 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
         if cfg.get("csl_synced_cape_name") != cape_before:
             save_config(cfg)
 
-        # Shoulder/back cosmetics: the client mod reads this file, so a
-        # selection made in the Cosmetics tab is live on the next join. Written
-        # into THIS launch's game folder - the mod's config dir is the
-        # instance's config/, not the shared root.
+        # The client reads model definitions at startup and polls equipment.
+        # Stage owned Store items in this instance so they can be swapped live.
         try:
             from . import cosmetics as _cosmetics
-            _cosmetics.sync_to_game(cfg, game_dir, mc_version=mc_version, version_id=version_id)
+            _cosmetics.sync_to_game(cfg, game_dir, mc_version=mc_version, version_id=version_id,
+                                    preload=client_enabled and loader in {"fabric", "quilt"})
         except Exception:
             logging.getLogger(__name__).debug(
                 "cosmetics sync failed", exc_info=True)
@@ -1508,10 +1509,8 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
 
     # Prepare the companion before staging mods so its appearance renderer
     # and live skin/cape bridge are available on this launch.
-    from .features import friends_enabled
     from .mods import get_profile_dir
     from . import cubeonfriends
-    client_enabled = friends_enabled() and (cfg or {}).get("client_mod_enabled", True)
     client_profile = get_profile_dir(mc_version, loader, version_id)
     try:
         cubeonfriends.set_enabled(client_profile, loader, client_enabled)
@@ -1522,7 +1521,8 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
     if client_enabled:
         try:
             client_ready = cubeonfriends.ensure_installed(
-                mc_version, loader, client_profile, automatic=True, version_id=version_id)
+                mc_version, loader, client_profile, automatic=True, version_id=version_id,
+                status_cb=status_cb)
             if not client_ready and status_cb and loader in ("fabric", "quilt"):
                 if cubeonfriends.client_support_status(mc_version, loader):
                     status_cb("Cubeon Client is missing. Install it from Mods → Browse to use cosmetics.")
@@ -1564,9 +1564,9 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
         if disabled_culling and status_cb:
             status_cb("More Culling disabled for compatibility; kept in Mods as Disabled")
 
-    # FPS Boost is independent of the optional Cubeon menu/HUD. Graphics
-    # transitions run even without a compatible performance-mod build.
-    if cfg is not None:
+    # Pack authors own options.txt, renderer configs and shaders. Skip the
+    # entire transition (even Boost OFF would otherwise replay old backups).
+    if cfg is not None and not is_modpack_profile(mc_version, loader, version_id):
         from . import game_options
         boost_enabled = bool(cfg.get("fps_boost_enabled", True))
         try:
@@ -1575,25 +1575,27 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
                 sync_settings=bool(cfg.get("fps_boost_sync_settings", False)),
                 mc_version=mc_version)
             if graphics["changed"] and status_cb:
-                status_cb("FPS boost applied" if boost_enabled else "Previous graphics restored")
+                status_cb("Performance/tweaks applied" if boost_enabled else "Previous graphics restored")
         except Exception:
-            logging.getLogger(__name__).warning("FPS boost graphics setup failed", exc_info=True)
+            logging.getLogger(__name__).warning("Performance/tweaks graphics setup failed", exc_info=True)
         if boost_enabled and cfg.get("perf_mods_enabled", True):
             from . import perf_mods
             try:
                 report = perf_mods.ensure_installed(
                     mc_version, loader, status_cb=status_cb, version_id=version_id,
                     repair_dependencies=True,
-                    optional_mods=cfg.get("fps_boost_optional_mods", []))
+                    optional_mods=cfg.get("fps_boost_optional_mods", []),
+                    runtime_versions={"java": java_major_version(
+                        find_java_for_version(version_id, java_path))})
                 if report["installed"] and status_cb:
-                    status_cb("FPS boost installed")
+                    status_cb("Performance/tweaks installed")
                 if report["failed"] or report.get("unavailable"):
                     logging.getLogger(__name__).info("Performance setup: %s", report["detail"])
                 pruned = perf_mods.prune_retired_perf_mods(mc_version, loader, version_id=version_id)
                 if pruned and status_cb:
                     status_cb("Removed extra perf mods")
             except Exception:
-                logging.getLogger(__name__).warning("FPS boost mod setup failed", exc_info=True)
+                logging.getLogger(__name__).warning("Performance/tweaks mod setup failed", exc_info=True)
 
         # Existing mod settings still sync/restore with downloads disabled, or
         # when an optional mod download fails. Keep this before the game spawn.
@@ -1614,20 +1616,21 @@ def launch_game(version_id: str, username: str, ram_mb: int, width: int, height:
         except Exception:
             logging.getLogger(__name__).warning("FPS renderer settings setup failed", exc_info=True)
 
-    # EntityCulling ships with a whitelist that can hold a null/empty entry in
-    # a legacy config, which crashes the game on its first tick (see
-    # perf_mods.sanitize_entityculling_config). Repair it whenever the mod is
-    # present - even if the perf suite is switched off - because a stale broken
-    # config would otherwise keep crashing an install the user already has.
-    try:
-        from . import perf_mods
-        repaired = perf_mods.sanitize_entityculling_config(
-            perf_mods.entityculling_config_path(game_dir))
-        if repaired["removed"]:
-            logging.getLogger(__name__).warning(
-                "repaired EntityCulling config: %s", repaired["detail"])
-    except Exception:
-        pass
+    if not is_modpack_profile(mc_version, loader, version_id):
+        # EntityCulling ships with a whitelist that can hold a null/empty entry in
+        # a legacy config, which crashes the game on its first tick (see
+        # perf_mods.sanitize_entityculling_config). Repair it whenever the mod is
+        # present - even if the perf suite is switched off - because a stale broken
+        # config would otherwise keep crashing an install the user already has.
+        try:
+            from . import perf_mods
+            repaired = perf_mods.sanitize_entityculling_config(
+                perf_mods.entityculling_config_path(game_dir))
+            if repaired["removed"]:
+                logging.getLogger(__name__).warning(
+                    "repaired EntityCulling config: %s", repaired["detail"])
+        except Exception:
+            pass
 
     _startup_mark("Play setup: game options and performance mods checked", since=setup_started)
     command = build_launch_command(version_id, username, ram_mb, width, height,

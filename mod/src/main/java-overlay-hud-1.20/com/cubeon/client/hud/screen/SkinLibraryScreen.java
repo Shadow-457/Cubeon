@@ -18,10 +18,12 @@ public final class SkinLibraryScreen extends Screen {
     private final SkinMenu menu=new SkinMenu(nativeSkin);
     public SkinLibraryScreen(Screen parent) { super(Text.translatable("cubeonclient.cosmetics.title")); this.parent=parent; }
     @Override public void renderBackground(DrawContext context) {
+        if (ClientUi.V2_MENUS) return;
         nativeSkin.draw(context,this.width,this.height,0);
     }
     @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        nativeSkin.draw(context,this.width,this.height,delta);
+        if (ClientUi.V2_MENUS) nativeSkin.blurBackground(context,this.width,this.height,delta);
+        else nativeSkin.draw(context,this.width,this.height,delta);
         super.render(context, mouseX, mouseY, delta);
         menu.render(canvas(context), this.width, this.height, mouseX, mouseY);
     }
@@ -36,14 +38,14 @@ public final class SkinLibraryScreen extends Screen {
                 ClientUiDraw.image(context, path, x, y, w, h, u, v, regionW, regionH, textureW, textureH, color);
             }
             public void text(String value, int x, int y, int color) {
-                var label = Text.literal(value);
+                var label = (ClientUi.V2_MENUS ? ClientUiFont.text(value) : Text.literal(value));
                 context.drawText(textRenderer, label, x - textRenderer.getWidth(label) / 2, y, color, true);
             }
-            public int width(String value) { return textRenderer.getWidth(Text.literal(value)); }
+            public int width(String value) { return textRenderer.getWidth((ClientUi.V2_MENUS ? ClientUiFont.text(value) : Text.literal(value))); }
             public void textScaled(String value,int x,int y,int color,float scale) {
                 var matrices=context.getMatrices(); matrices.push();
                 matrices.translate(x, y, 0); matrices.scale(scale, scale, 1);
-                context.drawText(textRenderer, Text.literal(value), -textRenderer.getWidth(value) / 2, 0, color, true);
+                context.drawText(textRenderer, (ClientUi.V2_MENUS ? ClientUiFont.text(value) : Text.literal(value)), -textRenderer.getWidth(value) / 2, 0, color, true);
                 matrices.pop();
             }
             public String translate(String key) { return Text.translatable(key).getString(); }

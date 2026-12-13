@@ -77,6 +77,7 @@ MOD_SOURCES = [
     "mod/src/main/java/com/cubeon/client/emotes/EmoteFavorites.java",
     "mod/src/main/java/com/cubeon/client/ui/ClientUi.java",
     "mod/src/main/java/com/cubeon/client/ui/MenuUi.java",
+    "mod/src/main/java/com/cubeon/client/ui/MenuLayout.java",
     "mod/src/main/java/com/cubeon/client/ui/ClientTheme.java",
     "mod/src/main/java/com/cubeon/client/ui/ThemeMenu.java",
     "mod/src/main/java/com/cubeon/client/ui/ClientToasts.java",
@@ -998,7 +999,8 @@ STUBS = {
         }
         """,
 
-    # The HUD config loads through Fabric and Gson. RemoveFog only reads this flag.
+    # The HUD config loads through Fabric and Gson. The shared UI uses its
+    # placement API and RemoveFog reads the saved flag.
     "com/cubeon/client/hud/CubeonHudConfig.java": """
         package com.cubeon.client.hud;
 
@@ -1009,6 +1011,15 @@ STUBS = {
             public static CubeonHudConfig get() {
                 return INSTANCE;
             }
+
+            public static final class Layout {
+                public boolean sameAs(Layout other) { return other == this; }
+            }
+
+            public Layout layout() { return new Layout(); }
+            public void restoreLayout(Layout layout) { }
+            public static void resetPositions() { }
+            public static void save() { }
         }
         """,
 

@@ -11,9 +11,13 @@ public final class EmoteFavorites {
         return new String[]{"wave", "dance", "bow", "salute", "shrug", "point", "clap", "celebrate"};
     }
     public static String[] normalize(String[] names) {
+        return normalize(names, EmoteState.NAMES.length);
+    }
+    static String[] normalize(String[] names, int catalogSize) {
         List<String> valid = new ArrayList<>();
         if (names != null) for (String name : names) {
-            if (EmoteState.id(name) >= 0 && !valid.contains(name)) valid.add(name);
+            int id = EmoteState.id(name);
+            if (id >= 0 && id < catalogSize && !valid.contains(name)) valid.add(name);
             if (valid.size() == MAX) break;
         }
         return valid.isEmpty() ? defaults() : valid.toArray(String[]::new);

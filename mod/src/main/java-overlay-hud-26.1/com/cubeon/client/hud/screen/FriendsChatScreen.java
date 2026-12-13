@@ -11,26 +11,29 @@ import com.cubeon.client.ui.ClientUi;
 import com.cubeon.client.ui.MenuUi;
 
 import com.cubeon.client.Bridge;
+import com.cubeon.client.skins.RemoteSkins;
 import com.cubeon.client.ui.FriendsPanel;
+import com.cubeon.client.ui.MenuLayout;
 import net.minecraft.client.gui.components.EditBox;
 /** Friends messages use the launcher's encrypted history, never the server chat channel. */
 public final class FriendsChatScreen extends Screen {
     private final Screen parent;
-    private final FriendsPanel panel = new FriendsPanel(Bridge.get());
+    private final FriendsPanel panel = new FriendsPanel(Bridge.get(), RemoteSkins::avatarPixels);
     private EditBox input;
     public FriendsChatScreen() { this(null); }
     public FriendsChatScreen(Screen parent) { super(Component.translatable("cubeonclient.friends.chat_title")); this.parent = parent; }
     public static void open(Screen parent) { Minecraft.getInstance().setScreen(new FriendsChatScreen(parent)); }
     @Override protected void init() {
         if (input != null) panel.saveDraft(input.getValue());
+        panel.setMenuScale(com.cubeon.client.hud.CubeonHudConfig.get().menuScale);
         panel.layout(this.width, this.height); panel.ensurePeer();
-        input = new EditBox(font, panel.inputX(), panel.inputY(), panel.inputWidth(), 16,
+        input = new EditBox(font, panel.inputX(), panel.inputY(), panel.inputWidth(), panel.inputHeight(),
                 Component.translatable("cubeonclient.friends.message"));
         input.setMaxLength(1000);
         input.setBordered(false); input.setTextColor(MenuUi.TEXT);
-
         input.setValue(panel.draft());
-        addRenderableWidget(input); setInitialFocus(input);
+        addWidget(input);
+        setInitialFocus(input);
     }
     @Override public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         if (minecraft.level == null) extractPanorama(graphics, partialTick);
@@ -43,20 +46,9 @@ public final class FriendsChatScreen extends Screen {
         panel.render(canvas(graphics), this.width, this.height, mouseX, mouseY, com.cubeon.client.hud.CubeonHudConfig.get().menuAnimations);
         input.extractRenderState(graphics, mouseX, mouseY, delta);
     }
-    private ClientUi.Canvas canvas(GuiGraphicsExtractor graphics) { return new ClientUi.Canvas() {
-            public void fill(int x0, int y0, int x1, int y1, int color) { graphics.fill(x0, y0, x1, y1, color); }
-            public boolean textures() { return true; }
-            public void image(String path, int x, int y, int w, int h, int u, int v,
-                              int regionW, int regionH, int textureW, int textureH, int color) {
-                ClientUiDraw.image(graphics, path, x, y, w, h, u, v, regionW, regionH, textureW, textureH, color);
-            }
-            public void text(String value, int x, int y, int color) {
-                var label = Component.literal(value);
-                graphics.text(font, label, x - font.width(label) / 2, y, color, false);
-            }
-            public int width(String value) { return font.width(Component.literal(value)); }
-            public String translate(String key) { return Component.translatable(key).getString(); }
-        }; }
+    private ClientUi.Canvas canvas(GuiGraphicsExtractor graphics) {
+        return ClientUiDraw.canvas(graphics, font);
+    }
     @Override public void tick() {
         if (panel.ensurePeer()) input.setValue(panel.draft());
         if (panel.completed(input.getValue())) input.setValue("");
@@ -66,6 +58,12 @@ public final class FriendsChatScreen extends Screen {
     }
     private boolean choose(int action) {
         if (action == FriendsPanel.NONE) return false;
+        MenuLayout.Page page = FriendsPanel.navigationPage(action);
+        if (page != null) {
+            panel.saveDraft(input.getValue());
+            if (page != MenuLayout.Page.FRIENDS) CubeonHudMenuScreen.openPage(page, parent);
+            return true;
+        }
         panel.press(action);
         minecraft.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK, 1.0F));
         if (action == FriendsPanel.CLOSE) { onClose(); return true; }

@@ -45,6 +45,15 @@ in the change description or completion note.
 - Client and Worker changes must preserve their protocol contract.
 - Mod version routing is defined in `mod/brackets.json`.
 
+Owners with the private source can assemble the Fabric bundle with
+`python tools/build_mod_jars.py --client-v2`. The command builds the full
+client for the bracket declared in the matrix and uses the native compatibility
+sources in `mod/` for the other releases. The launcher reads the versioned
+JARs from `assets/jars/client-v2/` as offline fallbacks. The full ports declared
+in `client_v2.full_ports` use the private source too. Fabric instance preparation
+downloads published releases from Neon through the public client Worker.
+See [Client delivery](client-delivery.md) for publishing and validation.
+
 See [Architecture](../architecture/overview.md) for the relevant modules.
 
 ## Verification

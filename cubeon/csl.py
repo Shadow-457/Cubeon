@@ -115,6 +115,8 @@ CUBEON_SKIN_API_ROOT = CUBEON_API_BASE + "/skins/"
 
 CSL_MODRINTH_SLUG = "customskinloader"
 _CSL_264_JAR = "CustomSkinLoader_Universal-15.1+cubeon.26.4.jar"
+# The original 26.4 fallback fixed the player list but still used SimpleTexture.
+_CSL_264_LEGACY_SHA256 = "8df6c219f16572412b41467be32238c3a5996962121b1b012d4ca01e16c2464c"
 _CSL_151_SHA256 = "c8769a38b3cc1da2a7b2f5827d1a53a24cd1ef6d0784b1eb545569f5882a2ffb"
 
 # CSL resolves a non-http Legacy path against its own data dir
@@ -559,7 +561,7 @@ def _is_unsupported_151(filename, loader, version_id):
     profile = resolve_profile_dir("26.4", loader, version_id)
     try:
         with open(os.path.join(profile, filename), "rb") as jar:
-            return hashlib.file_digest(jar, "sha256").hexdigest() == _CSL_151_SHA256
+            return hashlib.file_digest(jar, "sha256").hexdigest() in {_CSL_151_SHA256, _CSL_264_LEGACY_SHA256}
     except OSError:
         return False
 

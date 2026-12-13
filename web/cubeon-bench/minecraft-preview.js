@@ -159,6 +159,27 @@
     return {face, overlay};
   }
 
+  function reliefFrame(doc, frame) {
+    var TA=window.TextureAnimation;
+    return {...doc, w:frame.w,h:frame.h,layout:null,
+      e:{...doc.e,w:frame.w,h:frame.h,animation:null},
+      data:TA.crop(doc.data,frame),
+      layers:doc.layers.map(layer=>({...layer,data:TA.crop(layer.data,frame),
+        reliefDepths:MT.layerDepths(layer,frame.index),canvas:null,dirty:true}))};
+  }
+  // Keep the backing thick enough for later recesses without shifting animated items.
+  function minimumDepth(material) {
+    var lowest=material.depths?Math.min(0,...material.depths):0;
+    var doc=material.doc,layout=doc.layout;
+    if(!layout||!doc.layers?.some(layer=>layer.recessMap?.some(Boolean)||layer.depthFrames?.some(map=>map?.some(v=>v<0))))return lowest;
+    for(var index of new Set(layout.steps.map(step=>step.index))){
+      var frame=window.TextureAnimation.physicalRect(layout,index);
+      var depths=staticDepths(reliefFrame(doc,{...frame,index}));
+      if(depths)lowest=Math.min(lowest,...depths);
+    }
+    return lowest;
+  }
+
   function updateMaterial(m, time) {
     var frame = m.full ? {x: 0, y: 0, w: m.doc.w, h: m.doc.h, index: 0} : MT.frame(m.doc.e, time, m.doc.w, m.doc.h);
     var overlayFrame = m.overlay ? MT.frame(m.overlay.e, time, m.overlay.w, m.overlay.h) : {index: 0};
@@ -166,11 +187,7 @@
     if (key === m.key) return;
     m.key = key;
     if (m.reliefEnabled && m.doc.layers) {
-      var TA=window.TextureAnimation;
-      m.reliefDoc=Object.assign({},m.doc,{w:frame.w,h:frame.h,layout:null,
-        e:Object.assign({},m.doc.e,{w:frame.w,h:frame.h,animation:null}),
-        data:TA.crop(m.doc.data,frame),
-        layers:m.doc.layers.map(function(layer){return Object.assign({},layer,{data:TA.crop(layer.data,frame),canvas:null,dirty:true})})});
+      m.reliefDoc=reliefFrame(m.doc,frame);
       m.depths=staticDepths(m.reliefDoc);
     }
     var native = paintMaterial(m, frame, overlayFrame, m.canvas, m.overlayCanvas, 1);
@@ -430,7 +447,7 @@
   }
   function addReliefPixels(preview,doc,model,depthField,mirrored,material){
     if(depthField&&MT.hasNegativeRelief(doc.layers))return addSignedReliefPixels(preview,doc,model,depthField);
-    var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
+    var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.opacity>0&&MT.layerDepths(layer).some(depth=>depth>0)});
     if(!layers.length)return;
     var faces=MT.blockReliefFaces(model,doc.id,mirrored);
     if(!faces.length)return;
@@ -513,7 +530,7 @@
   function addSheetReliefPixels(box,doc,w,h,baseDepth,depthField,mirrored){
     if((doc.e.cat!=='block'&&!MT.reliefItem(doc.e))||!staticRelief(doc))throw new Error('Depth relief needs a static texture at least 16 pixels wide and tall.');
     if(MT.hasNegativeRelief(doc.layers))return addSignedSheetReliefPixels(box,doc,w,h,baseDepth,depthField);
-    var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.depth>0&&layer.opacity>0});
+    var layers=(doc.layers||[]).filter(function(layer){return layer.visible&&layer.opacity>0&&MT.layerDepths(layer).some(depth=>depth>0)});
     if(!layers.length)return;
     var surfaces=layerSurfaceImages(doc.layers,new Set(layers));
     var heights=new Float32Array(256),byPixel=Array.from({length:256},function(){return []}),rectangles=[],count=0;
@@ -664,7 +681,7 @@
     // Minecraft rescales the diagonal planes after rotating the cross by 45°.
     var width = crossed ? size * .9 * Math.SQRT2 : size;
     var y = shape === 'crop' ? size / 16 : 0, z = crossed ? 0 : size / 4;
-    var lowest = material.depths ? Math.min(0, ...material.depths) : 0;
+    var lowest = minimumDepth(material);
     var thickness = lowest < 0 ? 2 - lowest * width / 16 : 0;
     var angles = crossed ? [45, -45] : [0, 90, 180, -90];
     function placeOnSheets(cx, cy, cz, w, h, depth, faces, options) {
@@ -745,7 +762,7 @@
         if (token !== this.token) return;
         this.materials = [m];
         var ratio = Math.min(170 / m.w, 170 / m.h), w = m.w * ratio, h = m.h * ratio;
-        var bounds = MT.reliefItem(doc.e) ? MT.itemReliefBounds(m.depths) : null;
+        var bounds = MT.reliefItem(doc.e) ? MT.itemReliefBounds([minimumDepth(m)]) : null;
         var depth = bounds ? (bounds[1] - bounds[0]) * w / 16 : item ? 6 : 1;
         var center = bounds ? (bounds[0] + bounds[1] - 16) * w / 32 : 0;
         this.box(0, 0, center, w, h, depth, sameMaterial(m), {only: ['front', 'back'], reflect: SHEET_BACK});

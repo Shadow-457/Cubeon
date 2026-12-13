@@ -81,8 +81,13 @@ def _entry(raw):
             not isinstance(item.get("name"), str) or not 0 < len(item["name"].strip()) <= 80 or
             not isinstance(item.get("description"), str) or len(item["description"]) > 400):
         raise ValueError("The store returned an invalid cosmetic.")
-    preview = item.get("preview_png")
-    if not isinstance(preview, str) or not 0 < len(preview) <= 32768:
+    _preview_bytes(item.get("preview_png"))
+    return item
+
+
+def _preview_bytes(preview):
+    if (not isinstance(preview, str)
+            or not 0 < len(preview) <= cosmetic_packages.MAX_THUMBNAIL_BYTES * 4 // 3):
         raise ValueError("The cape preview is invalid.")
     try:
         decoded = base64.b64decode(preview, validate=True)
@@ -90,9 +95,9 @@ def _entry(raw):
             if image.format != "PNG" or image.size != (80, 128):
                 raise ValueError("The cape preview is invalid.")
             image.verify()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
         raise ValueError("The cape preview is invalid.") from error
-    return item
+    return decoded
 
 
 def _offset(offset):
@@ -113,6 +118,14 @@ def _page(data, offset):
     return {**data, "items": [item for item in entries if item["id"] not in STORE_IDS]}
 
 
+def _bundled_pages():
+    with BUNDLED_CATALOG_PATH.open("rb") as source:
+        raw = source.read(BUNDLED_CATALOG_BYTES + 1)
+    if len(raw) > BUNDLED_CATALOG_BYTES:
+        raise ValueError("The bundled catalogue is too large.")
+    return json.loads(raw)
+
+
 def cached_page(offset=0, *, max_age=CATALOG_AGE, bundled=True):
     """Validated saved cards for immediate paint; never starts a network job."""
     _offset(offset)
@@ -128,18 +141,57 @@ def cached_page(offset=0, *, max_age=CATALOG_AGE, bundled=True):
         try:
             # The bundled file contains many pages; retain the smaller limit
             # for each selected page and every network/cache response.
-            with BUNDLED_CATALOG_PATH.open("rb") as source:
-                raw = source.read(BUNDLED_CATALOG_BYTES + 1)
-            if len(raw) > BUNDLED_CATALOG_BYTES:
-                return None
-            pages = json.loads(raw)
-            page = pages[str(offset)]
+            page = _bundled_pages()[str(offset)]
             if len(json.dumps(page)) > CATALOG_BYTES:
                 return None
             return _page(page, offset)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
             pass
     return None
+
+
+def cached_model_previews(revisions):
+    """Recover exact-revision art for existing downloads from local Store listings."""
+    missing = {(item_id, digest) for item_id, digest in revisions
+               if isinstance(item_id, str) and isinstance(digest, str)}
+    found = {}
+
+    def collect(page):
+        entries = page.get("items") if isinstance(page, dict) else None
+        if not isinstance(entries, list):
+            return
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            item_id, digest = item.get("id"), item.get("sha256")
+            if isinstance(item_id, str) and isinstance(digest, str) and (item_id, digest) in missing:
+                try:
+                    found[item_id, digest] = _preview_bytes(item.get("preview_png"))
+                except ValueError:
+                    continue
+                missing.remove((item_id, digest))
+
+    if missing:
+        try:
+            endpoint = api_url()
+        except ValueError:
+            return found
+        # An old listing's art still matches its immutable downloaded revision.
+        collect(local_cache.get(_INDEX_NS, [endpoint], 0, max_bytes=BUNDLED_CATALOG_BYTES + 1000))
+        for offset in range(0, 1024, PAGE_SIZE):
+            if not missing:
+                break
+            collect(local_cache.get(_CACHE_NS, [endpoint, offset], 0, max_bytes=CATALOG_BYTES + 1000))
+        if missing and endpoint == DEFAULT_API:
+            try:
+                pages = _bundled_pages()
+                for page in pages.values():
+                    collect(page)
+                    if not missing:
+                        break
+            except (OSError, ValueError, AttributeError, RecursionError):
+                pass
+    return found
 
 
 def fetch_page(offset=0):
@@ -254,7 +306,7 @@ def download(item):
     if len(payload) != item["byte_size"] or hashlib.sha256(payload).hexdigest() != item["sha256"]:
         raise ValueError("The cosmetic download was incomplete or changed. Refresh the store and try again.")
     if item["kind"] != "cape":
-        return cosmetic_packages.install(payload, item)
+        return cosmetic_packages.install(payload, item, thumbnail=base64.b64decode(item["preview_png"]))
     magic = payload.startswith(b"\x89PNG\r\n\x1a\n") if item["mime_type"] == "image/png" else payload[:6] in (b"GIF87a", b"GIF89a")
     if not magic:
         raise ValueError("The downloaded file is not a cape image.")

@@ -35,9 +35,26 @@ class Choice:
 def _providers(selected, runtime, loader=None):
     providers = dict(runtime)
     owners = {}
+    required = {str(identity).lower() for choice in selected.values()
+                for descriptor in choice.meta.get('_descriptors') or [choice.meta]
+                for identity in (descriptor.get('depends') or {})}
     for key, choice in selected.items():
+        optional = set()
+        if loader in ('fabric', 'quilt'):
+            for descriptor in choice.meta.get('_descriptors') or []:
+                identity = str(descriptor.get('id') or '').lower()
+                if identity == key or ({identity} | set(descriptor.get('provided') or {})) & required:
+                    continue
+                # Fabric's solver may omit an unrequired nested mod whose
+                # runtime requirement cannot be met (e.g. C2ME native math).
+                if any(runtime.get(dep) is not None and not mods.version_satisfies(
+                        str(runtime[dep]), predicate, loader=loader)
+                       for dep, predicate in (descriptor.get('depends') or {}).items()
+                       if dep in mods.DOCTOR_RUNTIME_IDS):
+                    optional.add(identity)
+                    optional.update((descriptor.get('provided') or {}).keys())
         for identity, version in choice.provided.items():
-            if identity in mods.DOCTOR_RUNTIME_IDS:
+            if identity in mods.DOCTOR_RUNTIME_IDS or identity in optional:
                 continue
             if providers.get(identity) is None or mods._cmp_versions(version, providers[identity], loader=loader) > 0:
                 providers[identity] = version
@@ -51,6 +68,8 @@ def _descriptors(choice, providers, loader=None):
         if descriptor.get("environment") == "server":
             continue
         identity = str(descriptor.get("id") or "").lower()
+        if providers and identity != choice.key and identity not in providers and loader in ('fabric', 'quilt'):
+            continue
         # Fabric selects the highest bundled provider; a superseded nested
         # module's constraints do not belong to the active graph.
         if identity != choice.key and providers.get(identity) is not None \
@@ -61,7 +80,8 @@ def _descriptors(choice, providers, loader=None):
 
 def _disable_option(choice):
     filename = choice.item["filename"]
-    if choice.item.get("protected") or mods.is_protected_mod(choice.item, filename):
+    if choice.item.get("protected") or mods.is_protected_mod(
+            choice.item, filename, mod_ids=mods.declared_mod_ids(choice.meta)):
         return None
     return dict(filename=filename, owner=choice.key,
                 name=choice.meta.get("name") or choice.item.get("display_name") or filename,
@@ -189,7 +209,8 @@ class Resolver:
                 return reference
         if key == "fabric" or key.startswith("fabric-"):
             return "fabric-api"
-        return {"cloth_config": "cloth-config", "architectury": "architectury-api"}.get(key, key)
+        return {"cloth_config": "cloth-config", "architectury": "architectury-api",
+                "yet_another_config_lib_v3": "yacl", "c2me": "c2me-fabric"}.get(key, key)
 
     def _stage_choice(self, candidate, key, project):
         if not isinstance(candidate, dict) or not candidate.get("url") or not candidate.get("filename"):

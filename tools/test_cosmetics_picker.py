@@ -51,7 +51,7 @@ class CosmeticsPicker(unittest.TestCase):
         self.raster = self.stack.enter_context(patch.object(cosmetics, 'render_thumbnail',
             return_value=Image.new('RGBA', (76, 76), 'white')))
         self.equip = self.stack.enter_context(patch.object(skin_ui.core, 'set_active_cosmetic',
-            side_effect=lambda cfg, slot, item: cfg.update({f'active_{slot}_item': item})))
+            side_effect=lambda cfg, slot, item, **kw: cfg.update({f'active_{slot}_item': item})))
         self.stack.enter_context(patch.object(skin_ui.core, 'set_active_skin',
             side_effect=lambda cfg, filename: cfg.update(active_skin=filename)))
         self.stack.enter_context(patch.object(skin_ui.core, 'set_active_cape',
@@ -119,7 +119,7 @@ class CosmeticsPicker(unittest.TestCase):
         self.assertEqual(self.cfg['active_back_item'], 'back_ember_wings_small')
         self.assertEqual(cards, self.cards())
         self.assertEqual(images, [c for c in fz.walk(self.root) if isinstance(c, ft.Image)])
-        self.assertEqual(self.preview.call_count, 1)
+        self.preview.assert_not_called()
         self.apply('Apply Ember Wings (Small)')
         self.assertEqual(self.equip.call_count, 1)
         self.assertEqual(self.raster.call_count, rendered)
@@ -253,7 +253,8 @@ class CosmeticsPicker(unittest.TestCase):
                         self.assertFalse(page_jobs)
                         self.tab('Aura')
                     page_jobs.pop(0)()
-                    self.assertEqual(self.cards()[:-1], before)
+                    self.assertEqual(self.cards()[1:], before)
+                    self.assertIs(self.grid().cards[0], self.pane().cards[saved['id']])
                     self.assertIn(saved['id'], self.pane().cards)
                     self.assertFalse(self.pane().cards[saved['id']].selected)
                     self.assertTrue(self.pane().cards['aura_butterfly'].selected)
@@ -270,6 +271,80 @@ class CosmeticsPicker(unittest.TestCase):
             self.assertTrue(remove.disabled)
             self.assertFalse(self.pane().cards[saved['id']].selected)
             self.assertIsNotNone(cosmetic_packages.installed(item))
+
+    def test_downloaded_wings_use_saved_previews_in_install_order(self):
+        def png(size, color):
+            output = io.BytesIO()
+            Image.new('RGBA', size, color).save(output, 'PNG')
+            return base64.b64encode(output.getvalue()).decode()
+
+        payload = cosmetic_packages.encode(dict(schema=1, kind='wing',
+            item=dict(slot='back', texture='texture.png', tex_w=8, tex_h=8,
+                      boxes=[dict(origin=[1, 0, 2], size=[1, 1, 1], uv=[0, 0], px=1)]),
+            textures={'texture.png': png((8, 8), 'blue')}))
+        older = dict(id='fixture-older-wing', kind='wing', name='Older Wing', description='Store test',
+                     mime_type=cosmetic_packages.MIME, byte_size=len(payload),
+                     sha256=hashlib.sha256(payload).hexdigest(), preview_png=png((80, 128), 'blue'))
+        newer = dict(older, id='fixture-newer-wing', name='Newer Wing', preview_png=png((80, 128), 'red'))
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(cosmetic_packages, 'DIRECTORY', Path(temp) / 'models'), \
+                patch.object(cosmetics_store.local_cache, 'CACHE_DIR', str(Path(temp) / 'cache')):
+            self.addCleanup(cosmetics.invalidate_cache)
+            legacy = cosmetic_packages.install(payload, older)
+            self.assertIsNone(cosmetic_packages.cached_thumbnail(legacy['id']))
+            os.utime(Path(legacy['_store_directory']) / 'item.json', (1, 1))
+            latest = cosmetic_packages.install(payload, newer, thumbnail=base64.b64decode(newer['preview_png']))
+            cosmetics_store.local_cache.set(cosmetics_store._CACHE_NS,
+                [cosmetics_store.api_url(), 24], {'items': [dict(older, sha256='0' * 64), older]})
+            self.cfg['active_back_item'] = legacy['id']
+            self.tab('Back')
+            self.assertEqual([card.entry['id'] for card in self.grid().cards[:2]],
+                             [latest['id'], legacy['id']])
+            with patch.object(cosmetics_store, '_bytes', side_effect=AssertionError('thumbnail fetched bytes')):
+                self.jobs.pop(0)()
+            for item, listing in ((latest, newer), (legacy, older)):
+                card = self.pane().cards[item['id']]
+                expected = base64.b64decode(listing['preview_png'])
+                self.assertEqual(card.image.src, expected)
+                self.assertEqual(cosmetic_packages.cached_thumbnail(item['id']), expected)
+            self.assertFalse(any(call.args[0].get('_store_directory') for call in self.raster.call_args_list))
+
+    def test_repaired_pet_thumbnail_does_not_reuse_the_old_store_poster(self):
+        stream = io.BytesIO()
+        Image.new('RGBA', (76, 76), 'red').save(stream, 'PNG')
+        stale = stream.getvalue()
+        payload = cosmetic_packages.encode(dict(schema=1, kind='pet',
+            item=dict(slot='shoulder', texture='texture.png', tex_w=76, tex_h=76,
+                      boxes=[dict(origin=[-8, -1, 0], size=[1, 1, 1], uv=[0, 0], px=1)]),
+            textures={'texture.png': base64.b64encode(stale).decode()}))
+        listing = dict(id='cubeon-amber-honey-bee', kind='pet', name='Bee', description='',
+                       sha256=hashlib.sha256(payload).hexdigest())
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(cosmetic_packages, 'DIRECTORY', Path(temporary)), \
+                patch.object(cosmetics_store, 'cached_model_previews', side_effect=AssertionError('old pet poster')):
+            self.addCleanup(cosmetics.invalidate_cache)
+            pet = cosmetic_packages.install(payload, listing, thumbnail=stale)
+            service = skin_ui.ThumbnailService(None)
+            rendered = service.render('cosmetic', pet['id'], pet)
+            self.assertNotEqual(rendered, stale)
+            self.assertEqual(cosmetic_packages.cached_thumbnail(pet['id']), stale)
+            self.assertEqual(cosmetic_packages.cached_thumbnail(pet['id'], pet_rig=True), rendered)
+            before = self.raster.call_count
+            self.assertEqual(skin_ui.ThumbnailService(None).render('cosmetic', pet['id'], pet), rendered)
+            self.assertEqual(self.raster.call_count, before)
+
+    def test_downloaded_capes_precede_existing_cards(self):
+        entries = [dict(filename='local.png', name='Local Cape')]
+        with patch.object(skin_ui.core, 'list_capes', side_effect=lambda: list(entries)):
+            self.tab('Cape')
+            before = self.cards()
+            entries.append(dict(filename='older.png', name='Older Cape', store_id='older-cape'))
+            self.pane().refresh_cards()
+            older = self.cards()[0]
+            entries.append(dict(filename='newer.png', name='Newer Cape', store_id='newer-cape'))
+            self.pane().refresh_cards()
+            self.assertIs(self.cards()[0], self.pane().cards['newer.png'].control)
+            self.assertEqual(self.cards()[1:], [older, *before])
 
     def test_head_and_downloaded_feet_use_the_existing_picker(self):
         self.tab('Head')
@@ -293,7 +368,7 @@ class CosmeticsPicker(unittest.TestCase):
             return original_items(slot, directory) + (extra if slot in (None, "back") else [])
         def get(item_id, directory=None):
             return next((item for item in extra if item["id"] == item_id), None) or original_get(item_id, directory)
-        def delete(cfg, item_id):
+        def delete(cfg, item_id, **kw):
             extra.clear()
             if cfg.get("active_back_item") == item_id:
                 cfg["active_back_item"] = None
@@ -307,15 +382,20 @@ class CosmeticsPicker(unittest.TestCase):
             self.preview.reset_mock()
             button = next(c for c in fz.walk(downloaded) if isinstance(c, ft.PopupMenuItem) and hint_message(c.tooltip) == "Delete")
             button.on_click(None)
-            remove.assert_called_once_with(self.cfg, entry["id"])
+            remove.assert_called_once_with(self.cfg, entry["id"], live_game_dirs=())
             self.assertEqual(self.cards(), [card for card in cards if card is not downloaded])
             self.assertEqual(images, [c for card in self.cards() for c in fz.walk(card) if isinstance(c, ft.Image)])
             self.assertIsNone(self.cfg["active_back_item"])
             self.assertEqual(self.cfg["active_shoulder_item"], "shoulder_ember_fox")
-            self.assertEqual(self.preview.call_count, 1)
+            self.preview.assert_not_called()
             self.assertEqual(self.page.update_calls, 0)
 
     def test_skin_and_cape_choices_retain_their_images(self):
+        wardrobe = self.root.wardrobe
+        stage = wardrobe.layout.preview
+        self.assertTrue(stage.visible)
+        self.assertEqual(wardrobe.ctx.appearance.render_size, (320, 440))
+        self.assertFalse(wardrobe.ctx.appearance.include_cosmetics)
         cards = self.cards()
         self.apply('Apply steve')
         self.assertEqual(self.cfg['active_skin'], 'steve.png')
@@ -327,6 +407,13 @@ class CosmeticsPicker(unittest.TestCase):
         self.apply('Apply Cubeon Cape (Default)')
         self.assertFalse(self.cfg['hide_cubeon_cape'])
         self.assertEqual(cards, self.cards())
+        self.assertTrue(stage.visible)
+        self.tab('Head')
+        self.assertFalse(stage.visible)
+        self.assertEqual(wardrobe.layout.picker.col, {"xs": 12})
+        self.tab('Skin')
+        self.assertIs(wardrobe.layout.preview, stage)
+        self.assertTrue(stage.visible)
         self.assertEqual(self.page.update_calls, 0)
 
     def test_cached_category_switch_only_sends_visibility_without_remounting(self):
@@ -444,9 +531,10 @@ class CosmeticsPicker(unittest.TestCase):
             self.assertIs(model.controls[1], image)
             self.assertLessEqual(model.width, 176 if width < 760 else 320)
             self.root.set_viewport_height(600)
-            self.assertEqual(picker.height, 200 if width < 760 else 410)
+            self.assertEqual(picker.height, 248 if width < 760 else 410)
+            self.assertEqual(picker.col, {"xs": 12 if width < 760 else 8})
             self.root.set_viewport_height(900)
-            self.assertEqual(picker.height, 320 if width < 760 else 710)
+            self.assertEqual(picker.height, 420 if width < 760 else 710)
             self.assertIn(scroll, list(fz.walk(picker)))
         self.assertEqual(scroll.scroll, ft.ScrollMode.AUTO)
         self.assertTrue(scroll.expand)

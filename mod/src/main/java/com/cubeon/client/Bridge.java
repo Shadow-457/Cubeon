@@ -84,11 +84,16 @@ public final class Bridge {
     /** One roster entry, exactly as the launcher's Friends list showed it. */
     public record Friend(String name, boolean online, String version, String status,
                          boolean invited, boolean whitelisted, String uid,
-                         String minecraftUsername) {
+                         String minecraftUsername, int unread, long lastMessageAt) {
 
         public Friend(String name, boolean online, String version, String status,
                       boolean invited, boolean whitelisted) {
             this(name, online, version, status, invited, whitelisted, "", "");
+        }
+
+        public Friend(String name, boolean online, String version, String status,
+                      boolean invited, boolean whitelisted, String uid, String minecraftUsername) {
+            this(name, online, version, status, invited, whitelisted, uid, minecraftUsername, 0, 0);
         }
 
         public String displayName() {
@@ -769,11 +774,15 @@ public final class Bridge {
                     Json.bool(item, "invited", false),
                     Json.bool(item, "whitelisted", false),
                     uidOf(item, "uid"),
-                    minecraftUsername(Json.str(item, "minecraft_username", ""))));
+                    minecraftUsername(Json.str(item, "minecraft_username", "")),
+                    (int) Math.max(0, Math.min(Integer.MAX_VALUE, sequence(item, "unread"))),
+                    Math.max(0, sequence(item, "last_ts"))));
         }
-        // Online first, then alphabetical - the same ordering the launcher's
-        // roster used, so the two lists read identically.
+        // Keep conversations in the same latest-message order as launcher chat.
         friends.sort((a, b) -> {
+            int latest = Long.compare(b.lastMessageAt(), a.lastMessageAt());
+            if (latest != 0) return latest;
+            if ((a.unread() > 0) != (b.unread() > 0)) return a.unread() > 0 ? -1 : 1;
             if (a.online() != b.online()) {
                 return a.online() ? -1 : 1;
             }

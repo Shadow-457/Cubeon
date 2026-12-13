@@ -36,6 +36,7 @@ source and contract tests when changing a route or message format.
 
 - [Skins and capes](protocols/skins-api.md)
 - [Neon cosmetics store](development/cosmetics-store.md): sample, owner uploads and public downloads.
+- [Client delivery](development/client-delivery.md): Neon client releases, instance downloads and version badges.
 - [Invite codes](protocols/invites-api.md)
 - [Friends WebSocket](protocols/friends-api.md)
 - [Worker deployment](../worker/README.md)

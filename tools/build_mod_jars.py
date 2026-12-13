@@ -36,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -48,6 +49,8 @@ CACHE = os.path.join(HOME, ".cubeon_launcher", "cache")
 # assets folder is a self-contained shippable (a packaged launcher reads ONLY
 # this location - see cubeonfriends.find_jar).
 ASSETS_JARS = os.path.join(ROOT, "assets", "jars")
+CLIENT_V2_DIR = Path(ROOT, "cubeon-client-v2")
+CLIENT_V2_ASSETS = Path(ASSETS_JARS, "client-v2")
 LOGO_ASSETS = {
     "assets/cubeon-client/icon.png": Path(ROOT, "assets/icon_128.png"),
     "assets/cubeon-client/textures/font/cubeon_client.png": Path(ROOT, "assets/icon_16.png"),
@@ -306,7 +309,7 @@ def find_gradle_jvm():
     return found[0] if found else (0, None)
 
 
-def build_with_gradle(bracket, jar_name, gradle, jvm_home):
+def build_with_gradle(bracket, jar_name, gradle, jvm_home, *, v2_compat=False, offline=False):
     if not gradle:
         return None, ("no gradle found (install Gradle, or add a wrapper to mod/) - "
                       "loom is what remaps the obfuscated brackets and what can "
@@ -316,12 +319,62 @@ def build_with_gradle(bracket, jar_name, gradle, jvm_home):
                       f"(loom 1.18 needs one). Install one in ~/jdks or set JAVA_HOME.")
     env = dict(os.environ)
     env["JAVA_HOME"] = jvm_home
-    run = subprocess.run(gradle + ["build", f"-PmcVersion={bracket['key']}"],
+    tasks = ["assemble", "-PclientV2Compat"] if v2_compat else ["build"]
+    if offline:
+        tasks.append("--offline")
+    run = subprocess.run(gradle + tasks + [f"-PmcVersion={bracket['key']}"],
                          cwd=MOD_DIR, env=env)
     path = os.path.join(LIBS_DIR, jar_name)
     if run.returncode != 0 or not os.path.isfile(path):
         return None, "gradle build failed"
     return path, None
+
+
+def build_full_v2(bracket, version, jar_name, jvm_home, *, offline=False):
+    wrapper = CLIENT_V2_DIR / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    if not jvm_home or not wrapper.is_file():
+        return None, "the full v2 build needs its private source and a JDK 25+"
+    env = {**os.environ, "JAVA_HOME": jvm_home}
+    key = bracket["key"]
+    command = [str(wrapper), "assemble", f"-Pminecraft_version={key}",
+               f"-Pmod_version={version}+mc{key}"]
+    if key in {"1.21.11", "1.20.1"}:
+        command.append("-Ploom_version=1.19.7")
+    if offline:
+        command.append("--offline")
+    run = subprocess.run(command, cwd=CLIENT_V2_DIR, env=env)
+    path = CLIENT_V2_DIR / "build" / "libs" / jar_name
+    if run.returncode or not path.is_file():
+        return None, "full v2 assembly failed"
+    return str(path), None
+
+
+def stage_v2(path, jar_name, bracket, version, *, full_v2):
+    with zipfile.ZipFile(path) as jar:
+        metadata = json.loads(jar.read("fabric.mod.json"))
+        entry = "cubeon-client-v2.ui.mixins.json"
+        menu = json.loads(jar.read(entry))
+        if entry not in [m["config"] if isinstance(m, dict) else m for m in metadata["mixins"]]:
+            raise ValueError("the native menu mixin config is not registered")
+        if "HomeMenuMixin" not in menu["client"]:
+            raise ValueError("the native menu shortcut hook is not registered")
+        jar.getinfo("com/cubeon/client/v2/mixin/HomeMenuMixin.class")
+        if full_v2:
+            jar.getinfo("net/cubeonclient/hud/gui/screens/ClickGUIScreen.class")
+    if (metadata["id"] != "cubeon-client"
+            or metadata["version"] != f"{version}+mc{bracket['key']}"
+            or metadata["depends"]["minecraft"] != bracket["depends"]):
+        raise ValueError("the JAR descriptor does not match this Fabric bracket")
+    CLIENT_V2_ASSETS.mkdir(parents=True, exist_ok=True)
+    destination = CLIENT_V2_ASSETS / jar_name
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        shutil.copyfile(path, temporary)
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return str(destination)
 
 
 def verify(jar_path, bracket=None, *, allow_retained_release=False,
@@ -526,11 +579,16 @@ def main(argv=None):
     parser.add_argument("brackets", nargs="*", help="bracket keys to build; default all")
     parser.add_argument("--list", action="store_true", help="print the matrix and exit")
     parser.add_argument("--no-copy", action="store_true",
-                        help="leave the jars in mod/build/libs instead of copying")
+                        help="leave the jars in their Gradle output directories")
+    parser.add_argument("--client-v2", action="store_true",
+                        help="assemble the private v2 launcher bundle and native compatibility builds")
+    parser.add_argument("--offline", action="store_true", help="use cached Gradle dependencies")
     args = parser.parse_args(argv)
 
     matrix = load_matrix()
-    version = matrix.get("mod_version", "1.0.0")
+    v2 = matrix["client_v2"] if args.client_v2 else None
+    default_version = v2["version"] if v2 else matrix.get("mod_version", "1.0.0")
+    full_ports = v2.get("full_ports", {}) if v2 else {}
     wanted = args.brackets or [b["key"] for b in matrix["brackets"]]
     known = {b["key"]: b for b in matrix["brackets"]}
 
@@ -548,14 +606,15 @@ def main(argv=None):
         print("known: " + ", ".join(known))
         return 2
 
-    for entry, source in LOGO_ASSETS.items():
-        shutil.copyfile(source, Path(MOD_DIR, "src/main/resources", entry))
-    Path(MOD_DIR, "src/main/resources", STARTUP_LOGO_PIXELS).write_bytes(startup_logo_pixels())
+    if not v2:
+        for entry, source in LOGO_ASSETS.items():
+            shutil.copyfile(source, Path(MOD_DIR, "src/main/resources", entry))
+        Path(MOD_DIR, "src/main/resources", STARTUP_LOGO_PIXELS).write_bytes(startup_logo_pixels())
 
-    if not regenerate_cosmetics():
-        print("could not regenerate the cosmetics bundle; refusing to build "
-              "a jar whose art disagrees with the launcher preview")
-        return 1
+        if not regenerate_cosmetics():
+            print("could not regenerate the cosmetics bundle; refusing to build "
+                  "a jar whose art disagrees with the launcher preview")
+            return 1
 
     gradle = gradle_command()
     jvm_feature, jvm_home = find_gradle_jvm()
@@ -568,33 +627,42 @@ def main(argv=None):
     built, failed = [], []
     for key in wanted:
         bracket = known[key]
+        version = full_ports.get(key, default_version)
         jar = matrix["jar_name"].replace("{version}", version).replace("{key}", key)
         print(f"\n=== {key} -> {jar} (gradle+loom, {'+'.join(bracket['overlays'])}) ===")
 
-        path, error = build_with_gradle(bracket, jar, gradle, jvm_home)
+        full_v2 = v2 and (key == v2["full_bracket"] or key in full_ports)
+        if full_v2:
+            path, error = build_full_v2(bracket, version, jar, jvm_home, offline=args.offline)
+        else:
+            path, error = build_with_gradle(
+                bracket, jar, gradle, jvm_home, v2_compat=bool(v2), offline=args.offline)
         if error:
             print("      " + error)
             failed.append(key)
             continue
 
-        error = verify(path, bracket, require_catalog_resources=True)
+        error = None if full_v2 else verify(path, bracket, require_catalog_resources=True)
         if error:
             print("      " + error)
             failed.append(key)
             continue
-        print(f"      built and verified: {path}")
+        print(f"      built: {path}")
 
         if args.no_copy:
             built.append(path)
             continue
         try:
+            if v2:
+                built.append(stage_v2(path, jar, bracket, version, full_v2=full_v2))
+                continue
             os.makedirs(CACHE, exist_ok=True)
             shutil.copyfile(path, os.path.join(CACHE, jar))
             os.makedirs(ASSETS_JARS, exist_ok=True)
             shutil.copyfile(path, os.path.join(ASSETS_JARS, jar))
             built.append(os.path.join(CACHE, jar))
             built.append(os.path.join(ASSETS_JARS, jar))
-        except OSError as exc:
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
             print(f"      built but could not copy: {exc}")
             failed.append(key)
 

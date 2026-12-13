@@ -822,10 +822,17 @@ svg.i{width:19px;height:19px}
 .ed .layer-opacity {display:grid;grid-template-columns:48px minmax(0,1fr) 38px;font-size:11px}
 .ed .layer-opacity input {width:100%;min-width:0;margin:0}
 .ed .layer-opacity output {text-align:right;min-width:0}
-.ed .layer-depth {grid-template-columns:48px minmax(0,1fr) auto}
-.ed .layer-depth-number {display:flex;align-items:center;gap:3px}
-.ed .layer-depth-number input {width:7ch;padding:3px 4px;text-align:right;font-variant-numeric:tabular-nums;appearance:textfield}
-.ed .layer-depth-number input::-webkit-inner-spin-button {appearance:none;margin:0}
+.ed .depth-brush-options h5 {overflow-wrap:anywhere}
+.ed .depth-brush-options .fr2 {display:block}
+.ed .depth-brush-options .sgs {min-width:0;justify-content:stretch}
+.ed .depth-brush-options .sg {flex:1;min-width:0;padding:6px;text-align:center;font-size:11px}
+.ed .depth-brush-options .sg[aria-pressed=true] {background:var(--sel);color:var(--acc);box-shadow:inset 0 -2px var(--acc)}
+.ed .depth-brush-amount {display:grid;grid-template-columns:58px minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 0;font-size:11px;color:var(--muted)}
+.ed .depth-brush-amount input[type=range] {width:100%;min-width:0;margin:0;accent-color:var(--acc)}
+.ed .depth-brush-value {display:flex;align-items:center;gap:4px}
+.ed .depth-brush-value input {width:7ch;padding:3px 4px;text-align:right;font-variant-numeric:tabular-nums;appearance:textfield}
+.ed .depth-brush-value input::-webkit-inner-spin-button {appearance:none;margin:0}
+.ed .depth-brush-help {display:block;padding:10px 0 0;color:var(--muted);font-size:10px;line-height:1.5}
 .ed .layer-mirror {display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:var(--muted)}
 .ed .layer-mirror input {margin:0;accent-color:var(--acc)}
 .ed .layer-name {font-size:11px}

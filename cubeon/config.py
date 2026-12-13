@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 
+from .cosmetic_retirement import FIRE_AURA_ID
 from .paths import CONFIG_PATH, CUBEON_HOME
 
 _SAVE_LOCK = threading.Lock()
@@ -97,16 +98,51 @@ def client_ram_max_mb(system_ram_mb: int) -> int:
                system_ram_mb // CLIENT_RAM_STEP_MB * CLIENT_RAM_STEP_MB)
 
 
+def _pack_memory_mb(version_id: str) -> int:
+    """Read only pack-provided memory hints. Never probe the shared game root."""
+    from . import mods, paths
+    from .file_safety import inside
+
+    result = 0
+    try:
+        if not mods.is_modpack_profile(version_id=version_id):
+            return 0
+        meta = mods.read_instance_meta(version_id) or {}
+        game = paths.game_dir_for(version_id, create=False)
+        path = os.path.join(game, "config", "memorysettings.json")
+        hint = meta.get("recommended_ram_mb")
+        result = hint if type(hint) is int and 1024 <= hint <= 32768 else 0
+        if game == paths.MINECRAFT_DIR or not inside(game, path) or not os.path.isfile(path):
+            return result
+        # Memory Settings uses JSON with whole-line // comments.
+        with open(path, "rb") as source:
+            raw = source.read(65537)
+        if len(raw) <= 65536:
+            data = json.loads("\n".join(line for line in raw.decode("utf-8-sig").splitlines()
+                                      if not line.lstrip().startswith("//")))
+            minimum = data["minimumClient"]["minimumClient"]
+            if type(minimum) is int and 1024 <= minimum <= 32768:
+                result = max(result, minimum)
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, RecursionError):
+        return result
+    return result
+
+
 def instance_ram_mb(cfg: dict, version_id: str | None, system_ram_mb: int) -> int:
     """Resolve the heap setting for one launch, with the old setting as default."""
     preferences = cfg.get("instance_ram")
     value = preferences.get(version_id) if version_id and isinstance(preferences, dict) else None
-    if type(value) is not int:
+    inherited = type(value) is not int
+    if inherited:
         value = cfg.get("ram_mb")
     if type(value) is not int:
         value = min(recommended_max_ram_mb(system_ram_mb), DEFAULT_HEAP_CEILING_MB)
     if value > client_ram_max_mb(system_ram_mb):
         value = recommended_max_ram_mb(system_ram_mb)
+    if inherited and version_id:
+        hint = _pack_memory_mb(version_id)
+        rounded = -(-hint // CLIENT_RAM_STEP_MB) * CLIENT_RAM_STEP_MB
+        value = max(value, min(rounded, recommended_max_ram_mb(system_ram_mb)))
     return max(value, MIN_CLIENT_RAM_MB)
 
 
@@ -115,6 +151,9 @@ DEFAULT_CONFIG = {
     "ram_mb": 4096,
     "instance_ram": {},
     "last_version": None,
+    "last_tab": "play",
+    "last_settings_section": "account",
+    "close_to_tray": True,
     "java_path": None,  # None = auto-detect
     # Launcher language (cubeon/i18n.py). None means "detect from the OS on
     # first run, then remember what was detected" - main.py persists the
@@ -173,15 +212,14 @@ DEFAULT_CONFIG = {
     # that removes the whole Friends backend; this is the user's per-launch
     # choice about the jar.
     "client_mod_enabled": True,
-    # With FPS Boost on, also make sure compatible performance mods
-    # (Sodium, Lithium, ImmediatelyFast, EntityCulling, FerriteCore, ModernFix
-    # and BadOptimizations) are present when compatible builds exist.
+    # With Performance/tweaks on, install compatible performance/tweak mods
+    # and libraries from perf_mods.PERF_MODS when matching builds exist.
     # Native ports cover Forge/NeoForge; Quilt uses compatible Fabric builds.
     # Independent of the Cubeon Client menu/HUD switch. Turning this off
-    # skips automatic mod additions; the FPS Boost graphics transition still runs.
+    # skips automatic mod additions; the Performance/tweaks graphics transition still runs.
     # Legacy managed More Culling retirement still runs before Play.
     "perf_mods_enabled": True,
-    # Play's FPS Boost controls compatible mod additions and per-instance
+    # Play's Performance/tweaks controls compatible mod additions and per-instance
     # graphics transitions. Apply once, preserve later in-game edits, and
     # restore only unchanged boost values on OFF. The old max_fps_enabled key
     # is migrated below. Explicit settings sync also manages distances/caps.
@@ -374,6 +412,8 @@ def load_config() -> dict:
 
         if status == "ok":
             cfg = {**DEFAULT_CONFIG, **data}
+            if cfg.get("active_aura_item") == FIRE_AURA_ID:
+                cfg["active_aura_item"] = None
             # Key migration: max_fps_enabled -> fps_boost_enabled (2026-10-15,
             # the toggle moved from Settings to the Play menu and gained the
             # restore-on-off behaviour). The user's ON/OFF choice carries over.

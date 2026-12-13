@@ -1,4 +1,6 @@
 package com.cubeon.client.hud.screen;
+
+import net.minecraft.client.Minecraft;
 import com.cubeon.client.hud.CubeonHudConfig;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -11,6 +13,7 @@ import com.cubeon.client.hud.CubeonHud;
 import com.cubeon.client.hud.CubeonHud.Overlay;
 import com.cubeon.client.ui.ClientUi;
 import com.cubeon.client.ui.HudMenu;
+import com.cubeon.client.ui.MenuLayout;
 
 /** Cubeon HUD settings, with custom cards and native input adapters. */
 public final class CubeonHudMenuScreen extends Screen {
@@ -29,6 +32,8 @@ public final class CubeonHudMenuScreen extends Screen {
         public void setScale(int index, float value) { CubeonHudConfig.get().setScaleForLive(CubeonHud.slotOf(OVERLAYS[index]), value); }
         public void save() { CubeonHudConfig.save(); }
         public boolean menuAnimations() { return CubeonHudConfig.get().menuAnimations; }
+        public float menuScale() { return CubeonHudConfig.get().menuScale; }
+        public void setMenuScale(float value) { CubeonHudConfig.get().menuScale = value; }
         public boolean ownNameTag() { return CubeonHudConfig.get().showOwnNameTag; }
         public boolean health() { return CubeonHudConfig.get().showEnemyHealth; }
         public boolean animations() { return CubeonHudConfig.get().cosmeticAnimations; }
@@ -41,8 +46,36 @@ public final class CubeonHudMenuScreen extends Screen {
         public void setBlurIntensity(float value) { CubeonHudConfig.get().cameraBlurIntensity=value; com.cubeon.client.hud.blur.CameraBlurRenderer.reset(); }
         public boolean sprint() { return CubeonHudConfig.get().autoSprint; }
         public boolean worldClock() { return CubeonHudConfig.get().worldClock; }
+        public boolean armorSlot(int slot) { return CubeonHudConfig.get().armorSlot(slot); }
+        public void toggleArmorSlot(int slot) { CubeonHudConfig.get().toggleArmorSlot(slot); }
+        public boolean canEditHud() { return minecraft != null && minecraft.player != null; }
     };
-    public CubeonHudMenuScreen() { super(Component.translatable("cubeonclient.menu.title")); }
+    private final Screen origin;
+    public CubeonHudMenuScreen() { this(null); }
+    public CubeonHudMenuScreen(Screen origin) {
+        super(Component.translatable("cubeonclient.menu.title"));
+        this.origin = origin;
+    }
+    public static void open() { Minecraft.getInstance().setScreen(new CubeonHudMenuScreen()); }
+    public static void openPage(MenuLayout.Page page, Screen parent) {
+        var client = net.minecraft.client.Minecraft.getInstance();
+        CubeonHudMenuScreen mods = parent instanceof CubeonHudMenuScreen menu ? menu : new CubeonHudMenuScreen(parent);
+        Screen next = switch (page) {
+            case MODS, SETTINGS -> {
+                mods.menu.activate(page == MenuLayout.Page.MODS ? HudMenu.MODS : HudMenu.CLIENT_SETTINGS);
+                yield mods;
+            }
+            case FRIENDS -> new FriendsChatScreen(mods);
+            case COSMETICS -> new SkinLibraryScreen(mods);
+            case EDIT -> client.player == null ? null : new MoveOverlayScreen(mods);
+        };
+        if (next != null) client.setScreen(next);
+    }
+    static void openOverlaySettings(Screen editor, Overlay overlay) {
+        var details = new CubeonHudMenuScreen(editor);
+        details.menu.showOverlaySettings(overlay.ordinal());
+        Minecraft.getInstance().setScreen(details);
+    }
     @Override protected void init() { menu.layout(this.width, this.height); }
     @Override public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         if (minecraft.level == null) extractPanorama(graphics, partialTick);
@@ -52,22 +85,12 @@ public final class CubeonHudMenuScreen extends Screen {
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
         menu.render(canvas(graphics), this.width, this.height, mouseX, mouseY, settings);
+        ClientUiDraw.hudPreview(graphics, menu.preview(), this.width, this.height);
     }
 
-    private ClientUi.Canvas canvas(GuiGraphicsExtractor graphics) { return new ClientUi.Canvas() {
-            public void fill(int x0, int y0, int x1, int y1, int color) { graphics.fill(x0, y0, x1, y1, color); }
-            public boolean textures() { return true; }
-            public void image(String path, int x, int y, int w, int h, int u, int v,
-                              int regionW, int regionH, int textureW, int textureH, int color) {
-                ClientUiDraw.image(graphics, path, x, y, w, h, u, v, regionW, regionH, textureW, textureH, color);
-            }
-            public void text(String value, int x, int y, int color) {
-                var label = Component.literal(value);
-                graphics.text(font, label, x - font.width(label) / 2, y, color, false);
-            }
-            public int width(String value) { return font.width(Component.literal(value)); }
-            public String translate(String key) { return Component.translatable(key).getString(); }
-        }; }
+    private ClientUi.Canvas canvas(GuiGraphicsExtractor graphics) {
+        return ClientUiDraw.canvas(graphics, font);
+    }
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (event.button() == 1) { onClose(); return true; }
         if (event.button() == 0) { boolean handled = menu.beginScale(event.x(), event.y()) || choose(menu.hit(event.x(), event.y())); return handled; }
@@ -91,6 +114,7 @@ public final class CubeonHudMenuScreen extends Screen {
     }
 
     private boolean key(int key) {
+        if (key == GLFW.GLFW_KEY_ESCAPE && origin instanceof MoveOverlayScreen && menu.showingDetails()) { onClose(); return true; }
         if (key == GLFW.GLFW_KEY_ESCAPE && menu.back()) return true;
         if (key == GLFW.GLFW_KEY_BACKSPACE && menu.backspace()) return true;
         if (menu.searchFocused()) {
@@ -112,6 +136,7 @@ public final class CubeonHudMenuScreen extends Screen {
 
     private boolean choose(int action) {
         if (action < 0 || action >= HudMenu.ACTION_COUNT) return false;
+        if (action == HudMenu.BACK && origin instanceof MoveOverlayScreen) { onClose(); return true; }
         menu.press(action);
         minecraft.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK, 1.0F));
         if (menu.activate(action)) return true;
@@ -131,13 +156,17 @@ public final class CubeonHudMenuScreen extends Screen {
                     }
                     CubeonHudConfig.save();
                 }
-                case 1 -> { if (this.minecraft != null) this.minecraft.setScreen(new MoveOverlayScreen(this, overlay)); }
+                case 1 -> {
+                    if (origin instanceof MoveOverlayScreen) onClose();
+                    else if (this.minecraft != null && this.minecraft.player != null)
+                        this.minecraft.setScreen(new MoveOverlayScreen(this, overlay));
+                }
                 case 2 -> { /* Size is controlled by the slider, including arrow keys. */ }
             }
             return true;
         }
         switch (action) {
-            case HudMenu.HUD_EDITOR -> { if (this.minecraft != null) this.minecraft.setScreen(new MoveOverlayScreen(this)); }
+            case HudMenu.HUD_EDITOR -> { if (this.minecraft != null && this.minecraft.player != null) this.minecraft.setScreen(new MoveOverlayScreen(this)); }
             case HudMenu.SKINS -> { if (this.minecraft != null) this.minecraft.setScreen(new SkinLibraryScreen(this)); }
             case HudMenu.FRIENDS -> { if (this.minecraft != null) this.minecraft.setScreen(new FriendsChatScreen(this)); }
             case HudMenu.EMOTES -> { if (this.minecraft != null) this.minecraft.setScreen(new EmoteMenuScreen()); }
@@ -163,7 +192,7 @@ public final class CubeonHudMenuScreen extends Screen {
     @Override public void removed() { menu.finishScale(); CubeonHudConfig.save(); }
     @Override public void onClose() {
         CubeonHudConfig.save();
-        if (this.minecraft != null) this.minecraft.setScreen(null);
+        if (this.minecraft != null) this.minecraft.setScreen(origin);
     }
-    @Override public boolean isPauseScreen() { return false; }
+    @Override public boolean isPauseScreen() { return origin != null && origin.isPauseScreen(); }
 }

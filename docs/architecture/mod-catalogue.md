@@ -6,6 +6,11 @@ part of the browse session key alongside the instance, query, and filters.
 Each tab retains its cached pages and retries its own failed requests.
 Pasted project and file links select the matching provider.
 
+Opening a mod detail page keeps the native catalogue mounted so Back returns
+to the same cards. The Browse and Installed views switch immediately. The
+shared grid hosts keep their zero-duration opacity and offset controls in
+place so Flutter retains the scroll position and routes clicks to the active view.
+
 `cubeon/mod_catalogue.py` owns CurseForge normalization, provider identities,
 link parsing and required-dependency traversal. Existing functions in
 `cubeon/mods.py` default to Modrinth and accept a `source` keyword or a qualified

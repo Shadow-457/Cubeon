@@ -915,7 +915,7 @@ def search_content(content_type: str, query: str, mc_version: str | None = None,
             "index": modrinth_search_index(query),
         }
         data = net.get_json(f"{MODRINTH_API}/search", params=params,
-                            headers=modrinth_headers(), timeout=15)
+                            headers=modrinth_headers(), timeout=(3, 10), attempts=1)
 
         results = []
         for hit in data.get("hits", []):

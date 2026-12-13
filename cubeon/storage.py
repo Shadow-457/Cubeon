@@ -460,6 +460,8 @@ def _reconcile_mod_removals(profile, loader=None):
                    for other in current.values()):
                 continue  # A newer build replaced this filename, not a manual opt-out.
             perf_mods.remember_removal(profile, name, meta, loader)
+            if mods.is_cubeon_client_mod(name) and not mods.is_cubeon_client_mod(name, mod_ids=(meta.get("id"),)):
+                continue  # A same-named local mod does not opt out of Cubeon Client.
             removed.add(name)
     updated = {"files": current, "removed": sorted(removed)}
     if updated != prior:
@@ -467,10 +469,13 @@ def _reconcile_mod_removals(profile, loader=None):
     return updated
 
 
-def managed_removed(profile, prefix):
-    if any(p.name.lower().startswith(prefix) for p in Path(profile).glob("*.jar")):
+def managed_removed(profile, prefix, *, matches_name=None):
+    def matches(path):
+        return path.name.lower().startswith(prefix) and (matches_name is None or matches_name(path.name))
+
+    if any(matches(p) for p in Path(profile).glob("*.jar")):
         return False
-    if any(p.name.lower().startswith(prefix) for p in Path(profile).glob("*.jar.disabled")):
+    if any(matches(p) for p in Path(profile).glob("*.jar.disabled")):
         return True
     data = _read(Path(metadata_path(profile, "installed-files.json")), {})
     return any(name.lower().startswith(prefix) for name in data.get("removed", []))

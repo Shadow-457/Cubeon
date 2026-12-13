@@ -10,6 +10,7 @@ import java.util.UUID;
 
 /** Client-thread-only, bounded active poses. No timers or rendering-thread I/O. */
 public final class EmoteState {
+    public static final int CLASSIC_COUNT = 10;
     // Append only: stored wheel choices and existing clients retain the original IDs.
     public static final String[] NAMES = {"wave", "dance", "bow", "salute", "shrug", "point",
             "clap", "laugh", "sit", "celebrate", "nod", "shake", "think", "cry", "angry",

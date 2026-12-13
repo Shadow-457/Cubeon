@@ -547,7 +547,8 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
                        account_pane=None, on_replay_onboarding=None,
                        on_motion_change=None, detected_java_label=None,
                        java_runtime_pane=None, assets_dir=None, artwork_version=None,
-                       ram_instance_note=None):
+                       ram_instance_note=None, on_tray_change=None,
+                       on_account_selected=None):
     """Assemble Settings from the existing controls and callbacks.
 
     `save_width_height_java` is main.py's save_settings() minus the button
@@ -807,6 +808,24 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
             i18n.t("Custom title bar"),
             "Restart to apply",
             custom_chrome_cb))
+    if on_tray_change is not None:
+        tray_switch = ft.Switch(value=bool(cfg.get("close_to_tray", True)),
+                                active_color=ACCENT, scale=0.85, data="settings-close-to-tray")
+
+        def _tray_changed(_event):
+            ft.context.disable_auto_update()
+            with thread_safe_ui.TREE_LOCK:
+                previous = bool(cfg.get("close_to_tray", True))
+                enabled = bool(tray_switch.value)
+                if _save_preference(cfg, "close_to_tray", enabled, set_status=set_status,
+                                    error="Couldn't save the system tray setting"):
+                    on_tray_change(enabled)
+                else:
+                    tray_switch.value = previous
+                thread_safe_ui.refresh(tray_switch)
+
+        tray_switch.on_change = _tray_changed
+        launcher_rows.append(row("Close to system tray", "Open or quit Cubeon from the tray icon", tray_switch))
     launcher_rows.append(row(
         "Animations",
         "Off reduces movement",
@@ -1024,7 +1043,10 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
                 _rebuild_rail()
                 thread_safe_ui.refresh(compact_rail if layout["compact"] else rail)
                 thread_safe_ui.refresh(pane_host)
-            reveal_selection()
+            if not layout["scroll_pending"]:
+                reveal_selection()
+        if key == "account" and on_account_selected is not None:
+            on_account_selected()
 
     def _rebuild_rail():
         # Retain the controls and their keyboard targets across selections.
@@ -1083,7 +1105,7 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
                           data="settings-compact-navigation")
     compact_host = ft.Container(compact_rail, height=54, visible=False)
     rail_targets = tuple(rail.controls)
-    layout = {"compact": False}
+    layout = {"compact": False, "scroll_pending": False}
     host = ft.Column([compact_host, settings_tab], spacing=12, expand=True,
                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                      data="settings-layout")
@@ -1098,13 +1120,13 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
                          if key == active_section["value"])
             scrolling.to_offset(mounted_page, compact_rail, index * 150)
 
-    def layout_changed(event):
-        ft.context.disable_auto_update()
-        compact_mode = float(event.width or 1000) < 760
+    def fit_width(width):
+        compact_mode = width < 760
         with thread_safe_ui.TREE_LOCK:
             if compact_mode == layout["compact"]:
                 return
             layout["compact"] = compact_mode
+            layout["scroll_pending"] = compact_mode
             # Move the same keyboard targets. No field or section is rebuilt
             # when a resized window changes the navigation's orientation.
             rail.controls[:] = [] if compact_mode else rail_targets
@@ -1117,7 +1139,19 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
             settings_tab.spacing = 0 if compact_mode else 16
             pane_host.padding = 0 if compact_mode else ft.Padding(0, 0, 8, 0)
             thread_safe_ui.refresh(host)
-            reveal_selection()
+
+    def layout_changed(event):
+        ft.context.disable_auto_update()
+        width = float(event.width or 0)
+        if width <= 0:
+            return
+        with thread_safe_ui.TREE_LOCK:
+            fit_width(width)
+            if layout["scroll_pending"]:
+                layout["scroll_pending"] = False
+                reveal_selection()
+
+    host.fit_width = fit_width
     host.on_size_change = layout_changed
     host.size_change_interval = 100
 
@@ -1181,5 +1215,6 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
     # Exposed so another surface can deep-link a section (a notification or a
     # milestone card, for instance).
     host.select_section = _select_section
+    host.get_selected_section = lambda: active_section["value"]
 
     return host

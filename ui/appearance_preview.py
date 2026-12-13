@@ -1,8 +1,4 @@
-"""A responsive drag orbit with one persistent, gapless character image.
-
-A single worker coalesces camera/appearance requests. Every frame stays at low
-resolution, including after a drag. Cached angles never render again.
-"""
+"""A drag orbit with a gapless image, bounded cache, and native idle motion."""
 from collections import OrderedDict
 from io import BytesIO
 import logging
@@ -12,12 +8,13 @@ import threading
 import weakref
 
 import flet as ft
-from PIL import Image
+from PIL import Image, features
 
 from cubeon.appearance import CharacterModel, RenderCancelled, render_faces
-from cubeon import thread_safe_ui
-from cubeon.theme import TEXT_DIM, hover_hint
+from cubeon import motion, thread_safe_ui
+from cubeon.theme import RADIUS, TEXT_DIM, hover_hint
 from ui.content_states import skeleton_block
+from ui.content_tiles import GLASS_EDGE, GLASS_FIELD
 
 STAGE_W, STAGE_H = 320, 440
 RENDER_SIZE = (160, 220)
@@ -25,6 +22,10 @@ STEPS = 360
 SUPERSAMPLE = 1
 HOME_YAW, PITCH = 25.0, 10.0
 MAX_FRAMES = 64
+IDLE_FRAMES = 30
+IDLE_FRAME_MS = 100
+MAX_IDLE_CLIPS = 2
+WARDROBE_CAPE_PITCH = 14
 
 
 def render_frame(faces, textures, supersample=SUPERSAMPLE, *, size=(STAGE_W, STAGE_H), cancel=None):
@@ -38,12 +39,25 @@ def _png(image):
     return buffer.getvalue()
 
 
+def _encode_idle(frames):
+    if not features.check("webp"):
+        from cubeon.capes import _gif_bytes
+        return _gif_bytes(frames, [IDLE_FRAME_MS] * len(frames), 0)
+    buffer = BytesIO()
+    frames[0].save(buffer, format="WEBP", save_all=True, append_images=frames[1:],
+                   duration=IDLE_FRAME_MS, loop=0, lossless=True, method=0)
+    return buffer.getvalue()
+
+
 EMPTY_FRAME = _png(Image.new("RGBA", (1, 1)))
 
 
 class AppearancePreview:
-    def __init__(self, cfg, assets_dir=None, page=None):
+    def __init__(self, cfg, assets_dir=None, page=None, *, render_size=RENDER_SIZE,
+                 include_cosmetics=True):
         self.cfg = cfg
+        self.render_size = render_size
+        self.include_cosmetics = include_cosmetics
         assets_dir = assets_dir or os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
         self.default_cape_path = os.path.join(assets_dir, "capes", "cubeon_cape.png")
         self.cosmetics_dir = os.path.join(assets_dir, "cosmetics")
@@ -63,6 +77,11 @@ class AppearancePreview:
         self._target_key = self._camera_key()
         self._render_cancel = None
         self._drag = None
+        self._idle_enabled = False
+        self._rendering_idle = False
+        self._idle_clips = OrderedDict()
+        self._still_frame = EMPTY_FRAME
+        self._skin_view = True
         self._page = page
         self._available_width = STAGE_W
         self._display_scale = 1.0
@@ -75,6 +94,13 @@ class AppearancePreview:
             src=EMPTY_FRAME, width=STAGE_W, height=STAGE_H,
             fit=ft.BoxFit.FILL, gapless_playback=True,
             filter_quality=ft.FilterQuality.LOW, data="appearance-image",
+        )
+        self.cape_image = ft.Image(src=EMPTY_FRAME, width=34, height=54, fit=ft.BoxFit.CONTAIN,
+                                   filter_quality=ft.FilterQuality.LOW, gapless_playback=True)
+        self.cape_swatch = ft.Container(
+            self.cape_image, right=0, top=0, padding=5, border_radius=RADIUS,
+            bgcolor=GLASS_FIELD, border=ft.Border.all(1, GLASS_EDGE), visible=False,
+            tooltip=hover_hint("Equipped cape"), data="appearance-cape-swatch",
         )
         self.shadow = ft.Container(
             left=STAGE_W / 2 - 42, top=STAGE_H - 30, width=84, height=10,
@@ -156,6 +182,8 @@ class AppearancePreview:
             revision = self._revision
         if data is not None:
             self._publish(generation, key, data, revision)
+        else:
+            self._sync_idle()
         if start:
             self._start_worker()
 
@@ -167,22 +195,73 @@ class AppearancePreview:
             # Rejecting every frame behind the pointer would freeze a busy drag.
             if key != self._camera_key() and self._drag is None:
                 return
-            if self.image.src is data:
+            if self._still_frame is data:
                 self._shown_revision = revision
                 return
             # One image, one fixed rectangle, no hiding the old frame. Flutter's
             # gapless playback retains its decoded image until the new one is ready.
             first = self._shown is None
-            self.image.src = data
+            self._still_frame = data
             self._shown = key
             self._shown_revision = revision
             if first:
                 self.skeleton.visible = False
                 self.note.value = "Drag to rotate"
-        thread_safe_ui.refresh(self.image)
+        self._sync_idle()
         if first:
             thread_safe_ui.refresh(self.skeleton)
             thread_safe_ui.refresh(self.note)
+
+    def set_skin_view(self, visible):
+        with thread_safe_ui.TREE_LOCK, self._lock:
+            self._skin_view = visible
+            show = visible and self.cape_image.src is not EMPTY_FRAME
+            if show != self.cape_swatch.visible:
+                self.cape_swatch.visible = show
+                thread_safe_ui.refresh(self.cape_swatch)
+
+    def _publish_cape(self, generation, art):
+        if self.include_cosmetics:
+            return
+        data = EMPTY_FRAME if art is None or not art.getbbox() else _png(art.resize((40, 64), Image.Resampling.NEAREST))
+        with thread_safe_ui.TREE_LOCK, self._lock:
+            if generation != self._generation:
+                return
+            self.cape_image.src = data
+            self.cape_swatch.visible = self._skin_view and data is not EMPTY_FRAME
+        thread_safe_ui.refresh(self.cape_swatch)
+
+    def set_idle_motion(self, enabled):
+        with self._lock:
+            self._idle_enabled = enabled
+        self._sync_idle()
+
+    def _idle_key(self):
+        if (self._idle_enabled and self._drag is None and motion.transforms()
+                and self._frames_generation == self._generation and self._shown == self._target_key
+                and self._shown in self._frames):
+            return self._shown
+
+    def _sync_idle(self):
+        start = False
+        with thread_safe_ui.TREE_LOCK, self._lock:
+            key = self._idle_key()
+            clip = self._idle_clips.get(key)
+            if key is None:
+                if self._rendering_idle and self._render_cancel is not None:
+                    self._render_cancel.set()
+            elif key in self._idle_clips:
+                self._idle_clips.move_to_end(key)
+            elif not self._running:
+                self._running = start = True
+            source = clip or self._still_frame
+            repaint = self.image.src is not source
+            if repaint:
+                self.image.src = source
+        if repaint:
+            thread_safe_ui.refresh(self.image)
+        if start:
+            self._start_worker()
 
     def turn(self, degrees):
         with self._lock:
@@ -212,6 +291,7 @@ class AppearancePreview:
                 self._render_cancel.set()
         with thread_safe_ui.TREE_LOCK:
             self.gesture.mouse_cursor = ft.MouseCursor.GRABBING
+        self._sync_idle()
         thread_safe_ui.refresh(self.gesture)
 
     def _drag_update(self, event):
@@ -236,6 +316,7 @@ class AppearancePreview:
         with thread_safe_ui.TREE_LOCK:
             self.gesture.mouse_cursor = ft.MouseCursor.GRAB
         self._show(key)
+        self._sync_idle()
         thread_safe_ui.refresh(self.gesture)
 
     def resize(self, width, repaint=True):
@@ -292,20 +373,40 @@ class AppearancePreview:
     def _start_worker(self):
         threading.Thread(target=self._load, daemon=True, name="ux-appearance-assets").start()
 
+    def _render_image(self, model, textures, key, cancel, idle_phase=None):
+        step, pitch = key if isinstance(key, tuple) else (key, PITCH)
+        faces = model.project(step * 360 / STEPS, pitch, size=self.render_size, detail=False,
+                              padding=self.render_size[0] * .075, textures=textures,
+                              idle_phase=idle_phase, cape_pitch=0 if self.include_cosmetics else WARDROBE_CAPE_PITCH)
+        return render_frame(faces, textures, size=self.render_size, cancel=cancel)
+
+    def _render_idle(self, model, textures, key, cancel):
+        frames = [self._render_image(model, textures, key, cancel, math.tau * index / IDLE_FRAMES)
+                  for index in range(IDLE_FRAMES)]
+        if cancel.is_set():
+            raise RenderCancelled()
+        return _encode_idle(frames)
+
     def _load(self):
         while True:
             with self._lock:
                 request, key = self._pending, self._requested_step
                 self._pending = self._requested_step = None
-                if request is None and key is None:
-                    self._running = False
-                    return
+                idle = request is None and key is None
+                if idle:
+                    key = self._idle_key()
+                    if key is None or key in self._idle_clips:
+                        self._running = False
+                        return
                 generation = self._generation
                 revision = self._revision
             try:
                 if request is not None:
                     generation, cfg = request
-                    model = CharacterModel.from_config(cfg, self.default_cape_path, self.cosmetics_dir)
+                    if self.include_cosmetics:
+                        model = CharacterModel.from_config(cfg, self.default_cape_path, self.cosmetics_dir)
+                    else:
+                        model = CharacterModel.from_config(cfg, self.default_cape_path, include_cosmetics=False)
                     textures = {index: face.texture
                                 for index, face in enumerate(model.faces) if face.texture.getbbox()}
                     with self._lock:
@@ -313,27 +414,40 @@ class AppearancePreview:
                             continue
                         self._model, self._textures = model, textures
                         self._frames.clear()
+                        self._idle_clips.clear()
                         self._frames_generation = generation
                         key = self._camera_key()
                         revision = self._revision
+                    self._publish_cape(generation, model.cape_art)
                 else:
                     model, textures = self._model, self._textures
                 with self._lock:
-                    if model is None or generation != self._generation:
+                    if model is None or generation != self._generation or (idle and key != self._idle_key()):
                         continue
-                    cached = self._frames.get(key)
                     cancel = threading.Event()
                     self._render_cancel = cancel
+                    self._rendering_idle = idle
+                    cached = self._frames.get(key)
+                if idle:
+                    try:
+                        clip = self._render_idle(model, textures, key, cancel)
+                    except RenderCancelled:
+                        raise
+                    except Exception:
+                        logging.getLogger(__name__).exception("Could not animate appearance preview")
+                        clip = None
+                    with self._lock:
+                        if generation != self._generation or cancel.is_set():
+                            continue
+                        self._idle_clips[key] = clip
+                        while len(self._idle_clips) > MAX_IDLE_CLIPS:
+                            self._idle_clips.popitem(last=False)
+                    self._sync_idle()
+                    continue
                 if cached is not None:
                     self._publish(generation, key, cached, revision)
                     continue
-                step, pitch = key if isinstance(key, tuple) else (key, PITCH)
-                # Keep raised skin caps, depth/alpha, cape and solid cosmetic
-                # surfaces; subpixel walls and supersampling cost too much here.
-                faces = model.project(step * 360 / STEPS, pitch, size=RENDER_SIZE, detail=False,
-                                      padding=12, textures=textures)
-                frame = render_frame(faces, textures,
-                                     size=RENDER_SIZE, cancel=cancel)
+                frame = self._render_image(model, textures, key, cancel)
                 if not frame.getchannel("A").getbbox():
                     raise ValueError("empty model")
                 data = _png(frame)
@@ -360,3 +474,4 @@ class AppearancePreview:
             finally:
                 with self._lock:
                     self._render_cancel = None
+                    self._rendering_idle = False

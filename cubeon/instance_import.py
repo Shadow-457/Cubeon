@@ -385,6 +385,14 @@ def _inventory(profile, cancel_event=None):
     def visit(path):
         _check_cancel(cancel_event)
         rel = path.relative_to(root).as_posix()
+        # The excluded FastClient HUD must not leave its settings or launcher
+        # background cache in Cubeon's config directory either.
+        parts = PurePosixPath(rel).parts
+        if (len(parts) == 2 and parts[0] == "config"
+                and re.sub(r"[-_]", "", parts[1].lower()).split(".", 1)[0]
+                in ("fastclient", "fastclienthud")):
+            skipped.append(rel)
+            return
         if _linked(path):
             raise ValueError(f"Cannot safely import linked game content: {rel}. Use a regular copy.")
         info = path.lstat()

@@ -23,7 +23,6 @@ drawn by the Cubeon Client itself (see cubeon/cosmetics.py).
 """
 from __future__ import annotations
 
-import base64
 import math
 import os
 import threading
@@ -43,29 +42,24 @@ from cubeon.theme import (
     ACCENT_TINT, ACCENT_TINT_HI,
     text_tab,
     keyboard_target,
-    CARD_FILL, CARD_BORDER,
-    ROW_HOVER,
 )
 from cubeon import thread_safe_ui
 from cubeon import cosmetic_packages, cosmetics, cosmetics_store
-from ui.appearance_preview import AppearancePreview
+from ui.appearance_preview import AppearancePreview, HOME_YAW, STAGE_H, STAGE_W
 from ui.image_memory import preview_image
 from ui.content_states import skeleton_block
+from ui.content_tiles import GLASS, GLASS_DARK, GLASS_EDGE, GLASS_FIELD, GLASS_HOVER
 from ui.chrome import TabEntryQueue, TabPane
 import launcher_core as core
 
 DEFAULT_CAPE_PREVIEW_SRC = "capes/cubeon_cape_preview.png"
 DEFAULT_SKIN_PREVIEW_SRC = "skins/steve-preview.png"
 
-# Ultra-low-res thumbnails: minimal renders, tiny files, minimal decoded bitmaps.
-COSMETIC_THUMB_SIZE = (24, 24)
-SKIN_THUMB_SCALE = 1
-CAPE_THUMB_SCALE = 6
-THUMB_CACHE_WIDTH = 32           # max decode width Flutter keeps per tile
-
-TILE_FILL = ft.Colors.with_opacity(0.6, ft.Colors.BLACK)
-TILE_EDGE = ft.Colors.with_opacity(0.10, ft.Colors.WHITE)
-
+# Match the artwork slot with a small native decode per visible card.
+COSMETIC_THUMB_SIZE = (76, 76)
+SKIN_THUMB_SCALE = 4
+CAPE_THUMB_SCALE = 8
+THUMB_CACHE_WIDTH = 128
 
 # ---------------------------------------------------------------------------
 # small helpers
@@ -210,7 +204,7 @@ class Card:
 
     def __init__(self, tokens: Tokens, *, label, sublabel="", active=False,
                  on_use, on_delete=None, src=None, thumb=None, icon=None,
-                 preview_size=(88, 128), model_label=None, on_model=None,
+                 preview_size=(88, 110), model_label=None, on_model=None,
                  action_label="Apply"):
         t = self.tokens = tokens
         w, h = preview_size
@@ -236,25 +230,28 @@ class Card:
             self.placeholder = ft.Icon(icon or ft.Icons.IMAGE_NOT_SUPPORTED_OUTLINED,
                                        color=t.text_dim, size=22)
         self.thumb_job = ThumbJob(*thumb, card=self) if thumb and not src else None
-        self._name = ft.Text(label, size=12, color=t.text, weight=ft.FontWeight.W_500,
-                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
-                             text_align=ft.TextAlign.CENTER)
-        self._subtitle = ft.Text(sublabel, size=10, color=t.text_dim, max_lines=1,
-                                 overflow=ft.TextOverflow.ELLIPSIS,
-                                 text_align=ft.TextAlign.CENTER, visible=bool(sublabel))
+        self._name = ft.Text(label, size=13.5, color=t.text, weight=ft.FontWeight.W_600,
+                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+        self._subtitle = ft.Text(sublabel, size=11, color=t.text_dim, max_lines=1,
+                                 overflow=ft.TextOverflow.ELLIPSIS, visible=bool(sublabel))
         self._check = ft.Icon(ft.Icons.CHECK_CIRCLE_ROUNDED, color=t.accent, size=16,
-                              left=2, top=2, visible=active)
-        stack = [c for c in (self.image, self.placeholder) if c is not None]
+                              left=10, top=10, visible=active)
+        art_controls = [control for control in (self.image, self.placeholder) if control is not None]
         artwork = ft.Stack([
-            ft.Container(content=ft.Row(stack, spacing=0,
-                                        alignment=ft.MainAxisAlignment.CENTER),
-                         height=h + 12, alignment=ft.Alignment.CENTER),
+            ft.Container(ft.Row(art_controls, spacing=0, alignment=ft.MainAxisAlignment.CENTER),
+                         alignment=ft.Alignment.CENTER),
             self._check,
-        ])
+        ], expand=True, fit=ft.StackFit.EXPAND)
+        caption = ft.Container(
+            ft.Column([self._name, self._subtitle], spacing=2,
+                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+            height=52, padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+            bgcolor=GLASS_FIELD, border=ft.Border(top=ft.BorderSide(1, GLASS_EDGE)),
+        )
         primary = ft.Container(
-            content=ft.Column([artwork, self._name, self._subtitle], spacing=5,
-                              horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=8, border_radius=RADIUS, ink=False,
+            content=ft.Column([artwork, caption], spacing=0,
+                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+            border_radius=RADIUS, ink=False,
             tooltip=hover_hint(f"{action_label} {label}" + (f" ({sublabel})" if sublabel else "")),
             on_click=self._apply,
             on_hover=lambda e: self.control.on_hover(e),
@@ -270,17 +267,17 @@ class Card:
                 content=ft.Text(i18n.t("Delete"), size=12, color=t.danger),
                 icon=ft.Icons.DELETE_OUTLINE_ROUNDED, on_click=on_delete,
                 tooltip=hover_hint(i18n.t("Delete"))))
-        contents = [keyboard_target(primary)]
+        target = keyboard_target(primary)
+        target.fit = ft.StackFit.EXPAND
+        contents = [target]
         if menu:
             contents.append(ft.PopupMenuButton(
                 items=menu, icon=ft.Icons.MORE_HORIZ_ROUNDED, icon_size=16,
                 icon_color=t.text_dim, bgcolor=t.surface_hi, width=30, height=30,
-                padding=4, right=4, top=4, tooltip=hover_hint(f"Manage {label}")))
+                padding=4, right=6, top=6, tooltip=hover_hint(f"Manage {label}")))
         self.control = ft.Container(
-            content=ft.Stack(contents), width=self.WIDTH,
-            bgcolor=ACCENT_TINT if active else TILE_FILL,
-            border=ft.border.Border.all(1, t.accent if active else TILE_EDGE),
-            border_radius=RADIUS, padding=4)
+            content=ft.Stack(contents, fit=ft.StackFit.EXPAND), width=self.WIDTH,
+            border_radius=RADIUS, clip_behavior=ft.ClipBehavior.ANTI_ALIAS)
         self.set_selected(active)
 
     def _apply(self, e):
@@ -299,9 +296,9 @@ class Card:
         self._check.visible = value
         self._name.color = t.accent if value else t.text
         c = self.control
-        c.bgcolor = ACCENT_TINT if value else TILE_FILL
-        c.border = ft.border.Border.all(1, t.accent if value else TILE_EDGE)
-        attach_hover(c, c.bgcolor, ACCENT_TINT_HI if value else ROW_HOVER)
+        c.bgcolor = GLASS_DARK if value else GLASS
+        c.border = ft.border.Border.all(1, t.accent if value else GLASS_EDGE)
+        attach_hover(c, c.bgcolor, GLASS_HOVER)
         return True
 
     def set_sublabel(self, value) -> bool:
@@ -312,8 +309,8 @@ class Card:
         self._subtitle.visible = bool(value)
         return True
 
-    def set_thumb(self, b64):
-        self.image.src = b64
+    def set_thumb(self, data):
+        self.image.src = data
         self.image.visible = True
         self.placeholder.visible = False
 
@@ -371,12 +368,13 @@ class CardGrid:
     CELL_MIN, GAP, MAX_COLUMNS = 168, 12, 6
     RATIO_TOLERANCE = 0.004      # ignore sub-pixel ratio changes while dragging
 
-    def __init__(self, geometry: GridGeometry, card_height=224):
+    def __init__(self, geometry: GridGeometry, card_height=188):
         self.geometry = geometry
         self.card_height = card_height
         self.viewport_height = 320
         self.scroll_pixels = 0
         self.thumb_window: set[int] = set()
+        self._window_cards: tuple[Card, ...] = ()
         self._cards: list[Card] = []
         self._by_id: dict[int, Card] = {}
         self.view = ft.GridView(
@@ -409,25 +407,18 @@ class CardGrid:
         self._by_id[id(card)] = card
         self.view.controls.append(card.control)
 
-    def remove(self, card: Card):
-        self._cards.remove(card)
-        self._sync()
-        self.update_window()
-
     def clear(self):
         self._cards = []
         self._by_id.clear()
         self.view.controls = []
         self.thumb_window = set()
+        self._window_cards = ()
 
     def refresh(self):
         ui_refresh(self.view)
 
     def window_cards(self) -> tuple[Card, ...]:
-        if not self.thumb_window:
-            return ()
-        by_id = self._by_id
-        return tuple(by_id[i] for i in self.thumb_window if i in by_id)
+        return self._window_cards
 
     # -- geometry ---------------------------------------------------------
     def fit(self, width=None) -> bool:
@@ -453,11 +444,12 @@ class CardGrid:
         O(visible window) — never walks the full card list."""
         stride = self.card_height + self.GAP
         columns = self.view.runs_count or 1
-        first = max(0, int(self.scroll_pixels // stride) - 1) * columns
+        visible = int(self.scroll_pixels // stride) * columns
+        first = max(0, visible - columns)
         stop = (math.ceil((self.scroll_pixels + self.viewport_height) / stride) + 1) * columns
-        # Cards are never hidden in this picker, so slicing is equivalent to
-        # filtering by `control.visible` but avoids the full-list walk.
-        window = {id(c) for c in self._cards[first:stop]}
+        # Fill the rows on screen before prefetching the preceding row.
+        self._window_cards = tuple(self._cards[visible:stop] + self._cards[first:visible])
+        window = {id(c) for c in self._window_cards}
         changed = window != self.thumb_window
         if changed:
             self.thumb_window = window
@@ -491,16 +483,20 @@ class CardGrid:
 # ---------------------------------------------------------------------------
 
 class ThumbnailService:
-    """Low-res thumbnail rendering with a small bounded in-memory memo."""
+    """Reuse local thumbnail files and keep recent encoded images in memory."""
     MEMO_LIMIT = 96              # was 192 (plus a second 96-entry file cache)
 
     def __init__(self, cosmetics_dir):
         self._dir = cosmetics_dir
-        self._memo: OrderedDict[tuple, str] = OrderedDict()
+        self._memo: OrderedDict[tuple, bytes] = OrderedDict()
         self._lock = threading.Lock()
+        self._legacy_previews = None
 
-    def cached(self, kind, key):
-        memo_key = (kind, key)
+    def _key(self, kind, key, entry=None):
+        return (kind, key, (entry or {}).get("model") or "auto") if kind == "skin" else (kind, key)
+
+    def cached(self, kind, key, entry=None):
+        memo_key = self._key(kind, key, entry)
         with self._lock:
             value = self._memo.get(memo_key)
             if value is not None:
@@ -509,84 +505,98 @@ class ThumbnailService:
 
     def forget(self, kind, key):
         with self._lock:
-            self._memo.pop((kind, key), None)
+            for memo_key in tuple(self._memo):
+                if memo_key[:2] == (kind, key):
+                    del self._memo[memo_key]
 
-    def _remember(self, kind, key, b64):
-        memo_key = (kind, key)
+    def _remember(self, memo_key, data):
         with self._lock:
-            self._memo[memo_key] = b64
+            self._memo[memo_key] = data
             self._memo.move_to_end(memo_key)
             while len(self._memo) > self.MEMO_LIMIT:
                 self._memo.popitem(last=False)
 
-    @staticmethod
-    def _read_b64(path):
-        try:
-            with open(path, "rb") as f:
-                return base64.b64encode(f.read()).decode("ascii")
-        except Exception:
-            return None
-
-    def render(self, kind, key):
-        hit = self.cached(kind, key)
+    def render(self, kind, key, entry=None):
+        hit = self.cached(kind, key, entry)
         if hit is not None:
             return hit
+        memo_key = self._key(kind, key, entry)
         if kind == "cosmetic":
-            return self._render_cosmetic(key)
+            data = self._render_cosmetic(key, entry)
+            if data:
+                self._remember(memo_key, data)
+            return data
+        entry = entry or {}
         if kind == "skin":
             folder = core.SKINS_DIR
-            entry = next(
-                (s for s in core.list_custom_skins() if s.get("filename") == key),
-                {},
-            )
             scale = SKIN_THUMB_SCALE
-            variant = f"s{scale}_" + ("alex_" if entry.get("slim") else "steve_")
+            model = memo_key[2]
+            variant = f"s{scale}_{model}_"
             suffix = "png"
             src = os.path.join(folder, key)
         else:
             folder = core.CAPES_DIR
-            entry = next(
-                (c for c in core.list_capes() if c.get("filename") == key),
-                {},
-            )
             scale = CAPE_THUMB_SCALE
             variant = f"s{scale}_"
             suffix = "gif" if entry.get("animated") else "png"
             src = core.get_cape_path(key)
 
-        # Keep the "_thumb_" prefix (the library listing may filter on it).
-        # The "s2_" tag forces a one-time re-render at the smaller scale
-        # instead of reusing the old 3x files.
+        # Include the render scale and arm model so older thumbnails stay out of the way.
         out = os.path.join(folder, f"_thumb_{variant}{key}.{suffix}")
         try:
             # An up-to-date thumb file on disk IS the render.
             fresh = os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(src)
             if not fresh:
                 if kind == "skin":
-                    core.render_local_skin_preview(key, out, scale=scale)
+                    core.render_local_skin_preview(key, out, scale=scale, model=model)
                 else:
                     core.render_cape_preview(key, out, scale=scale)
-            b64 = self._read_b64(out)
-            if b64:
-                self._remember(kind, key, b64)
-            return b64
+            with open(out, "rb") as source:
+                data = source.read()
+            if data:
+                self._remember(memo_key, data)
+            return data
         except Exception:
             return None
 
-    def _render_cosmetic(self, item_id):
-        item = cosmetics.get(item_id, self._dir)
+    def _render_cosmetic(self, item_id, item):
+        if item is None:
+            item = cosmetics.get(item_id, self._dir)
         if item is None:
             return None
+        downloaded = bool(item.get("_store_directory"))
+        pet_rig = item.get("pet_rig") == 2
         try:
-            image = cosmetics.render_thumbnail(item, self._dir,
-                                               size=COSMETIC_THUMB_SIZE, simplify=True)
-            buffer = BytesIO()
-            image.save(buffer, format="PNG", compress_level=1)   # faster encode
-            b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
+            data = None
+            if downloaded:
+                if pet_rig:
+                    data = cosmetic_packages.cached_thumbnail(item_id, pet_rig=True)
+                else:
+                    data = cosmetic_packages.cached_thumbnail(item_id)
+                if data is not None:
+                    return data
+                store_id, digest = item.get("store_id"), item.get("store_sha256")
+                if not pet_rig and isinstance(store_id, str) and isinstance(digest, str):
+                    if self._legacy_previews is None:
+                        revisions = ((model.get("store_id"), model.get("store_sha256"))
+                                     for model in cosmetics.items(directory=self._dir)
+                                     if model.get("_store_directory"))
+                        self._legacy_previews = cosmetics_store.cached_model_previews(revisions)
+                    data = self._legacy_previews.pop((store_id, digest), None)
+            if data is None:
+                image = cosmetics.render_thumbnail(item, self._dir,
+                                                   size=COSMETIC_THUMB_SIZE, simplify=True)
+                buffer = BytesIO()
+                image.save(buffer, format="PNG", compress_level=1)
+                data = buffer.getvalue()
+            if downloaded:
+                if pet_rig:
+                    cosmetic_packages.cache_thumbnail(item_id, data, pet_rig=True)
+                else:
+                    cosmetic_packages.cache_thumbnail(item_id, data)
+            return data
         except Exception:
             return None
-        self._remember("cosmetic", item_id, b64)
-        return b64
 
 
 class ThumbnailWorker:
@@ -654,12 +664,12 @@ class ThumbnailWorker:
                         self._running = False
                         return
                     job = self._pending.pop(index)
-                b64 = self._service.render(job.kind, job.filename)
+                data = self._service.render(job.kind, job.filename, job.card.entry)
                 with tree_lock():
                     if not self._attached(job):
                         continue
-                    if b64:
-                        job.card.set_thumb(b64)
+                    if data:
+                        job.card.set_thumb(data)
                     else:
                         job.card.mark_failed()
                     repaint = self._visible(job)
@@ -681,16 +691,17 @@ class ThumbnailWorker:
 class Context:
     """Everything a pane needs; passed instead of closing over 40 locals."""
 
-    def __init__(self, page, cfg, tokens, appearance, mc_version, mc_loader):
+    def __init__(self, page, cfg, tokens, appearance, mc_version, mc_loader, live_game_dirs):
         self.page, self.cfg, self.tokens = page, cfg, tokens
         self.appearance = appearance
         self.mc_version, self.mc_loader = mc_version, mc_loader
+        self.live_game_dirs = live_game_dirs or (lambda: ())
         self.geometry = GridGeometry()
         self.thumbs = ThumbnailService(appearance.cosmetics_dir)
         self.worker: ThumbnailWorker  # set by Wardrobe (needs the active pane)
         self.on_header_changed: Callable[[], None] = lambda: None
 
-    def new_grid(self, card_height=224) -> CardGrid:
+    def new_grid(self, card_height=188) -> CardGrid:
         grid = CardGrid(self.geometry, card_height)
         self.geometry.register(grid)
         return grid
@@ -753,8 +764,9 @@ class LibraryPane(Pane):
     def make_fixed_card(self, key) -> Card: raise NotImplementedError
     def make_entry_card(self, entry) -> Card: raise NotImplementedError
 
-    def thumb_args(self, filename):
-        cached = self.ctx.thumbs.cached(self.kind, filename)
+    def thumb_args(self, entry):
+        filename = entry["filename"]
+        cached = self.ctx.thumbs.cached(self.kind, filename, entry)
         return dict(src=cached,
                     thumb=None if cached else (self.grid, self.kind, self.kind, filename))
 
@@ -768,6 +780,7 @@ class LibraryPane(Pane):
     def refresh_cards(self):
         entries = self.entries()
         names = {e["filename"] for e in entries}
+        downloaded, other = [], []
         with tree_lock():
             for key in [k for k in self.cards
                         if k not in self.fixed_keys and k not in names]:
@@ -777,13 +790,14 @@ class LibraryPane(Pane):
                     self.cards[key] = self.make_fixed_card(key)
             for entry in entries:
                 name = entry["filename"]
+                (downloaded if entry.get("store_id") else other).append(name)
                 card = self.cards.get(name)
                 if card is None or card.entry != entry:
                     card = self.make_entry_card(entry)
                     card.entry = dict(entry)
                     self.cards[name] = card
-            self.grid.set_cards([self.cards[k] for k in self.fixed_keys]
-                                + [self.cards[e["filename"]] for e in entries])
+            # Store capes are appended to the library metadata at import.
+            self.grid.set_cards([self.cards[k] for k in (*reversed(downloaded), *self.fixed_keys, *other)])
             self.sync_selection()
             self.grid.fit()
         self.ctx.worker.flush()
@@ -862,6 +876,7 @@ class LibraryPane(Pane):
 
 class SkinPane(LibraryPane):
     kind, label, config_key = "skin", "Skin", "active_skin"
+    target_yaw = HOME_YAW
     fixed_keys = (None,)
     upload_label = "Upload skin"
     picker_title = "Choose a skin PNG (64x64)"
@@ -903,7 +918,7 @@ class SkinPane(LibraryPane):
             on_use=lambda e, f=fn: self.activate(f),
             on_delete=lambda e, f=fn: self.delete(f),
             model_label=model_label, on_model=lambda e, f=fn: self.change_arms(f),
-            **self.thumb_args(fn))
+            **self.thumb_args(entry))
 
     def change_arms(self, filename):
         ft.context.disable_auto_update()
@@ -982,7 +997,7 @@ class CapePane(LibraryPane):
             active=self.is_selected(fn),
             on_use=lambda e, f=fn: self.activate(f),
             on_delete=None if entry.get("builtin") else (lambda e, f=fn: self.delete(f)),
-            **self.thumb_args(fn))
+            **self.thumb_args(entry))
 
     def hide(self):
         try:
@@ -1021,9 +1036,9 @@ class StorePane(Pane):
         self._search_timer = Debouncer(.2, lambda: self.fetch(0))
         self.search = ft.TextField(
             hint_text="Search cosmetics…", prefix_icon=ft.Icons.SEARCH_ROUNDED,
-            border_color=CARD_BORDER, focused_border_color=t.accent_dim, color=t.text,
+            border_color=GLASS_EDGE, focused_border_color=t.accent_dim, color=t.text,
             hint_style=ft.TextStyle(color=t.text_dim, size=13),
-            text_style=ft.TextStyle(size=13), bgcolor=CARD_FILL, border_radius=RADIUS,
+            text_style=ft.TextStyle(size=13), bgcolor=GLASS_FIELD, border_radius=RADIUS,
             height=40, dense=True,
             content_padding=ft.padding.Padding.symmetric(horizontal=12, vertical=8),
             on_change=self._search_changed, on_submit=self._search_submitted,
@@ -1239,19 +1254,16 @@ class StorePane(Pane):
 
 class CosmeticPane(Pane):
     """Shoulder / Back / Head / Feet / Aura: one equipped item per slot."""
-    YAW = {"shoulder": 25, "hand": 25, "waist": 25, "trail": 25, "back": 180}
     _UNSET = object()
 
     def __init__(self, ctx: Context, slot: str, store: StorePane):
         super().__init__(ctx)
         self.slot, self.store = slot, store
         self.id, self.label = slot, cosmetics.SLOT_LABELS[slot]
-        self.target_yaw = self.YAW.get(slot, 0)
         self.key = f"active_{slot}_item"
         self.grid = ctx.new_grid()
         self.status = StatusLine(ctx.tokens)
         self.cards: dict[str, Card] = {}
-        self.metadata: dict[str, dict] = {}
         self._revision = 0
         self._selected = self._UNSET
         self._loaded = False
@@ -1322,43 +1334,42 @@ class CosmeticPane(Pane):
         return changed
 
     def load(self) -> bool:
-        cfg = self.ctx.cfg
         stamp = self._cosmetics_stamp()
         with tree_lock():
             if self._loaded and stamp == self._dir_stamp:
                 return self._sync_selection()
             self._revision += 1
             request = self._revision
+            existing = self.cards
+            order = {item_id: index for index, item_id in enumerate(existing)}
+            equipped = self.ctx.cfg.get(self.key)
         items = cosmetics.items(self.slot, self.ctx.appearance.cosmetics_dir)
-        ids = {i["id"] for i in items}
         with tree_lock():
             if request != self._revision:
                 return False
-            changed = ids != set(self.cards)
-            self.metadata = {i["id"]: i for i in items}
-            if not changed:
-                self._dir_stamp = stamp
-                self._loaded = True
-                return self._sync_selection()
-            for item_id in [k for k in self.cards if k not in ids]:
-                self.grid.remove(self.cards.pop(item_id))
-            if not self.cards:
-                items.sort(key=lambda i: i["id"] != cfg.get(self.key))
-        for item in items:
-            # Release the lock between cards so a big library can't stall input.
-            with tree_lock():
-                if request != self._revision:
-                    return False
-                if item["id"] in self.cards:
-                    continue
-                self.cards[item["id"]] = card = self._make_card(item)
-                self.grid.append(card)
+
+        def sort_key(item):
+            folder = item.get("_store_directory")
+            if folder:
+                try:
+                    return 0, -os.stat(os.path.join(folder, "item.json")).st_mtime_ns
+                except OSError:
+                    return 0, 0
+            item_id = item["id"]
+            return 1, order.get(item_id, len(order)) if order else item_id != equipped
+
+        items.sort(key=sort_key)
+        cards = {item["id"]: existing.get(item["id"]) or self._make_card(item) for item in items}
+        ordered = list(cards.values())
         with tree_lock():
             if request != self._revision:
                 return False
+            changed = ordered != self.grid.cards
+            if changed:
+                self.cards = cards
+                self.grid.set_cards(ordered)
             self._dir_stamp = stamp
             self._loaded = True
-            self.grid.fit()
             return self._sync_selection() or changed
 
     def _make_card(self, item) -> Card:
@@ -1377,6 +1388,7 @@ class CosmeticPane(Pane):
             on_use=lambda e, i=item["id"]: self.choose(i),
             on_delete=((lambda e, i=item["id"]: self.delete(i))
                        if item.get("_store_directory") else None))
+        card.entry = item
         card.control.tooltip = hover_hint(item["blurb"])
         return card
 
@@ -1388,12 +1400,12 @@ class CosmeticPane(Pane):
             return
         previous = cfg.get(self.key)
         try:
-            core.set_active_cosmetic(cfg, self.slot, item_id)
+            pending = core.set_active_cosmetic(cfg, self.slot, item_id,
+                                               live_game_dirs=self.ctx.live_game_dirs())
         except Exception as ex:
             self.status.set(f"Couldn't change this cosmetic: {ex}")
             return
         with tree_lock():
-            self.ctx.repaint_preview()
             self._sync_selection()
         # Only two cards changed: don't diff the whole grid.
         for key in (previous, item_id):
@@ -1401,13 +1413,13 @@ class CosmeticPane(Pane):
             if card is not None:
                 ui_refresh(card.control)
         self.ctx.on_header_changed()
-        self.status.set("")
+        self.status.set("Saved. A running game needs a fresh launch to load this choice." if pending else "")
 
     def delete(self, item_id):
         ft.context.disable_auto_update()
         item = cosmetics.get(item_id, self.ctx.appearance.cosmetics_dir)
         try:
-            core.delete_downloaded_cosmetic(self.ctx.cfg, item_id)
+            core.delete_downloaded_cosmetic(self.ctx.cfg, item_id, live_game_dirs=self.ctx.live_game_dirs())
         except Exception as error:
             self.status.set(f"Couldn't delete this cosmetic: {error}")
             return
@@ -1417,8 +1429,8 @@ class CosmeticPane(Pane):
         self.load()
         store_id = item.get("store_id") if item else None
         store_card = self.store.sync_ownership(store_id) if store_id else None
-        self.ctx.repaint_preview()
         self.grid.refresh()
+        self.ctx.worker.flush()
         self.ctx.on_header_changed()
         if store_card is not None:
             ui_refresh(store_card)
@@ -1430,8 +1442,7 @@ class CosmeticPane(Pane):
 # ---------------------------------------------------------------------------
 
 class WardrobeHeader:
-    """Category tabs plus a FIXED-SIZE action slot. The slot keeps its size when
-    a pane has no action (Store), so switching panes never moves the layout."""
+    """Retained category tabs with a fixed action slot."""
     HEIGHT, ACTION_WIDTH = 40, 150
 
     def __init__(self, panes: list[Pane], selected: str, on_select):
@@ -1442,9 +1453,13 @@ class WardrobeHeader:
                          run_spacing=6, data="wardrobe-categories")
         self.slot = ft.Container(width=self.ACTION_WIDTH, height=self.HEIGHT,
                                  alignment=ft.Alignment.CENTER_RIGHT)
-        self.view = ft.Row([ft.Container(content=tab_row, expand=True), self.slot],
-                           vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                           data="wardrobe-header")
+        self.view = ft.Container(
+            ft.Row([ft.Container(content=tab_row, expand=True), self.slot],
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            padding=ft.Padding.symmetric(horizontal=14, vertical=6),
+            bgcolor=GLASS, border=ft.Border.all(1, GLASS_EDGE),
+            border_radius=RADIUS, data="wardrobe-header",
+        )
 
     def select(self, pane: Pane):
         self.slot.content = pane.header_action
@@ -1455,10 +1470,11 @@ class WardrobeHeader:
 class WardrobeLayout:
     """Responsive sizing. Event handlers only record measurements; a throttled
     apply() computes the target and touches only what actually changed."""
-    COMPACT_BELOW, WIDE_FROM = 760, 1050
-    SPACING, PANEL_PADDING = 24, 16
+    COMPACT_BELOW = 760
+    SPACING, PANEL_PADDING = 16, 24
+    NAME_TAG_HEIGHT = 32
 
-    def __init__(self, ctx: Context, holder: ft.Control, measure_viewport: bool):
+    def __init__(self, ctx: Context, holder: ft.Control, name_tag: ft.Control, measure_viewport: bool):
         self.ctx = ctx
         page = ctx.page
         self.viewport_height = (None if measure_viewport
@@ -1466,26 +1482,33 @@ class WardrobeLayout:
         self.row_width = self.preview_measured = None
         self.compact: Optional[bool] = None
         self.grid_measured = False
+        self.preview_active = False
         self.section: Optional[ft.Control] = None
         self._applied: Optional[tuple] = None
         self._apply = Throttle(0.05, self.apply)
         self.picker = ft.Container(
             content=ft.Column([holder], expand=True, spacing=0,
                               horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
-            padding=0, height=260, col={"xs": 12, "md": 8, "lg": 9},
-            data="cosmetics-picker")
+            height=260, col={"xs": 12, "md": 8}, data="cosmetics-picker")
+        ctx.appearance.cape_swatch.top = self.NAME_TAG_HEIGHT
         self.preview = ft.Container(
-            content=ft.Container(content=ctx.appearance.control,
-                                 alignment=ft.Alignment.CENTER, expand=True),
-            col={"xs": 12, "md": 4, "lg": 3},
-            padding=ft.padding.Padding.symmetric(horizontal=8),
+            content=ft.Stack([
+                ft.Container(ctx.appearance.control, top=self.NAME_TAG_HEIGHT,
+                             left=0, right=0, bottom=0, alignment=ft.Alignment.CENTER),
+                ctx.appearance.cape_swatch,
+                ft.Container(name_tag, left=0, right=0, top=0, height=self.NAME_TAG_HEIGHT,
+                             alignment=ft.Alignment.CENTER),
+            ], fit=ft.StackFit.EXPAND),
+            col={"xs": 12, "md": 4}, padding=12,
+            bgcolor=GLASS_DARK, border=ft.Border.all(1, GLASS_EDGE), border_radius=RADIUS,
             height=260, data="wardrobe-preview")
         self.row = ft.ResponsiveRow(
             [self.preview, self.picker],
-            breakpoints={"xs": 0, "md": self.COMPACT_BELOW, "lg": self.WIDE_FROM},
+            breakpoints={"xs": 0, "md": self.COMPACT_BELOW},
             spacing=self.SPACING, run_spacing=16,
             on_size_change=self._row_resized, size_change_interval=60,
             data="cosmetics-layout")
+        self.row._shell_only = True
         self.view = ft.Container(content=self.row, data="wardrobe-panel")
         ctx.appearance.viewport.on_size_change = self._preview_resized
         ctx.appearance.viewport.size_change_interval = 60
@@ -1506,6 +1529,24 @@ class WardrobeLayout:
             with tree_lock():
                 self.preview_measured = event.width
             self._apply()
+            self.ctx.appearance.set_idle_motion(self.preview_active and self.preview.visible)
+
+    def set_preview_active(self, active):
+        with tree_lock():
+            self.preview_active = active
+            self.ctx.appearance.set_idle_motion(active and self.preview.visible)
+
+    def show_preview(self, visible):
+        if self.preview.visible == visible:
+            return False
+        self.preview.visible = visible
+        # ResponsiveRow can resolve its breakpoint from the window. Use the
+        # actual Wardrobe width when the launcher rails take up part of it.
+        self.picker.col = {"xs": 8 if visible and self.compact is False else 12}
+        if not visible:
+            self.ctx.appearance.set_idle_motion(False)
+        self.apply(repaint=False)
+        return True
 
     def _grid_measured(self):
         self.grid_measured = True
@@ -1536,28 +1577,38 @@ class WardrobeLayout:
         if self.compact is None or self.viewport_height is None:
             return None
         h = self.viewport_height
-        picker = (max(132, min(320, h - 400)) if self.compact
-                  else max(200, min(900, h - 190)))
+        compact_preview = self.compact and self.preview.visible
+        if compact_preview:
+            preview_height = max(170, min(250, h * .40)) + self.NAME_TAG_HEIGHT
+            picker = max(248, min(420, h - preview_height - 122))
+        else:
+            picker = max(248, min(900, h - 190))
+            preview_height = picker
         cap = 176 if self.compact else 320
-        width = cap
+        width = min(cap, (preview_height - 92 - self.NAME_TAG_HEIGHT) * STAGE_W / STAGE_H)
         if self.row_width is not None:
-            span = 12 if self.compact else (3 if self.row_width >= self.WIDE_FROM else 4)
+            span = 12 if self.compact else 4
             column_width = (self.row_width + self.SPACING) * span / 12 - self.SPACING
-            width = min(cap, column_width - self.PANEL_PADDING)
-        return int(picker), int(max(width, 1))
+            width = min(width, column_width - self.PANEL_PADDING)
+        return int(picker), int(max(width, 1)), int(preview_height), self.compact, self.preview.visible
 
     def _ready(self):
         return (self.compact is not None and self.viewport_height is not None
-                and self.preview_measured is not None and self.grid_measured)
+                and (self.preview_measured is not None or not self.preview.visible) and self.grid_measured)
 
-    def apply(self):
+    def apply(self, repaint=True):
         with tree_lock():
             target = self._target()
             changed = target is not None and target != self._applied
             if changed:
                 previous, self._applied = self._applied, target
-                height, width = target
-                self.picker.height = self.preview.height = height
+                picker_height, width, preview_height, compact, show_preview = target
+                self.picker.height = picker_height
+                self.preview.height = preview_height
+                self.preview.col = {"xs": 12 if compact else 4}
+                self.picker.col = {"xs": 12 if compact or not show_preview else 8}
+                # Rebuild the native row when its children change spans.
+                self.row.breakpoints = {"xs": 0} if compact else {"xs": 0, "md": self.COMPACT_BELOW}
                 if previous is None or previous[1] != width:
                     self.ctx.appearance.resize(width, repaint=False)
             reveal = (self.section is not None and self._ready()
@@ -1567,7 +1618,7 @@ class WardrobeLayout:
         if reveal:
             # Commit dimensions and visibility in the same native update.
             ui_refresh(self.section)
-        elif changed and self.section is not None and self.section.opacity == 1:
+        elif repaint and changed and self.section is not None and self.section.opacity == 1:
             ui_refresh(self.row)
 
 
@@ -1577,11 +1628,14 @@ class WardrobeLayout:
 
 class Wardrobe:
     SLOTS = ("shoulder", "back", "head", "feet", "aura")
+    PREVIEW_PANES = {"skin", "cape"}
 
     def __init__(self, page, cfg, tokens: Tokens, *, mc_version, mc_loader,
-                 file_picker, cape_file_picker, assets_dir, measure_viewport):
-        appearance = AppearancePreview(cfg, assets_dir, page=page)
-        self.ctx = ctx = Context(page, cfg, tokens, appearance, mc_version, mc_loader)
+                 file_picker, cape_file_picker, assets_dir, measure_viewport, on_edit_username=None,
+                 live_game_dirs=None):
+        appearance = AppearancePreview(cfg, assets_dir, page=page, render_size=(STAGE_W, STAGE_H),
+                                       include_cosmetics=False)
+        self.ctx = ctx = Context(page, cfg, tokens, appearance, mc_version, mc_loader, live_game_dirs)
         self._instance = (mc_version, mc_loader, bool(cfg.get("client_mod_enabled", True)))
         self.active_id = "skin"
         ctx.worker = ThumbnailWorker(ctx.geometry, ctx.thumbs, lambda: self.active_id)
@@ -1607,7 +1661,21 @@ class Wardrobe:
         ctx.on_header_changed = lambda: ui_refresh(self.header.view)
         self.queue = TabEntryQueue(page, self._prepare)
 
-        self.layout = WardrobeLayout(ctx, holder, measure_viewport)
+        self.player_name = ft.Text(cfg.get("username") or "Steve", size=13, color=tokens.text,
+                                   font_family=tokens.font_display, max_lines=1,
+                                   overflow=ft.TextOverflow.ELLIPSIS)
+        name_tag = ft.TextButton(
+            self.player_name, icon=ft.Icons.EDIT_ROUNDED if on_edit_username else None,
+            data="wardrobe-player-name", on_click=on_edit_username,
+            tooltip=hover_hint("Change player name") if on_edit_username else None,
+            style=ft.ButtonStyle(
+                color=tokens.text, bgcolor=GLASS_DARK, overlay_color=GLASS_HOVER,
+                shape=ft.RoundedRectangleBorder(radius=4),
+                padding=ft.Padding.symmetric(horizontal=10), visual_density=ft.VisualDensity.COMPACT,
+                side=ft.BorderSide(1, GLASS_EDGE),
+            ),
+        )
+        self.layout = WardrobeLayout(ctx, holder, name_tag, measure_viewport)
         self.view = ft.Column([
             ft.Text(i18n.t("Wardrobe"), size=24, color=tokens.text,
                     font_family=tokens.font_display),
@@ -1621,6 +1689,13 @@ class Wardrobe:
             self.layout.follow_window(page)
 
         appearance.refresh()
+
+    def refresh_username(self):
+        with tree_lock():
+            name = self.ctx.cfg.get("username") or "Steve"
+            if self.player_name.value != name:
+                self.player_name.value = name
+                ui_refresh(self.player_name)
 
     def set_instance(self, version, loader):
         ctx = self.ctx
@@ -1654,10 +1729,12 @@ class Wardrobe:
             for key, view in self.views.items():
                 view.visible = key == pid
             self.header.select(pane)
+            changed_layout = self.layout.show_preview(pid in self.PREVIEW_PANES)
+            self.ctx.appearance.set_skin_view(pid == "skin")
         # Paint the retained shell before any catalogue read or card build.
         ui_refresh(self.header.view)
-        ui_refresh(self.holder)
-        if pane.target_yaw is not None and pane.target_yaw != self.ctx.appearance.yaw:
+        ui_refresh(self.layout.row if changed_layout else self.holder)
+        if pid in self.PREVIEW_PANES and pane.target_yaw is not None and pane.target_yaw != self.ctx.appearance.yaw:
             self.ctx.appearance.turn(pane.target_yaw - self.ctx.appearance.yaw)
         self.queue.request(pid)
 
@@ -1683,7 +1760,8 @@ def build_skin_section(page: ft.Page, cfg: dict, *, section_label, pixel_divider
                        BG, SURFACE, SURFACE_HI, BORDER, ACCENT, ACCENT_DIM,
                        TEXT, TEXT_DIM, DANGER, FONT_DISPLAY, FONT_MONO=None,
                        mc_version=None, mc_loader=None, file_picker=None,
-                       cape_file_picker=None, assets_dir=None, measure_viewport=False):
+                       cape_file_picker=None, assets_dir=None, measure_viewport=False,
+                       on_edit_username=None, live_game_dirs=None):
     """Build the Wardrobe. Same signature as before; returns the section Column
     (with `.set_viewport_height`). `file_picker` / `cape_file_picker` must be the
     single pickers registered once by main.py."""
@@ -1692,4 +1770,5 @@ def build_skin_section(page: ft.Page, cfg: dict, *, section_label, pixel_divider
                     text_dim=TEXT_DIM, danger=DANGER, font_display=FONT_DISPLAY)
     return Wardrobe(page, cfg, tokens, mc_version=mc_version, mc_loader=mc_loader,
                     file_picker=file_picker, cape_file_picker=cape_file_picker,
-                    assets_dir=assets_dir, measure_viewport=measure_viewport).view
+                    assets_dir=assets_dir, measure_viewport=measure_viewport,
+                    on_edit_username=on_edit_username, live_game_dirs=live_game_dirs).view

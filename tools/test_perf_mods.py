@@ -117,7 +117,7 @@ check("sodium not downloaded", "sodium" not in [c[1] for c in calls],
       f"got {calls!r}")
 
 print("\n4. Forge and NeoForge use loader-specific performance ports")
-for loader, expected in (("forge", ["embeddium", "canary", *ALL_SLUGS[2:]]),
+for loader, expected in (("forge", ["embeddium", "canary", *[s for s in ALL_SLUGS[2:] if s not in perf._SODIUM_COMPANIONS]]),
                          ("neoforge", ALL_SLUGS)):
     calls = _wire([])
     report = perf.ensure_installed("1.21.11", loader, repair_dependencies=False)
@@ -134,11 +134,11 @@ perf.list_mods = lambda mc, ld, **kwargs: []
 perf.get_mod_download = lambda slug, **kw: None
 report = perf.ensure_installed("1.21.11", "quilt")
 check("no build -> unavailable, not a failed download",
-      report["unavailable"] == ALL_SLUGS and not report["failed"], f"got {report!r}")
+      report["unavailable"] == [s for s in ALL_SLUGS if s not in perf._SODIUM_COMPANIONS] and not report["failed"], f"got {report!r}")
 
 _wire([], download_raises=True)
 report = perf.ensure_installed("1.21.11", "quilt")
-check("download error -> failed list", report["failed"] == ALL_SLUGS, f"got {report!r}")
+check("download error -> failed list", report["failed"] == [s for s in ALL_SLUGS if s not in perf._SODIUM_COMPANIONS], f"got {report!r}")
 
 print("\n6. the launch command carries the client GC tuning")
 check("G1GC requested", any("UseG1GC" in f for f in CLIENT_JVM_FLAGS),
@@ -315,11 +315,11 @@ perf.list_mods = lambda mc, ld, **kwargs: [
 perf.delete_mod = lambda mc, ld, fn, **kwargs: _deleted.append(fn)
 removed = perf.prune_retired_perf_mods("1.21.11", "fabric")
 check("only the Cubeon-installed retired mods are deleted",
-      sorted(_deleted) == ["krypton.jar", "threadtweak.jar"], f"got {_deleted!r}")
-check("sodium and the hand-dropped jar survive",
-      "sodium.jar" not in _deleted and "my-own-mod.jar" not in _deleted,
+      sorted(_deleted) == ["threadtweak.jar"], f"got {_deleted!r}")
+check("Sodium, requested Krypton and the hand-dropped jar survive",
+      "sodium.jar" not in _deleted and "krypton.jar" not in _deleted and "my-own-mod.jar" not in _deleted,
       f"got {_deleted!r}")
-check("reports what it removed", len(removed) == 2, f"got {removed!r}")
+check("reports what it removed", len(removed) == 1, f"got {removed!r}")
 check("non-Fabric loaders prune nothing",
       perf.prune_retired_perf_mods("1.21.11", "forge") == [])
 

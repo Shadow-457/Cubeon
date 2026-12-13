@@ -12,7 +12,7 @@ def animation():
     return ft.Animation(SCROLL_MS if motion.transforms() else 0, SCROLL_CURVE)
 
 
-def _scroll(page, control, offset):
+def _scroll(page, control, offset, *, animate=True):
     scroll_animation = animation()
 
     async def scroll():
@@ -23,7 +23,7 @@ def _scroll(page, control, offset):
                 return
             ancestor = ancestor.parent
         try:
-            await control.scroll_to(offset=offset, duration=scroll_animation.duration,
+            await control.scroll_to(offset=offset, duration=scroll_animation.duration if animate else 0,
                                     curve=scroll_animation.curve)
         except RuntimeError as error:
             message = str(error)
@@ -47,9 +47,9 @@ def follow_end(page, control):
     return _scroll(page, control, -1)
 
 
-def to_top(page, control):
-    """Reset changed search/page results with one native animated command."""
-    return _scroll(page, control, 0)
+def to_top(page, control, *, animate=True):
+    """Reset changed search/page results with one native command."""
+    return _scroll(page, control, 0, animate=animate)
 
 
 def to_offset(page, control, offset):

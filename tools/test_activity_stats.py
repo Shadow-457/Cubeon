@@ -220,11 +220,7 @@ check("membership alone does not add badge clutter", build_badges({"first_seen_a
 check("empty accounts have no badge placeholder", build_badges({}) == [])
 library_stats.collect_library = lambda: collections
 
-for control in controls:
-    handler = getattr(control, "on_click", None)
-    if callable(handler) and "_open_account_panel" in inspect.getclosurevars(handler).nonlocals:
-        handler(None)
-        break
+driver.open_tab("settings")
 deadline = time.monotonic() + 2
 while time.monotonic() < deadline:
     account_badges = [control for control in every_control(driver.page)

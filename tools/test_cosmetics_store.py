@@ -20,7 +20,8 @@ import _sandbox_home
 _sandbox_home.isolate()
 from PIL import Image
 from cubeon.theme import hint_message
-from cubeon import capes, cosmetics_store as store, local_cache, cosmetic_packages, cosmetics
+from cubeon import capes, config, cosmetics_store as store, local_cache, cosmetic_packages, cosmetics
+from cubeon.cosmetic_retirement import FIRE_AURA_ID
 
 
 def png(image):
@@ -119,11 +120,22 @@ class Downloads(unittest.TestCase):
 
     def test_retired_bundled_and_downloaded_models_are_not_in_local_catalog(self):
         retired = dict(id="store_" + "a" * 32, store_id="cubeon-zephyr-sprite", slot="head")
+        fire = dict(id="store_" + "b" * 32, store_id="cubeon-fire-aura", slot="aura")
         cosmetics.invalidate_cache()
-        with patch.object(cosmetic_packages, "installed_items", return_value=[retired]):
-            self.assertFalse(any(item["id"] in {"head_halo", "head_crown", retired["id"]}
+        with patch.object(cosmetic_packages, "installed_items", return_value=[retired, fire]):
+            self.assertFalse(any(item["id"] in {"head_halo", "head_crown", retired["id"], FIRE_AURA_ID, fire["id"]}
                                  for item in cosmetics.items()))
+            self.assertIsNone(cosmetics.selection_payload({"active_aura_item": fire["id"]})["aura"])
         cosmetics.invalidate_cache()
+
+    def test_old_fire_aura_selection_clears_on_launcher_load(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.json"
+            path.write_text(json.dumps({"active_aura_item": FIRE_AURA_ID, "active_back_item": "back_ember_wings"}))
+            with patch.object(config, "CONFIG_PATH", path), patch.object(config, "_LAST_GOOD_CONFIG", None):
+                saved = config.load_config()
+        self.assertIsNone(saved["active_aura_item"])
+        self.assertEqual(saved["active_back_item"], "back_ember_wings")
 
     def test_first_open_snapshot_works_without_network_or_saved_cache(self):
         items = []

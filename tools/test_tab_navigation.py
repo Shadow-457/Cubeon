@@ -265,22 +265,27 @@ with mock_patch.object(thread_safe_ui, 'has_ui_loop', return_value=True), \
     updates.clear()
     pane_repaints.clear()
     switch('mods')
-    outgoing = layers['play'].viewport
-    incoming = layers['mods'].viewport
+    check('Mods opens immediately without a mask or an input delay',
+          reveal.incoming is None and not reveal.input_cover.visible and views['mods'].visible
+          and prepare.call_args.args == ('mods',) and not backstop.called)
+    updates.clear()
+    prepare.reset_mock()
+    switch('stats')
+    outgoing = layers['mods'].viewport
+    incoming = layers['stats'].viewport
     width, height = launcher.content_size()
     origin = slider.reveal_origin((width, height))
-    circle = outgoing.canvas.shapes[0]
     check('the rail selection sends one patch and defers a warm refresh',
           updates == [(shell,)] and not pane_repaints and not prepare.called and backstop.call_count == 1)
     check('both panes hold their bounds while the reveal blocks pointer input',
-          [name for name, pane in views.items() if pane.visible] == ['play', 'mods']
+          [name for name, pane in views.items() if pane.visible] == ['mods', 'stats']
           and all(layer.body.offset is None for layer in layers.values())
           and all(not pane.disabled for pane in views.values()) and reveal.input_cover.visible)
-    check('the curve grows from the Mods icon and both masks share a native tween',
-          abs(circle.x + outgoing.cutout.left - origin[0]) < .01
-          and abs(circle.y + outgoing.cutout.top - origin[1]) < .01
-          and incoming.clip.width == outgoing.cutout.width == 2 * circle.radius
-          and incoming.clip.shape == ft.BoxShape.CIRCLE and incoming.clip.animate is outgoing.cutout.animate_scale
+    check('the front clip is the only animated mask, centered at the Stats icon',
+          abs(incoming.control.left + incoming.clip.width / 2 - origin[0]) < .01
+          and abs(incoming.control.top + incoming.clip.height / 2 - origin[1]) < .01
+          and incoming.clip.shape == ft.BoxShape.CIRCLE and incoming.clip.animate.duration == 580
+          and reveal.animation_control is incoming.clip and not outgoing.canvas.shapes
           and incoming.body.left + incoming.control.left == 0
           and incoming.body.top + incoming.control.top == 0)
     completion = incoming.clip.on_animation_end
@@ -288,11 +293,14 @@ with mock_patch.object(thread_safe_ui, 'has_ui_loop', return_value=True), \
     asyncio.run(completion(SimpleNamespace(data='container', control=incoming.clip)))
     check('native completion retires the outgoing pane in one scoped repaint',
           pane_repaints == [host] and len(updates) == 1 and reveal.incoming is None
-          and [name for name, pane in views.items() if pane.visible] == ['mods']
+          and [name for name, pane in views.items() if pane.visible] == ['stats']
           and not reveal.input_cover.visible and not outgoing.canvas.shapes and outgoing.clip.width == 0)
     check('the warm view refreshes once after landing',
-          prepare.call_count == 1 and prepare.call_args.args == ('mods',))
+          prepare.call_count == 1 and prepare.call_args.args == ('stats',))
     switch('play')
+    check('a pane behind the old page is exposed by a single outgoing mask',
+          reveal.animation_control is incoming.cutout and len(incoming.canvas.shapes) == 1
+          and incoming.cutout.animate_scale.duration == 580 and outgoing.clip.animate.duration == 0)
     updates.clear()
     switch('settings')
     asyncio.run(completion(SimpleNamespace(data='container', control=incoming.clip)))
@@ -300,6 +308,9 @@ with mock_patch.object(thread_safe_ui, 'has_ui_loop', return_value=True), \
           updates == [(shell,)] and reveal.incoming is None and not reveal.input_cover.visible
           and [name for name, pane in views.items() if pane.visible] == ['settings']
           and tuple(host.controls) == slot_order)
+    switch('play')
+    check('leaving Settings uses the same reveal as other launcher tabs', reveal.previous is layers['settings'])
+    switch('mods')  # interrupt and restore one settled pane for later checks
 
 print("\n3. selection highlights the icon and moves only the marker's paint")
 for key in ('play', 'mods', 'modpacks', 'play', 'mods'):
@@ -386,6 +397,10 @@ check('Server chips share one stationary rail marker', marker.offset.y == server
 switch("server")
 check("Servers entry returns to the cached Overview pane", views["server_overview"].visible)
 check("server chip row stays visible", server_header.pane.visible)
+check("server chips and pages share the same reveal viewport",
+      server_header.control in layers["server"].pane.controls
+      and all(views[key] in layers["server"].pane.controls[0].controls
+              for key in ("server_overview", "server_plugins", "server_console")))
 def _pane_padding(view):
     if getattr(view, "padding", 0) != 0:
         return view.padding
@@ -440,6 +455,15 @@ for key, view in views.items():
         if previous_owner != key:
             duplicates.append((previous_owner, key, type(control).__name__))
 check("cached panes never mount the same control in two parents", not duplicates, str(duplicates[:3]))
+
+profile_chip = next(control for control in walk(driver.page)
+                    if getattr(control, "data", None) == "profile-chip")
+wardrobe_view = views["profile"]
+for action, target in (("pointer", profile_chip), ("keyboard", profile_chip.cubeon_keyboard_button)):
+    switch("settings")
+    target.on_click(SimpleNamespace(control=target))
+    check(f"the profile chip opens the retained Wardrobe by {action}",
+          active_tab["value"] == "profile" and views["profile"] is wardrobe_view and wardrobe_view.visible)
 
 print("\n5. the sidebar is a fixed-width icon rail")
 

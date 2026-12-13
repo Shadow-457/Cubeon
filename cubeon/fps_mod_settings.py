@@ -15,8 +15,6 @@ from .atomicio import write_json
 
 
 _RENDERER = {
-    "performance.chunk_builder_threads": 2,
-    "performance.chunk_build_defer_mode": "ALWAYS",
     "performance.use_entity_culling": True,
     "performance.use_fog_occlusion": True,
     "performance.use_block_face_culling": True,
@@ -34,15 +32,20 @@ SETTINGS = {
         "batch_animated_item_updates": True,
     },
     "cubeon-client-hud.json": {"cameraMotionBlur": False},
+    "cubeon-client/modules.json": {"Motion Blur.enabled": False},
     # Iris/Oculus test exactly "false". Case changes or trailing whitespace
     # can enable shaders. Keep raw property values for an exact restoration.
     "iris.properties": {"enableShaders": "false"},
     "oculus.properties": {"enableShaders": "false"},
 }
 BACKUP = ".cubeon-fps-mod-settings.json"
-# Older syncs forced this on, breaking packs that need all sprites ticked.
-# Read old journals so we can restore the saved preference and retire the key.
-_RETIRED_RENDERER = {"performance.animate_only_visible_textures": True}
+# Restore old enforced values once, unless the player has since changed them.
+# Chunk scheduling depends on the renderer, CPU and workload.
+_RETIRED_RENDERER = {
+    "performance.animate_only_visible_textures": True,
+    "performance.chunk_builder_threads": 2,
+    "performance.chunk_build_defer_mode": "ALWAYS",
+}
 _RETIRED = {filename: _RETIRED_RENDERER for filename in
             ("sodium-options.json", "embeddium-options.json", "rubidium-options.json")}
 _RETIRED["cubeon-client-hud.json"] = {"temporalMotionBlur": False}

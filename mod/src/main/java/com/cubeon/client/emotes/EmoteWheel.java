@@ -12,6 +12,7 @@ public final class EmoteWheel {
     public static final int STOP = -1, NONE = -2, TOGGLE = -3, EDIT = -4, DONE = -5,
             SEARCH = -6, PREVIOUS = -7, NEXT = -8;
     public static final int PAGE_SIZE = 10;
+    private static final int CATALOG_SIZE = ClientUi.V2_MENUS ? EmoteState.CLASSIC_COUNT : EmoteState.NAMES.length;
     private static final int CENTER = 8, GUTTER = 9, RIM = 10;
     private static final int TEXT=0xFFF5F5F5,DIM=0xFFC5C5C5,FAINT=0xFF939393,
             GLASS=0x66343434,GLASS_HI=0xA0787878,BORDER=0x608A8A8A,BORDER_HI=0xB8CCCCCC;
@@ -30,7 +31,7 @@ public final class EmoteWheel {
     private long lastFrame = opened;
 
     public EmoteWheel() { this(null); }
-    public EmoteWheel(String[] names) { favorites = EmoteFavorites.normalize(names); }
+    public EmoteWheel(String[] names) { favorites = EmoteFavorites.normalize(names, CATALOG_SIZE); }
     public String[] favorites() { return favorites.clone(); }
     public int slots() { return favorites.length; }
     public int choices() { return editing ? visibleIds().length : slots(); }
@@ -49,12 +50,12 @@ public final class EmoteWheel {
         if (value) { search = ""; page = 0; }
     }
     public boolean favorite(int emote) {
-        return emote >= 0 && emote < EmoteState.NAMES.length
+        return emote >= 0 && emote < CATALOG_SIZE
                 && Arrays.asList(favorites).contains(EmoteState.NAMES[emote]);
     }
     /** Editing changes config only; it never starts a pose or sends a message. */
     public boolean toggleFavorite(int emote) {
-        if (emote < 0 || emote >= EmoteState.NAMES.length) return false;
+        if (emote < 0 || emote >= CATALOG_SIZE) return false;
         List<String> names = new ArrayList<>(Arrays.asList(favorites));
         String name = EmoteState.NAMES[emote];
         if (names.contains(name)) {
@@ -95,8 +96,10 @@ public final class EmoteWheel {
     private int filteredCount() {
         int count = 0;
         String needle = search.trim().toLowerCase();
-        for (String name : EmoteState.NAMES) if (needle.isEmpty() || name.contains(needle)
-                || label(name).toLowerCase().contains(needle)) count++;
+        for (int i = 0; i < CATALOG_SIZE; i++) {
+            String name = EmoteState.NAMES[i];
+            if (needle.isEmpty() || name.contains(needle) || label(name).toLowerCase().contains(needle)) count++;
+        }
         return count;
     }
     private int[] visibleIds() {
@@ -104,7 +107,7 @@ public final class EmoteWheel {
         int start = page * PAGE_SIZE, seen = 0;
         int[] result = new int[Math.min(PAGE_SIZE, Math.max(0, filteredCount() - start))];
         int at = 0;
-        for (int i = 0; i < EmoteState.NAMES.length; i++) {
+        for (int i = 0; i < CATALOG_SIZE; i++) {
             String name = EmoteState.NAMES[i];
             if (!needle.isEmpty() && !name.contains(needle) && !label(name).toLowerCase().contains(needle)) continue;
             if (seen++ < start) continue;

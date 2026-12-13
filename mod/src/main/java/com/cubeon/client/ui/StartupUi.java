@@ -50,7 +50,8 @@ public final class StartupUi {
 
     public static void draw(Canvas canvas, int width, int height, float progress, float opacity) {
         if (width < 32 || height < 48 || opacity <= 0) return;
-        int logoSize = Math.min(64, Math.min(width / 3, height / 3));
+        int logoArea = Math.min(64, Math.min(width / 3, height / 3));
+        int logoSize = ClientUi.V2_MENUS ? logoArea * 4 / 5 : logoArea;
         int left = (width - logoSize) / 2, top = (height - logoSize) / 2 - 12;
         for (int[] run : LOGO) {
             int alpha = Math.round((run[3] >>> 24) * opacity);
@@ -59,7 +60,7 @@ public final class StartupUi {
                     (run[3] & 0xFFFFFF) | (alpha << 24));
         }
         int barWidth = Math.min(168, width - 32), x = (width - barWidth) / 2;
-        int y = top + logoSize + 22;
+        int y = (height + logoArea) / 2 + 10;
         int alpha = Math.round(255 * opacity) << 24;
         canvas.fill(x, y, x + barWidth, y + 4, alpha | 0x293029);
         float value = Float.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;

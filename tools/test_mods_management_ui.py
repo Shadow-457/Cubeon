@@ -189,7 +189,7 @@ class ManagementUI(unittest.TestCase):
             self.core.list_mods = lambda *a, **k: [dict(filename='cubeon-client-1.jar', display_name='Cubeon Client', size_kb=10, enabled=True)]
             QueuedThread.jobs.pop()()
             resolve.assert_called_once_with('1.21.11', 'fabric', 'instance-A')
-            install.assert_called_once_with('1.21.11', 'fabric', '/profile-A')
+            install.assert_called_once_with('1.21.11', 'fabric', '/profile-A', version_id='instance-A')
         self.assertTrue(self.cfg['client_mod_enabled'])
         self.assertFalse(button.disabled)
         self.assertEqual(button.content.controls[1].value, 'Reinstall')
@@ -219,7 +219,7 @@ class ManagementUI(unittest.TestCase):
             self.dropdown.value = 'instance-B'
             QueuedThread.jobs.pop()()
             resolve.assert_called_once_with('1.21.11', 'fabric', 'instance-A')
-            install.assert_called_once_with('1.21.11', 'fabric', '/profile-A')
+            install.assert_called_once_with('1.21.11', 'fabric', '/profile-A', version_id='instance-A')
             self.dropdown.value = 'instance-A'
             button.on_click(None)
             QueuedThread.jobs.pop()()
@@ -303,7 +303,8 @@ class ManagementUI(unittest.TestCase):
         self.core.list_mods = lambda *a, **k: [
             {'filename': 'CustomSkinLoader.jar', 'display_name': 'CSL', 'size_kb': 10,
              'enabled': True, 'protected': True},
-            {'filename': 'other.jar', 'display_name': 'Other', 'size_kb': 10, 'enabled': True}]
+            {'filename': 'cubeon-client-helper.jar', 'display_name': 'Other',
+             'mod_id': 'cubeon-client-helper', 'size_kb': 10, 'enabled': True}]
         self.refresh()
         rows = self.scope['mods_list_view'].controls
         self.assertFalse(any(isinstance(c, ft.Switch) for c in fz.walk(rows[0])))
@@ -311,7 +312,7 @@ class ManagementUI(unittest.TestCase):
         with patch.object(self.core, 'toggle_mod') as toggle, patch.object(self.core, 'save_config') as save:
             switch.on_change(None)
             QueuedThread.jobs.pop()()
-            toggle.assert_called_once_with('1.21.11', 'fabric', 'other.jar', version_id='instance-A')
+            toggle.assert_called_once_with('1.21.11', 'fabric', 'cubeon-client-helper.jar', version_id='instance-A')
             save.assert_not_called()
 
     def test_content_selectors_keep_instance_and_update_import_and_search_labels(self):
@@ -333,12 +334,12 @@ class ManagementUI(unittest.TestCase):
         toggle.on_click(None)
         view = env(self.fns['on_view_change'])
         hosts = env(env(self.fns['_sync_view_hosts'])['select_view'])
-        self.assertTrue(hosts['browse_host'].ignore_interactions)
-        self.assertFalse(hosts['installed_host'].ignore_interactions)
+        self.assertEqual(hosts['browse_host'].offset.y, 1)
+        self.assertEqual(hosts['installed_host'].offset.y, 0)
         toggle = next(c for c in fz.walk(self.root) if getattr(c, 'data', None) == 'mods-installed-toggle')
         toggle.on_click(None)
-        self.assertFalse(hosts['browse_host'].ignore_interactions)
-        self.assertTrue(hosts['installed_host'].ignore_interactions)
+        self.assertEqual(hosts['browse_host'].offset.y, 0)
+        self.assertEqual(hosts['installed_host'].offset.y, 1)
 
     def test_resource_and_shader_switches_capture_instance_and_guard_stale_rows(self):
         for kind in ('resourcepack', 'shader'):
@@ -864,36 +865,18 @@ class ManagementUI(unittest.TestCase):
             self.assertIs(icon.content, previous)
             self.assertEqual(icon.content.src, 'retired')
 
-    def test_view_fade_keeps_hosts_and_retires_previous_shade(self):
-        self.fns['on_view_change']('installed')
+    def test_view_switch_is_instant_and_keeps_both_grids_mounted(self):
         hosts = env(env(self.fns['_sync_view_hosts'])['select_view'])
-        installed = hosts['installed_host']
-        browse = hosts['browse_host']
-        fades = hosts['fades']
-        self.assertTrue(installed.visible)
-        self.assertTrue(browse.visible)
-        self.assertTrue(browse.ignore_interactions)
-        self.assertEqual(installed.opacity, 1)
-        self.assertEqual(installed.animate_offset.duration, 180)
-        self.assertTrue(installed.offset.transform_hit_tests)
-        self.assertGreater(browse.offset.y, 0)
-        self.assertEqual(installed.animate_opacity.duration, 180)
-        self.assertEqual(browse.animate_opacity.duration, 0)
-        self.assertEqual(fades['installed'].control.animate_opacity.duration, 180)
-        self.assertTrue(fades['installed'].shade.ignore_interactions)
-        self.assertTrue(fades['installed'].shade.visible)
-        self.assertEqual(fades['installed'].control.opacity, 0)
-        self.fns['on_view_change']('browse')
-        self.assertEqual(browse.opacity, 1)
-        self.assertEqual(browse.animate_opacity.duration, 180)
-        self.assertEqual(installed.animate_opacity.duration, 0)
-        self.assertFalse(browse.disabled)
-        self.assertTrue(installed.disabled)
-        self.assertGreater(installed.offset.y, 0)
-        self.assertEqual(browse.offset.y, 0)
-        self.assertFalse(fades['installed'].shade.visible)
-        self.assertTrue(fades['browse'].shade.visible)
-        self.assertIs(hosts['installed_host'], installed)
+        installed, browse = hosts['installed_host'], hosts['browse_host']
+        for view, active, inactive in [('installed', installed, browse), ('browse', browse, installed)]:
+            self.fns['on_view_change'](view)
+            for host in (active, inactive):
+                self.assertTrue(host.visible)
+                self.assertEqual(host.animate_opacity.duration, 0)
+                self.assertEqual(host.animate_offset.duration, 0)
+                self.assertTrue(host.offset.transform_hit_tests)
+            self.assertEqual((active.opacity, inactive.opacity), (1, 0))
+            self.assertEqual((active.offset.y, inactive.offset.y), (0, 1))
 
     def test_background_refresh_does_not_revert_a_pending_toggle(self):
         row = self.row()
@@ -1040,7 +1023,11 @@ class ManagementUI(unittest.TestCase):
     def test_details_back_and_stale_response_preserve_catalogue(self):
         self.core.get_mod_details = lambda ref: {'title': ref, 'body': '# README'}
         self.core.get_mod_versions = lambda *args, **kwargs: []
+        catalogue = self.root.controls[0]
         self.fns['open_mod_detail']({'project_id': 'first'})
+        self.assertTrue(catalogue.visible)
+        self.assertEqual(catalogue.offset.y, 1)
+        self.assertEqual(catalogue.opacity, 0)
         first = QueuedThread.jobs.pop()
         self.fns['open_mod_detail']({'project_id': 'second'})
         second = QueuedThread.jobs.pop()
@@ -1052,7 +1039,9 @@ class ManagementUI(unittest.TestCase):
         self.assertTrue(any(isinstance(control, ft.Markdown) for control in fz.walk(host)))
         self.assertEqual(self.page._dialogs.controls, [])
         self.root.close_detail()
-        self.assertTrue(self.root.controls[0].visible)
+        self.assertIs(self.root.controls[0], catalogue)
+        self.assertEqual(catalogue.opacity, 1)
+        self.assertEqual(catalogue.offset.y, 0)
         self.assertFalse(host.visible)
         self.fns['open_mod_detail']({'project_id': 'third'})
         pending = QueuedThread.jobs.pop()

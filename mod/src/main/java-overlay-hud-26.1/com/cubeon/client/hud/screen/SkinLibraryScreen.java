@@ -22,7 +22,7 @@ public final class SkinLibraryScreen extends Screen {
     @Override public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         if(minecraft.level==null) extractPanorama(graphics,partialTick);
         extractBlurredBackground(graphics);
-        graphics.fill(0,0,this.width,this.height,0x9309090C);
+        if (!ClientUi.V2_MENUS) graphics.fill(0,0,this.width,this.height,0x9309090C);
     }
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
@@ -39,14 +39,14 @@ public final class SkinLibraryScreen extends Screen {
                 ClientUiDraw.image(graphics, path, x, y, w, h, u, v, regionW, regionH, textureW, textureH, color);
             }
             public void text(String value, int x, int y, int color) {
-                var label = Component.literal(value);
+                var label = (ClientUi.V2_MENUS ? ClientUiFont.text(value) : Component.literal(value));
                 graphics.text(font, label, x - font.width(label) / 2, y, color, true);
             }
-            public int width(String value) { return font.width(Component.literal(value)); }
+            public int width(String value) { return font.width((ClientUi.V2_MENUS ? ClientUiFont.text(value) : Component.literal(value))); }
             public void textScaled(String value,int x,int y,int color,float scale) {
                 var matrices=graphics.pose(); matrices.pushMatrix();
                 matrices.translate(x, y); matrices.scale(scale, scale);
-                graphics.text(font, Component.literal(value), -font.width(value) / 2, 0, color, true);
+                graphics.text(font, (ClientUi.V2_MENUS ? ClientUiFont.text(value) : Component.literal(value)), -font.width(value) / 2, 0, color, true);
                 matrices.popMatrix();
             }
             public String translate(String key) { return Component.translatable(key).getString(); }

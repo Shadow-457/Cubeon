@@ -81,15 +81,15 @@ public class FreelookTest {
         check(closer<4 && closer>1,"Scroll up approaches player");
         f.scroll(-2); check(f.easeDistance(1)>closer,"Scroll down moves outward");
         f.scroll(1000000); near(f.easeDistance(10),1,"Near distance clamp");
-        f.scroll(-1000000); near(f.easeDistance(10),12,"Far distance clamp");
+        f.scroll(-1000000); near(f.easeDistance(10),32,"Far distance clamp");
         update(f,false,true,1); update(f,true,true,0);
-        near(f.distance(),12,"Chosen distance remembered between holds");
+        near(f.distance(),32,"Chosen distance remembered between holds");
         double reference=0;
         for (int fps : new int[]{30,60,240}) {
             Freelook orbit=new Freelook(); update(orbit,true,true,0); orbit.scroll(-4);
             double distance=0;
             for (int frame=0; frame<fps; frame++) distance=orbit.easeDistance(1.0/fps);
-            check(distance>4 && distance<12,"Easing bounded");
+            check(distance>4 && distance<32,"Easing bounded");
             if(reference!=0) near(distance,reference,"Distance easing independent of FPS");
             reference=distance;
         }

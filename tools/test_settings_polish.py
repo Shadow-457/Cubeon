@@ -49,7 +49,7 @@ class SettingsPolish(unittest.TestCase):
                             for name in ('on_change','on_select','on_blur','on_click'))))
 
     def test_navigation_reflows_without_rebuilding_or_duplicate_controls(self):
-        layout=scope(self.root.on_size_change)
+        layout=scope(self.root.fit_width)
         targets=tuple(layout['rail'].controls)
         panes=scope(scope(self.root.select_section)['_rebuild_rail'])['rail_items']
         for width, compact in ((440,True),(690,True),(1100,False),(500,True),(1200,False)):
@@ -224,6 +224,52 @@ class SettingsPolish(unittest.TestCase):
             with patch.object(threading.Timer,'start'):
                 field.on_change(None)
             field.on_submit(None)
+
+    def test_wardrobe_name_tag_edits_the_same_player_name_as_settings(self):
+        with patch.object(threading.Thread, 'start'), patch.object(threading.Timer, 'start'), \
+             patch.object(self.core, 'save_config'), \
+             patch.object(self.core, 'sync_local_skin_to_csl'), \
+             patch.object(self.core, 'sync_local_cape_to_csl'):
+            self.driver.open_tab('profile')
+            switch = scope(self.driver.tabs()['settings'].on_click)['switch_tab']
+            section = scope(switch)['tabs']['profile']
+            tag = next(c for c in walk(section) if c.data == 'wardrobe-player-name')
+            account = next(c for c in self.controls if isinstance(c, ft.TextField) and c.label == 'Username')
+            original = account.value
+            self.assertEqual(tag.content.value, original)
+            dialogs = self.driver.page._dialogs.controls
+            tag.on_click(None)
+            dialog = dialogs[-1]
+            self.assertEqual(dialog.data, 'wardrobe-username-dialog')
+            tag.on_click(None)
+            self.assertIs(dialogs[-1], dialog)
+            field = dialog.content.content
+            field.value = 'invalid name'
+            field.on_submit(None)
+            self.assertTrue(field.error)
+            self.assertEqual(tag.content.value, original)
+
+            field.value = 'WardrobeName'
+            with patch.object(self.core, 'save_config', side_effect=OSError('fixture')):
+                field.on_submit(None)
+            self.assertIs(dialogs[-1], dialog)
+            self.assertIn("Couldn't save", field.error)
+            self.assertEqual(account.value, original)
+            field.on_submit(None)
+            self.assertNotIn(dialog, dialogs)
+            self.assertEqual(tag.content.value, account.value)
+            self.assertEqual(account.value, 'WardrobeName')
+
+            tag.on_click(None)
+            dialog = dialogs[-1]
+            dialog.content.content.value = 'DiscardMe'
+            dialog.actions[0].on_click(None)
+            self.assertEqual(tag.content.value, 'WardrobeName')
+            self.driver.open_tab('settings')
+            account.value = original
+            account.on_change(None)
+            account.on_submit(None)
+            self.assertEqual(tag.content.value, original)
 
     def test_picture_upload_failure_releases_buttons_and_repaints_account(self):
         upload=self.control(handler='open_pfp_picker')

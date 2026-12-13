@@ -57,6 +57,7 @@ catalog; the scripts in `tools/` are the current inventory.
 | Fabric 26.3 LOD | `test_lod.py` for core algorithms/settings, transparent boundaries and bounded cache residency; `test_lod_native.py` for CPU/GPU terrain, planted-ground coverage, composition, near occlusion, fog, live status, freeze and disable |
 | Full Bright and keystrokes | `test_full_bright.py` (`--targets` checks cached APIs, `--jars` checks shipped fixes), `test_hud_debug_visibility.py`; `capture_full_bright.py` uses isolated cached games on Xvfb |
 | Launch and downloads | `test_version_integrity.py`, `test_launch_fixes.py`, `test_net.py` |
+| Neon client delivery and version badges | `test_client_delivery.py`, `test_game_feature_switches.py`; Worker: `node worker/test-client-delivery.mjs` |
 | Release tooling | `test_release_version.py`, `test_release_pipeline.py` |
 | Launcher updates | `test_auto_update.py` (shifted-block reuse, strict maps/ranges, fallback, cancellation and executed Linux helpers); `test_launcher_installers.py` (real NSIS compression reuse); add `--wine` for install/upgrade/rollback/uninstall or `--native-windows` on disposable Windows hosts |
 | macOS packaging | `test_macos_package.py`; native CI runs `--native --arch arm64` and `--native --arch x64` against the packaged app |
@@ -289,6 +290,8 @@ instanceCount, firstVertex, firstInstance)`. Use `AtlasIds.BLOCKS` for block-atl
 lookup, and include `GpuTexture.USAGE_COPY_DST` on textures cleared by command
 encoders. Compiling with an older draw-call convention can succeed while
 submitting zero vertices; native colour/depth readback guards this failure.
+Cubeon's camera blur uses `draw(3, 1, 0, 0)` for its fullscreen triangle on
+26.3 and 26.4 and submits the command encoder before GUI rendering.
 
 LOD's nearby full-detail radius is a horizontal terrain cutoff, separate from
 the camera-space near clipping plane. Preserve the camera projection's X/Y

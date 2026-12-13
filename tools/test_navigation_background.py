@@ -365,9 +365,8 @@ class NavigationBackground(unittest.TestCase):
             try:
                 switch('mods')
                 self.assertTrue(entered.wait(1))
-                self.assertTrue(scope['tab_layers']['mods'].loading.visible)
-                self.assertFalse(scope['_tab_views']['mods'].visible)
-                self.assertFalse(scope['_tab_views']['mods']._content_ready)
+                self.assertTrue(scope['_tab_views']['play'].visible)
+                self.assertIsNone(scope['tab_layers']['mods'].pane)
                 switch('chat')
                 switch('stats')
                 switch('play')
@@ -382,15 +381,12 @@ class NavigationBackground(unittest.TestCase):
             self.assertFalse(queue._running)
             self.assertNotIn('chat', callbacks)
             self.assertNotIn('stats', callbacks)
-            self.assertFalse(scope['_tab_views']['mods'].visible)
-            self.assertFalse(scope['_tab_views']['mods']._content_ready)
+            self.assertNotIn('mods', scope['_tab_views'])
             switch('mods')
             for worker in workers:
                 worker.join(3)
             self.assertEqual(built, ['mods'], 'cached return rebuilt the tab')
-            self.assertTrue(scope['_tab_views']['mods']._content_ready)
             self.assertTrue(scope['_tab_views']['mods'].visible)
-            self.assertEqual(scope['tab_layers']['mods'].loading.opacity, 0)
             self.assertIs(scope['_tab_views']['mods'].content, scope['tabs']['mods'])
 
     def test_first_account_entry_opens_its_section_when_settings_is_ready(self):
@@ -403,6 +399,8 @@ class NavigationBackground(unittest.TestCase):
         scope = inspect.getclosurevars(switch).nonlocals
         settings = scope['tabs']['settings']
         screenshots = scope['tabs']['screenshots']
+        layout = scope['launcher_layout']
+        layout.resize(800, layout.viewport[1])
         scope['entry_queue'].deferred = True
         jobs = []
 
@@ -416,11 +414,14 @@ class NavigationBackground(unittest.TestCase):
         with patch.object(driver.page, 'run_thread', side_effect=jobs.append):
             switch('settings', settings_section='account')
             self.assertIsNone(settings.content)
-            self.assertFalse(scope['_tab_views']['settings']._content_ready)
+            self.assertNotIn('settings', scope['_tab_views'])
+            self.assertTrue(scope['_tab_views']['play'].visible)
             self.assertEqual(len(jobs), 1)
             jobs.pop()()
             self.assertEqual(visible_section(), ['settings-pane-account'])
-            self.assertTrue(scope['_tab_views']['settings']._content_ready)
+            self.assertTrue(scope['_tab_views']['settings'].visible)
+            self.assertEqual(len(next(control for control in walk(settings)
+                                      if control.data == 'settings-compact-navigation').controls), 7)
 
             settings.content.select_section('versions')
             self.assertEqual(visible_section(), ['settings-pane-versions'])

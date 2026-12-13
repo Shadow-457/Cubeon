@@ -1,5 +1,6 @@
 package com.cubeon.client.mixin;
 
+import com.cubeon.client.hud.screen.CubeonHudMenuScreen;
 import com.cubeon.client.hud.screen.SkinLibraryScreen;
 import com.cubeon.client.hud.screen.FriendsChatScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -17,11 +18,15 @@ public abstract class SkinTitleMenuMixin extends Screen {
     protected SkinTitleMenuMixin() { super(Component.empty()); }
     @Inject(method="init",at=@At("TAIL"),require=1)
     private void cubeon$skinsButton(CallbackInfo ci) {
+        if (com.cubeon.client.ui.ClientUi.V2_MENUS) return;
         addRenderableWidget(Button.builder(Component.translatable("cubeonclient.cosmetics.title"),
                 button->SkinLibraryScreen.open((Screen)(Object)this))
                 .bounds(this.width-98,8,90,20).build());
         addRenderableWidget(Button.builder(Component.translatable("cubeonclient.friends.chat_title"),
                 button->FriendsChatScreen.open((Screen)(Object)this))
                 .bounds(this.width-98,32,90,20).build());
+        addRenderableWidget(Button.builder(Component.translatable("cubeonclient.menu.title"),
+                button -> CubeonHudMenuScreen.open())
+                .bounds(this.width - 98, 56, 90, 20).build());
     }
 }

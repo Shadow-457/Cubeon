@@ -10,7 +10,14 @@ public final class MenuUi {
     private MenuUi() { }
 
     static { refreshTheme(); }
-    public static void refreshTheme() { palette(ClientTheme.colors()); }
+    public static void refreshTheme() {
+        if (ClientUi.V2_MENUS) {
+            palette(new int[]{ClientUi.ACCENT, ClientUi.SURFACE, ClientUi.SURFACE_HI,
+                    ClientUi.BORDER_HI, ClientUi.TEXT, ClientUi.DIM});
+        } else {
+            palette(ClientTheme.colors());
+        }
+    }
     public static void palette(int[] colors) {
         ACCENT=0xFF000000|colors[0]; SURFACE=0xFF000000|colors[1]; SURFACE_HI=0xFF000000|colors[2];
         BORDER=0xFF000000|colors[3]; TEXT=0xFF000000|colors[4]; DIM=0xFF000000|colors[5];
@@ -18,13 +25,14 @@ public final class MenuUi {
         ACCENT_HI=ClientUi.mix(ACCENT,TEXT,.35f); FAINT=ClientUi.mix(SURFACE,DIM,.72f); ON_ACCENT=SURFACE;
     }
 
-    public static void panel(ClientUi.Canvas canvas, int x, int y, int w, int h, int radius,
+    public static void panel(ClientUi.Shapes canvas, int x, int y, int w, int h, int radius,
                              int fill, int border, float fade) {
         if (w <= 0 || h <= 0) return;
-        // Filled panels use matching rounded silhouettes. Transparent calls are outlines only.
-        if ((fill >>> 24) == 0) {
+        int r = Math.max(0, Math.min(ClientUi.V2_MENUS ? 10 : 6, Math.min(radius, Math.min(w, h) / 2)));
+        if (ClientUi.V2_MENUS || fill >>> 24 == 0) {
+            ClientUi.rounded(canvas, x, y, w, h, r, ClientUi.alpha(fill, fade));
             int rim = ClientUi.alpha(border, fade);
-            int r = Math.max(0, Math.min(6, Math.min(radius, Math.min(w, h) / 2)));
+            if (rim >>> 24 == 0) return;
             canvas.fill(x + r, y, x + w - r, y + 1, rim);
             canvas.fill(x + r, y + h - 1, x + w - r, y + h, rim);
             canvas.fill(x, y + r, x + 1, y + h - r, rim);
@@ -45,7 +53,6 @@ public final class MenuUi {
             }
             return;
         }
-        int r = Math.max(0, Math.min(6, Math.min(radius, Math.min(w, h) / 2)));
         ClientUi.rounded(canvas, x, y, w, h, r, ClientUi.alpha(border, fade));
         if (w > 2 && h > 2)
             ClientUi.rounded(canvas, x + 1, y + 1, w - 2, h - 2, Math.max(0, r - 1), ClientUi.alpha(fill, fade));
@@ -60,9 +67,13 @@ public final class MenuUi {
                 ClientUi.alpha(primary ? TEXT : ClientUi.mix(DIM, TEXT, hover), fade));
     }
 
-    /** Solid pixel edges and a two-pixel bevel for the client catalogue. */
+    /** Catalogue chrome on the public client uses a two-pixel bevel. */
     public static void pixelPanel(ClientUi.Canvas canvas, int x, int y, int w, int h, int radius,
                                   int fill, int border, float fade) {
+        if (ClientUi.V2_MENUS) {
+            panel(canvas, x, y, w, h, radius > 0 ? radius : 5, fill, border, fade);
+            return;
+        }
         if (w < 4 || h < 4) return;
         int rim=ClientUi.alpha(border,fade);
         canvas.fill(x,y,x+w,y+h,rim);
@@ -103,6 +114,9 @@ public final class MenuUi {
             public void textScaled(String value, int x, int y, int color, float scale) {
                 canvas.textScaled(value, x, y + dy, ClientUi.alpha(color, opacity), scale);
             }
+            public void symbol(String glyph, int x, int y, int color, float scale) {
+                canvas.symbol(glyph, x, y + dy, ClientUi.alpha(color, opacity), scale);
+            }
             public int width(String value) { return canvas.width(value); }
             public String translate(String key) { return canvas.translate(key); }
             public boolean textures() { return canvas.textures(); }
@@ -119,6 +133,54 @@ public final class MenuUi {
             canvas.image("icon.png", x, y, 20, 20, 0, 0, 128, 128, 128, 128, ClientUi.alpha(0xFFFFFFFF, fade));
         } else {
             canvas.fill(x + 4, y + 4, x + 16, y + 16, ClientUi.alpha(0xFF83C13D, fade));
+        }
+    }
+
+    public static void menuFrame(ClientUi.Canvas canvas, MenuLayout.Frame frame, boolean art) {
+        HudMenu.Rect panel = frame.rect(0, 0, MenuLayout.PANEL_W, MenuLayout.PANEL_H);
+        panel(canvas, panel.x(), panel.y(), panel.w(), panel.h(), Math.max(2, frame.px(10)),
+                MenuLayout.PANEL_FILL, MenuLayout.PANEL_BORDER, 1);
+        if (art && canvas.textures()) {
+            HudMenu.Rect inside = frame.rect(5, 5, MenuLayout.PANEL_W - 10, MenuLayout.PANEL_H - 10);
+            int sourceHeight = 960 * (MenuLayout.PANEL_H - 10) / (MenuLayout.PANEL_W - 10);
+            canvas.image(MenuLayout.VERSION_ART, inside.x(), inside.y(), inside.w(), inside.h(),
+                    0, (540 - sourceHeight) / 2, 960, sourceHeight, 960, 540, 0x35FFFFFF);
+        }
+    }
+
+    /** Draw a left-aligned label around the given row center in GUI coordinates. */
+    public static void menuText(ClientUi.Canvas canvas, MenuLayout.Frame frame,
+                                String text, int x, int middle, int width, int size, int color) {
+        if (width <= 0) return;
+        float scale = frame.textScale(size);
+        String fit = ClientUi.fit(canvas, text, (int)(width / scale));
+        canvas.textScaled(fit, x + Math.round(canvas.width(fit) * scale / 2),
+                middle - Math.round(4.5f * scale), color, scale);
+    }
+
+    public static void navigation(ClientUi.Canvas canvas, MenuLayout.Frame frame, MenuLayout.Page current,
+                                  int mouseX, int mouseY) {
+        HudMenu.Rect bar = frame.rect(MenuLayout.PAD, MenuLayout.NAV_TOP, MenuLayout.CONTENT_W, MenuLayout.NAV_H);
+        panel(canvas, bar.x(), bar.y(), bar.w(), bar.h(), Math.max(2, frame.px(9)), 0xD20B0D0A, MenuLayout.PANEL_BORDER, 1);
+        for (MenuLayout.Page page : MenuLayout.Page.values()) {
+            HudMenu.Rect tab = frame.nav(page);
+            boolean selected = current == page;
+            boolean hover = tab.contains(mouseX, mouseY);
+            int insert = Math.max(1, frame.px(3));
+            int color = selected || hover ? MenuLayout.TEXT : MenuLayout.MUTED;
+            ClientUi.rounded(canvas, tab.x() + insert, tab.y() + insert, tab.w() - 2 * insert,
+                    tab.h() - 2 * insert, Math.max(2, frame.px(6)), selected ? 0x2146BA34 : hover ? 0x1546BA34 : 0);
+            if (selected) {
+                int side = Math.max(2, frame.px(16));
+                ClientUi.rounded(canvas, tab.x() + side, tab.y() + tab.h() - Math.max(2, frame.px(4)),
+                        tab.w() - side * 2, Math.max(1, frame.px(2)), 1, MenuLayout.GREEN);
+            }
+            float scale = Math.max(.36f, 14 * frame.scale() / 9);
+            int textWidth = Math.round(canvas.width(page.label) * scale);
+            int groupX = tab.x() + (tab.w() - textWidth - frame.px(23)) / 2;
+            int middle = tab.y() + tab.h() / 2;
+            canvas.symbol(page.glyph, groupX + frame.px(7), middle, color, 15 * frame.scale() / 11);
+            canvas.textScaled(page.label, groupX + frame.px(23) + textWidth / 2, middle - frame.px(7), color, scale);
         }
     }
 }

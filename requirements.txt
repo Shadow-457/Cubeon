@@ -31,3 +31,6 @@ psutil>=5.9.0
 # here so a Windows dev install gets the nicer path. Linux (notify-send) and
 # macOS (osascript) need no package at all.
 winotify>=1.1.0; sys_platform == "win32"
+# System tray support without GTK Python bindings or an XEmbed tray.
+dbus-next>=0.2.3,<0.3; sys_platform == "linux"
+pystray>=0.19.5,<0.20; sys_platform == "win32"

@@ -230,9 +230,12 @@ def all_tooltips(ctrl):
 
 print("\n2. the shell has every nav destination")
 text = " | ".join(all_text(page.controls[0])).lower()
-nav_labels = ("play", "mods", "wardrobe", "servers", "account", "settings")
+nav_labels = ("play", "mods", "wardrobe", "servers", "settings")
 for label in nav_labels:
     check(f"nav shows {label!r}", label in text)
+check("the profile chip identifies its Wardrobe destination",
+      any(getattr(control, "data", None) == "profile-chip" and hint_message(control.tooltip) == "Wardrobe"
+          for control in walk(page.controls[0])))
 # The Legacy toggle and the snapshots checkbox live in Settings now (this
 # fake page only mounts the Play tab), so their ABSENCE here is the check.
 check("legacy toggle not on the play tab", "show snapshots" not in text)
@@ -413,13 +416,10 @@ check("a clean close stays clean through the dismissal guard",
 import time as _t
 _main_src = open(os.path.abspath(app.__file__), encoding="utf-8").read()
 
-check("the tray is gone from the launcher entirely",
-      "TrayController" not in _main_src
-      and "_stop_tray_best_effort" not in _main_src
-      and "_tray_runtime" not in _main_src
-      and "pystray" not in _main_src,
-      "close-to-tray / background mode was removed on purpose: a closed "
-      "window now ends the process instead of parking it headless")
+check("the tray hides the live session and uses the normal close path to quit",
+      "_tray.request_hide()" in _main_src
+      and 'if ev == "hide" and _tray.hidden:' in _main_src
+      and "on_quit=_window_closer.request" in _main_src)
 
 # The button itself: click it the way the real UI does and prove it arms the
 # relaunch request AND asks the window to close. (This is the whole in-app
@@ -880,10 +880,10 @@ _render_gate = _thumb_threading.Event()
 _real_render_skin = core.render_local_skin_preview
 
 
-def _gated_render_skin(filename, out, scale=3):
+def _gated_render_skin(filename, out, scale=3, **options):
     if _thumb_threading.current_thread().name == "ux-thumb-render":
         _render_gate.wait(15)
-    return _real_render_skin(filename, out, scale=scale)
+    return _real_render_skin(filename, out, scale=scale, **options)
 
 
 core.render_local_skin_preview = _gated_render_skin
@@ -1339,24 +1339,18 @@ check("software-GL marker clears once the UI paints",
       and _src_main.find("use_software_gl", _src_main.find("_reveal_window"))
       != -1)
 
-# --- account panel must not re-sync the whole page ------------------------------
-# Real jank (2026-09-08): opening/closing the account sidebar called
-# page.update(), which diffs EVERY control in the tree - reads as the whole
-# app reloading. The handlers must diff only the two overlay controls
-# (thread_safe_ui.refresh(account_scrim/account_panel)), like _retire_scrim.
+# --- account updates stay scoped to the changed controls -----------------------
 import re as _re
 def _fn_body(source, name):
     seg = source[source.find(name):]
     m = _re.search(r"\n    def |\n\ndef ", seg[1:])
     return seg[:m.start() + 1] if m else seg
-_open_src = _fn_body(_src_main, "def _open_account_panel")
+_badge_src = _fn_body(_src_main, "def _scan_account_badges")
 _close_src = _fn_body(_src_main, "def _close_account_panel")
-check("account entry opens its Settings section with scoped refresh",
-      not _re.search(r"^\s*page\.update\(\)", _open_src, _re.M)
+check("Account badges repaint their own row",
+      not _re.search(r"^\s*page\.update\(\)", _badge_src, _re.M)
       and not _re.search(r"^\s*page\.update\(\)", _close_src, _re.M)
-      and 'switch_tab("settings", settings_section="account")' in _open_src
-      and "thread_safe_ui.refresh(account_pane)" in _open_src,
-      "account controls stay mounted once in Settings")
+      and "thread_safe_ui.refresh(account_badges)" in _badge_src)
 
 # --- Browse/Installed view tabs on every content surface ------------------------
 # User request (2026-09-09): mods/resourcepacks/shaders, modpacks and plugins
@@ -1617,6 +1611,10 @@ try:
         "state": {},
         "threading": types.SimpleNamespace(Timer=lambda *args: (_events.append("timer") or _ManualTimer(*args))),
         "_save_geometry_now": lambda: _events.append("save"),
+        "_save_launcher_state": lambda: _events.append("save"),
+        "_tray": None,
+        "_client_closing": app._client_closing,
+        "_sync_wardrobe_motion": lambda: None,
         # Kept in scope ON PURPOSE: the close path must NOT touch them. This
         # handler runs on flet's event loop, and blocking there froze the
         # whole launcher (the "still running with no window" report).
@@ -1669,6 +1667,13 @@ try:
                         (c.cell_contents for c in _window_probe["_on_window_event"].__closure__)))
     _closure["_geometry_timer"].fire()
     check("resize/move/maximize schedule geometry persistence", _events[-1] == "save")
+    _events.clear()
+    _window_scope["_client_closing"] = types.SimpleNamespace(is_set=lambda: False)
+    _window_scope["_tray"] = types.SimpleNamespace(
+        request_hide=lambda: _events.append("tray") or True, hidden=True)
+    for _kind in (ft.WindowEventType.CLOSE, ft.WindowEventType.HIDE):
+        _window_probe["_on_window_event"](types.SimpleNamespace(type=_kind))
+    check("a tray hide does not arm the real-close watchdog", _events == ["tray"])
 
     # --- the window-gone watchdog + the hook that actually fires ----------------
     # Verified 2026-10-06 against flet 0.86.5 AND 1.0.3: a dying desktop client
@@ -1730,17 +1735,16 @@ try:
           _rpc_probe._stop.is_set(),
           "a closed launcher must not keep replaying presence in the background")
 
-    # --- Every RPC activity carries the website button --------------------------
-    # The button is the only part of the card the user can click, so it is worth
-    # a real payload check rather than a source grep: capture what the module
-    # would send to Discord and look at the activity it built.
+    # Capture the buttons in the activity sent to Discord.
     _sent = []
     _rpc_probe._memoize_and_send = lambda key, value, payload: _sent.append(payload)
     _rpc_probe.set_activity(details="Cubeon", state="In the launcher")
     _rpc_activity = (_sent[-1]["args"]["activity"] if _sent else {})
-    check("the in-launcher activity carries the website button",
-          _rpc_activity.get("buttons") == [{"label": "Cubeon website",
-                                            "url": "https://www.ylet.online"}],
+    check("the in-launcher activity carries the website and Discord invite buttons",
+          _rpc_activity.get("buttons") == [
+              {"label": "Cubeon website", "url": "https://www.ylet.online"},
+              {"label": "Join Discord", "url": "https://discord.gg/DTbG8P3Ru9"},
+          ],
           _rpc_activity.get("buttons"))
     _sent.clear()
     _rpc_probe.set_activity(details="Playing Minecraft", state="1.21.1",
@@ -1748,9 +1752,6 @@ try:
     _rpc_no_buttons = (_sent[-1]["args"]["activity"] if _sent else {})
     check("a caller can still ask for a bare card",
           "buttons" not in _rpc_no_buttons, _rpc_no_buttons)
-    check("the button points at the site the download page lives on",
-          _rpc_mod.SITE_URL == "https://www.ylet.online"
-          and _rpc_mod.SITE_BUTTONS[0]["url"] == _rpc_mod.SITE_URL)
 
     _names = {"username": "Initial"}
     _name_field = ft.TextField(value="Alice")

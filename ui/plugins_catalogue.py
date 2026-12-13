@@ -12,7 +12,7 @@ from cubeon.icon_loader import IconLoader
 from cubeon.theme import hover_hint
 from cubeon.theme import RADIUS, TEXT_FAINT, CARD_FILL, CARD_BORDER, ROW_HOVER, ON_ACCENT, animated_switch
 from ui.content_states import empty_state
-from ui.content_tiles import tile_grid, layout_tiles, loading_tiles, style_tile, downloads_label, update_view_action, catalogue_views
+from ui.content_tiles import SEARCH_DELAY, tile_grid, layout_tiles, loading_tiles, style_tile, downloads_label, update_view_action, catalogue_views
 from ui.modpack_detail import ProjectDetailPage
 from ui.image_memory import preview_image
 from ui.install_feedback import InstallRegistry, InstallFeedback, compact_status, progress_text
@@ -435,7 +435,7 @@ def build_plugins_catalogue(page, active_version, *, section_label,
         painted = (plugin_browse_state['key'], page_num)
         if painted != plugin_browse_state['painted']:
             plugin_browse_state['painted'] = painted
-            scrolling.to_top(page, plugin_results_list)
+            scrolling.to_top(page, plugin_results_list, animate=False)
 
     def run_plugin_search(e=None, *, force=False):
         ft.context.disable_auto_update()
@@ -542,7 +542,7 @@ def build_plugins_catalogue(page, active_version, *, section_label,
     plugins_installed_pane = ft.Column([
         ft.Row([ft.Container(section_label('Installed'), expand=True), installed_plugins_count], height=32),
         installed_plugins_list, ft.Container(height=40)], spacing=8, expand=True, visible=False)
-    view_port, _, _, select_view = catalogue_views(plugins_browse_pane, plugins_installed_pane, fill=SURFACE)
+    view_port, _, _, select_view = catalogue_views(plugins_browse_pane, plugins_installed_pane)
     # Match Mods: retain both queries in one compact toolbar above the viewport.
     browse_search_host = ft.Container(plugin_search_field, expand=True)
     installed_search_host = ft.Container(installed_filter, expand=True, visible=False, disabled=True)
@@ -576,7 +576,11 @@ def build_plugins_catalogue(page, active_version, *, section_label,
         def search():
             with thread_safe_ui.TREE_LOCK:
                 run_plugin_search()
-        timer = threading.Timer(.45, search)
+        with thread_safe_ui.TREE_LOCK:
+            if (active_version['value'], plugin_search_field.value.strip()) in search_cache:
+                run_plugin_search()
+                return
+        timer = threading.Timer(SEARCH_DELAY, search)
         timer.daemon = True
         search_timer['value'] = timer
         timer.start()

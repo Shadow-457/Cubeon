@@ -187,8 +187,8 @@ def set_dm_handler(fn) -> None:
 
 
 def set_chat_provider(fn) -> None:
-    """fn(friend, after) -> {"friend","you","messages":[{seq,dir,name,text,ts}]}.
-    after=-1 means "most recent page"; after>=0 means "seq > after" ascending."""
+    """Return the recent page, ascending updates, or an older cached page.
+    Providers may take viewing=False and a before sequence cursor."""
     _providers["chat"] = fn
 
 
@@ -407,7 +407,13 @@ class _Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 after = -1
             try:
-                self._json(fn(friend, after))
+                options = {}
+                if query.get("view", ["1"])[0] == "0":
+                    options["viewing"] = False
+                before = query.get("before", [""])[0]
+                if before.isascii() and before.isdecimal() and len(before) <= 19:
+                    options["before"] = int(before)
+                self._json(fn(friend, after, **options))
             except Exception as ex:
                 self._json({"friend": friend, "you": "", "messages": [],
                             "error": str(ex)}, 500)

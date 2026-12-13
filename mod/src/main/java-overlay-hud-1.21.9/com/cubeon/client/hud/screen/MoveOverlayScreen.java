@@ -22,6 +22,7 @@ public final class MoveOverlayScreen extends Screen {
     private static final Overlay[] OVERLAYS = Overlay.values();
 
 	private final Screen parent;
+    private final HudEditorChrome.Editor editor = new HudEditorChrome.Editor();
 	private Overlay overlay;
 
 	/** Grab offset in pixels from the widget's top-left corner to the click point. */
@@ -71,7 +72,7 @@ public final class MoveOverlayScreen extends Screen {
 		}
 
 		CubeonHudConfig config = CubeonHudConfig.get();
-		ClientUi.Canvas ui=canvas(context);
+		ClientUi.Canvas ui = ClientUi.V2_MENUS ? ClientUiDraw.canvas(context, textRenderer) : canvas(context);
 		int x = CubeonHud.posX(overlay, config, this.client, this.width);
 		int y = CubeonHud.posY(overlay, config, this.client, this.height);
 		int w = CubeonHud.widthOf(overlay, this.client);
@@ -87,15 +88,28 @@ public final class MoveOverlayScreen extends Screen {
         }
         CubeonHud.renderPreview(context, this.client, config, overlay, this.width, this.height);
 
-        HudEditorChrome.render(ui, this.width, this.height,
+        editor.render(ui, this.width, this.height,
                 ui.translate("cubeonclient.hud."+CubeonHud.slotOf(overlay)),
                 mouseX, mouseY, x, y, w, h, this.dragging||this.resizing);
 	}
 
 	@Override
 	public boolean mouseClicked(Click click, boolean doubleClick) {
-        if (click.button() == 0 && HudEditorChrome.done(this.width, this.height, click.x(), click.y())) { close(); return true; }
-        if (click.button() == 1) { close(); return true; }
+        if (click.button() == 0) {
+            if (editor.done(this.width, this.height, click.x(), click.y())) { close(); return true; }
+            if (editor.clickToolbar(click.x(), click.y())) return true;
+        }
+        if (click.button() == 1) {
+            if (ClientUi.V2_MENUS && this.client != null) {
+                Overlay target = hitOverlay(click.x(), click.y());
+                if (target != null) {
+                    CubeonHudMenuScreen.openOverlaySettings(this, target);
+                    return true;
+                }
+            }
+            close();
+            return true;
+        }
 
 		// Preserve native screen focus handling before grabbing the preview.
 		if (super.mouseClicked(click, doubleClick)) {
@@ -106,6 +120,7 @@ public final class MoveOverlayScreen extends Screen {
 			Overlay hit=hitOverlay(click.x(),click.y());
 			if(hit==null) return false;
 			this.overlay=hit;
+			editor.beginChange();
 			CubeonHudConfig config = CubeonHudConfig.get();
 			int x=CubeonHud.posX(overlay,config,this.client,this.width),y=CubeonHud.posY(overlay,config,this.client,this.height);
 			int w=CubeonHud.widthOf(overlay,this.client),h=CubeonHud.heightOf(overlay,this.client);
@@ -154,6 +169,7 @@ public final class MoveOverlayScreen extends Screen {
 		if (this.dragging || this.resizing) {
 			this.dragging = false;
 			this.resizing = false;
+			editor.finishChange();
 			CubeonHudConfig.save();
 			return true;
 		}
@@ -163,6 +179,7 @@ public final class MoveOverlayScreen extends Screen {
 
 	@Override
 	public void removed() {
+		editor.finishChange();
 		CubeonHudConfig.save();
 	}
 

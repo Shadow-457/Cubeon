@@ -247,6 +247,29 @@ def test_no_cross_era_fallback():
         found = cubeonfriends.find_jar("26.1.2")
         ok(found is not None and os.path.basename(found) == modern,
            f"the era that does have a jar still gets it ({found and os.path.basename(found)})")
+
+        bracket = cubeonfriends.pick_bracket("26.1.2")
+        version = cubeonfriends._matrix()["client_v2"]["version"]
+        bundle = os.path.join(cubeonfriends._REPO, "assets", "jars", "client-v2")
+        os.makedirs(bundle)
+        v2_jar = os.path.join(bundle, cubeonfriends.jar_name(bracket, version=version))
+        descriptor = {"id": "cubeon-client", "version": f"{version}+mc26.1.2",
+                      "depends": {"minecraft": "~1.20"}}
+        with zipfile.ZipFile(v2_jar, "w") as handle:
+            handle.writestr("fabric.mod.json", json.dumps(descriptor))
+        ok(cubeonfriends.find_jar("26.1.2") == found,
+           "a private JAR with the wrong Minecraft requirement falls back to the public build")
+        descriptor["depends"]["minecraft"] = bracket["depends"]
+        with zipfile.ZipFile(v2_jar, "w") as handle:
+            handle.writestr("fabric.mod.json", json.dumps(descriptor))
+        ok(cubeonfriends.find_jar("26.1.2") == found,
+           "a versioned JAR without the v2 menu is still a public-client fallback")
+        with zipfile.ZipFile(v2_jar, "a") as handle:
+            handle.writestr("cubeon-client-v2.ui.mixins.json", "{}")
+        ok(cubeonfriends.find_jar("26.1.2") == v2_jar,
+           "Fabric prefers the private bundle for the matching bracket")
+        ok(cubeonfriends.find_jar("26.1.2", "quilt") == found,
+           "Quilt keeps using the public Fabric compatibility JAR")
     finally:
         cubeonfriends.CUBEON_HOME, cubeonfriends._REPO = real_home, real_repo
         shutil.rmtree(work, ignore_errors=True)

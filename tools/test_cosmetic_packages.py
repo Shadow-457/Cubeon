@@ -94,6 +94,7 @@ class Packages(unittest.TestCase):
                 saved = cosmetics_store.download(metadata)
                 self.assertEqual(cosmetics_store.download(metadata), saved)
                 self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(packages.cached_thumbnail(saved["id"]), base64.b64decode(metadata["preview_png"]))
             self.assertEqual(saved["slot"], slot)
             self.assertIsNotNone(cosmetics.get(saved["id"]))
             thumbnail = cosmetics.render_thumbnail(saved)
@@ -111,6 +112,82 @@ class Packages(unittest.TestCase):
         self.assertEqual(options.count('file/cubeon-store'), 1)
         cosmetics.sync_to_game(cfg, str(game), strict=True)
         self.assertEqual((game / "options.txt").read_text(), options)
+
+    def test_running_instances_switch_preloaded_models_and_defer_later_downloads(self):
+        payload, listing = self.model("wing", "first-live-wing")
+        first = packages.install(payload, listing)
+        second = packages.install(payload, dict(listing, id="second-live-wing"))
+        cfg = {"active_back_item": "back_ember_wings", "manage_skin_mod": False}
+        games = self.root / "live-one", self.root / "live-two"
+        for game in games:
+            cosmetics.sync_to_game(cfg, str(game), strict=True, mc_version="1.21.1", preload=True)
+            library = json.loads((game / "config/cubeon-store.json").read_bytes())
+            self.assertEqual({item["id"] for item in library["items"]}, {first["id"], second["id"]})
+        selections = [Path(cosmetics.game_config_path(str(game))) for game in games]
+        files = [game / name for game in games for name in ("config/cubeon-store.json", "options.txt")]
+        startup = [path.read_bytes() for path in files]
+        with patch.object(cosmetics, "save_config"):
+            live = tuple(map(str, games))
+            for item in (first, second):
+                self.assertFalse(cosmetics.set_active(cfg, "back", item["id"], live_game_dirs=live))
+                self.assertTrue(all(json.loads(path.read_bytes())["back"] == item["id"] for path in selections))
+            late = packages.install(payload, dict(listing, id="later-live-wing"))
+            self.assertTrue(cosmetics.set_active(cfg, "back", late["id"], live_game_dirs=live))
+            self.assertEqual(cfg["active_back_item"], late["id"])
+            self.assertTrue(all(json.loads(path.read_bytes())["back"] == second["id"] for path in selections))
+            self.assertEqual([path.read_bytes() for path in files], startup)
+            cosmetics.delete_downloaded(cfg, second["id"], live_game_dirs=live)
+            self.assertTrue(all(json.loads(path.read_bytes())["back"] is None for path in selections))
+            cosmetics.sync_to_game(cfg, str(games[0]), strict=True, mc_version="1.21.1", preload=True)
+            self.assertEqual(json.loads(selections[0].read_bytes())["back"], late["id"])
+
+    def test_static_archive_wing_uses_the_native_mirror_rig_on_read(self):
+        payload, listing = self.model("wing", "cubeon-pack-butterfly-wings")
+        model = packages.read(payload)
+        box = dict(model["item"]["boxes"][0], origin=[2, 0, 3], motion="none", mirror=False)
+        width = box["size"][0]
+        reflected = dict(box, origin=[-2 - width, 0, 3])
+        model["item"]["boxes"] = [box, reflected]
+        payload = packages.encode(model)
+        item = packages.install(payload, dict(listing, sha256=hashlib.sha256(payload).hexdigest()))
+        self.assertEqual(len(item["boxes"]), 1)
+        self.assertEqual(item["boxes"][0]["motion"], "wing")
+        self.assertTrue(item["boxes"][0]["mirror"])
+        manifest = json.loads((self.storage / item["id"] / "item.json").read_bytes())
+        self.assertEqual(manifest["boxes"], [box, reflected])
+
+    def test_legacy_pet_details_follow_their_parent_without_mutating_the_revision(self):
+        root, neck = [-7, -.5, 0], [-7, -2, 0]
+        item = dict(id="cubeon-rose-petal-axolotl", slot="shoulder", boxes=[
+            dict(origin=[-8, -3, 0], size=[2, 3, 2], motion="hover_body", pivot=root),
+            dict(origin=[-9, -4, -2], size=[4, 2, 2], motion="hover_head", pivot=neck),
+            dict(origin=[-10, -3, -1], size=[1, .25, .25], motion="float", pivot=[-9, -3, 0]),
+        ])
+        original = copy.deepcopy(item)
+        aligned = packages.normalize_pet_attachment(item)
+        self.assertEqual(item, original)
+        self.assertEqual([b["motion"] for b in aligned["boxes"]], ["body", "head", "head"])
+        self.assertEqual(aligned["boxes"][1]["pivot"], aligned["boxes"][2]["pivot"])
+        self.assertIs(packages.normalize_pet_attachment(aligned), aligned)
+        other = dict(item, id="someone-elses-axolotl")
+        self.assertIs(packages.normalize_pet_attachment(other), other)
+        payload, listing = self.model("pet", "cubeon-rose-petal-axolotl")
+        saved = packages.install(payload, listing)
+        self.assertEqual(saved["pet_rig"], 2)
+        self.assertEqual(saved["store_sha256"], listing["sha256"])
+
+    def test_collection_pet_scaling_preserves_the_exact_uv_rectangles(self):
+        for source, factor in (("cubeon-jade-cloud-dragon", .25), ("cubeon-lantern-pilot", .5)):
+            item = dict(id=source, slot="shoulder", boxes=[
+                dict(origin=[-10, -8, -3], size=[4, 3, 2], px=8, uv=[12, 20],
+                     motion="hover_body", pivot=[-8, -2, 0]),
+                dict(origin=[-10, -10, -3], size=[4, 2, 2], px=8, uv=[12, 64],
+                     motion="hover_head", pivot=[-8, -8, -1]),
+            ])
+            aligned = packages.normalize_pet_attachment(item)
+            for before, after in zip(item["boxes"], aligned["boxes"]):
+                self.assertEqual(cosmetics.face_rects(before), cosmetics.face_rects(after))
+                self.assertEqual(after["size"], [size * factor for size in before["size"]])
 
     def test_launch_sync_survives_invalid_legacy_options_with_a_downloaded_item(self):
         payload, metadata = self.model("wing")

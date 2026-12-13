@@ -3,12 +3,12 @@ package com.cubeon.client.hud;
 /** Camera-only orbit state. No entity angles, packets, or vanilla options are changed here. */
 public final class Freelook {
     public static final Freelook INSTANCE = new Freelook();
-    public static final double DEFAULT_DISTANCE = 4, MIN_DISTANCE = 1, MAX_DISTANCE = 12;
+    public static final double DEFAULT_DISTANCE = 4, MIN_DISTANCE = 1, MAX_DISTANCE = 32;
     private boolean active, blocked;
     private Object owner, world;
     private int previousView;
     private float yaw, pitch;
-    private double targetDistance = DEFAULT_DISTANCE, distance = DEFAULT_DISTANCE;
+    private final OrbitDistance orbit = new OrbitDistance();
     private long lastNanos;
 
     /** Returns the perspective to use: 0 first person, 1 rear, 2 front. */
@@ -30,7 +30,7 @@ public final class Freelook {
             yaw = wrap(playerYaw + (view == 2 ? 180 : 0));
             pitch = clampPitch(view == 2 ? -playerPitch : playerPitch);
             active = true;
-            distance = targetDistance;
+            orbit.snap();
             lastNanos = System.nanoTime();
         }
         return active ? 1 : view;
@@ -50,10 +50,7 @@ public final class Freelook {
 
     /** Scroll up brings the camera closer. Return false for an unused wheel event. */
     public boolean scroll(double notches) {
-        if (!active || !Double.isFinite(notches) || notches == 0) return false;
-        targetDistance = Math.max(MIN_DISTANCE,
-                Math.min(MAX_DISTANCE, targetDistance * Math.pow(1.2, -notches)));
-        return true;
+        return active && orbit.scroll(notches);
     }
 
     public double distance() {
@@ -65,9 +62,34 @@ public final class Freelook {
 
     /** Continuous-time easing, also usable by the deterministic regression harness. */
     double easeDistance(double seconds) {
-        if (Double.isFinite(seconds) && seconds > 0)
-            distance += (targetDistance - distance) * (1 - Math.exp(-seconds / .1));
-        return distance;
+        orbit.ease(seconds);
+        return orbit.value();
+    }
+
+    /** Shared wheel curve and easing for the hold and toggle camera implementations. */
+    public static final class OrbitDistance {
+        private double target = DEFAULT_DISTANCE;
+        private double current = DEFAULT_DISTANCE;
+
+        public boolean scroll(double notches) {
+            if (!Double.isFinite(notches) || notches == 0) return false;
+            target = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, target * Math.pow(1.2, -notches)));
+            return true;
+        }
+
+        public void ease(double seconds) {
+            if (Double.isFinite(seconds) && seconds > 0) {
+                current += (target - current) * -Math.expm1(-seconds / .1);
+            }
+        }
+
+        public double value() {
+            return current;
+        }
+
+        public void snap() {
+            current = target;
+        }
     }
 
     private static float wrap(double degrees) {

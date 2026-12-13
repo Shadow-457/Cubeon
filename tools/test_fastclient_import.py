@@ -188,6 +188,28 @@ class FastClientImports(unittest.TestCase):
         self.assertTrue(all(Path(entry).is_file() for entry in classpath), classpath)
         self.assertFalse(next(v for v in versions.get_installed_versions() if v["id"] == vid).get("incomplete"))
 
+    def test_import_leaves_fastclient_hud_settings_and_cache_at_source(self):
+        excluded = ("config/fast-client-hud/modules.json",
+                    "config/fast-client-hud/waypoints.json",
+                    "config/fastclient/cache/backgrounds/image.png",
+                    "config/fastclient-hud.json", "config/fastclient_hud.json")
+        for rel in excluded:
+            self.put(rel, "source-only")
+        self.put("config/cubeon-client-hud.json", '{"enabled":true}')
+        self.put("config/fastclient-helper.json", '{"unrelated":true}')
+        before = self.snapshot(self.source)
+        plan = self.plan()
+        self.assertIn("config/fast-client-hud", plan["skipped"])
+        self.assertIn("config/fastclient", plan["skipped"])
+        result = importer.import_review(plan, name="Clean HUD import")
+        game = Path(storage.game_dir(result["version_id"]))
+        for rel in excluded:
+            self.assertFalse((game / rel).exists(), rel)
+        for rel in ("config/cubeon-client-hud.json", "config/mod.json",
+                    "config/fastclient-helper.json"):
+            self.assertEqual((game / rel).read_bytes(), (self.source / rel).read_bytes())
+        self.assertEqual(self.snapshot(self.source), before)
+
     def test_duplicate_imports_and_existing_instances_stay_separate(self):
         self.install_base("26.3")
         existing = storage.folder_for("26.3", create=True)

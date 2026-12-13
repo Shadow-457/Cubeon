@@ -78,26 +78,21 @@ class InGameCosmetics:
                 expected = paths.running_game_dir(self.state, body.get("game_dir"))
                 if not expected:
                     raise ValueError("This game session is no longer active. Open cosmetics from the running game.")
-                destination = Path(cosmetics.game_config_path(expected))
-                previous = destination.read_bytes() if destination.is_file() else None
-                key = f"active_{kind}_item"
-                present, old = key in self.cfg, self.cfg.get(key)
-                try:
-                    cosmetics.set_active(self.cfg, kind, item["id"] if item else None,
-                                         game_dir=expected, strict=True)
-                except Exception:
-                    if present:
-                        self.cfg[key] = old
-                    else:
-                        self.cfg.pop(key, None)
-                    current = destination.read_bytes() if destination.is_file() else None
-                    if current != previous:
-                        if previous is None:
-                            destination.unlink(missing_ok=True)
-                        else:
-                            from .ingame_skins import InGameSkins
-                            InGameSkins._write_png(destination, previous)
-                    raise
+                with cosmetics.SELECTION_LOCK:
+                    destination = Path(cosmetics.game_config_path(expected))
+                    previous = destination.read_bytes() if destination.is_file() else None
+                    try:
+                        cosmetics.set_active(self.cfg, kind, item["id"] if item else None,
+                                             live_game_dirs=(expected,), strict=True)
+                    except Exception:
+                        current = destination.read_bytes() if destination.is_file() else None
+                        if current != previous:
+                            if previous is None:
+                                destination.unlink(missing_ok=True)
+                            else:
+                                from .ingame_skins import InGameSkins
+                                InGameSkins._write_png(destination, previous)
+                        raise
             elif operation != "refresh":
                 raise ValueError("Unknown cosmetic action.")
             result = self.snapshot(body.get("offset", 0), kind)

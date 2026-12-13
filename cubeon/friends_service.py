@@ -1838,15 +1838,18 @@ class FriendsService:
                     self._seen_sent.pop(peer, None)
 
     def chat_payload(self, friend: str, after, *, viewing: bool = True,
-                     viewer: str = "bridge") -> dict:
+                     viewer: str = "bridge", before: int | None = None) -> dict:
         """GET /chat. friend=<name>, after=-1 means "most recent page" (and the
         first time a conversation is opened — or the first access after a
         reconnect — asks the relay for its stored history so offline messages
         backfill even into a conversation that already has local lines);
-        after>=0 returns everything with seq > after, ascending."""
+        after>=0 returns everything with seq > after, ascending. An optional
+        before cursor pages backwards through the locally retained transcript."""
+        if before is not None:
+            viewing = False
         peer = (friend or "").strip()
         canon = friends.canonical_name(peer) or peer.lower()
-        if canon:
+        if canon and before is None:
             # A poll IS the "I am looking at this" heartbeat (see
             # set_open_conversation). Both the Chat tab and the in-game mod
             # poll the open conversation, so neither needs separate wiring to
@@ -1894,9 +1897,14 @@ class FriendsService:
         if viewing and canon and msgs:
             self.mark_read(peer)
             self._report_seen(canon, msgs)
-        updates = [m for m in msgs if m["seq"] > after] if after >= 0 else msgs
-        payload = {"friend": peer, "you": you,
-                   "messages": updates if after >= 0 else updates[-_CHAT_PAGE:],
+        if before is not None:
+            updates = [m for m in msgs if m["seq"] < before]
+            page = updates[-_CHAT_PAGE:]
+        else:
+            updates = [m for m in msgs if m["seq"] > after] if after >= 0 else msgs
+            page = updates if after >= 0 else updates[-_CHAT_PAGE:]
+        payload = {"friend": peer, "you": you, "messages": page,
+                   "has_more": (before is not None or after < 0) and len(updates) > len(page),
                    "typing": typing, "seen_id": seen}
         if viewer == "launcher" and any(m.get("restored") for m in updates):
             # Arrival sequences stay monotonic for existing clients. The

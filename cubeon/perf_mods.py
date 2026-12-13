@@ -1,4 +1,4 @@
-"""Optional performance-mod setup for the Play menu's FPS Boost.
+"""Compatible mod setup for the Play menu's Performance/tweaks option.
 
 Terrain rendering, game logic, batching, culling, memory and loading fixes.
 Fabric/Quilt use Sodium/Lithium; Forge uses Embeddium and
@@ -9,8 +9,8 @@ disabled JARs and profile removal preferences prevent competing additions.
 
 More Culling, Enhanced Block Entities and Exordium require an explicit opt-in.
 Legacy managed More Culling copies are disabled once; explicit installs, pack
-content and required dependencies stay. ThreadTweak, Krypton and Dynamic FPS
-stay retired. BadOptimizations was restored at the user's request.
+content and required dependencies stay. ThreadTweak and Dynamic FPS stay
+retired. Krypton and the expanded suite were requested by the user.
 
 Downloads are bounded and best-effort. FPS setup resolves the installed graph
 before the final read-only Play check; no build means no invented compatibility.
@@ -39,6 +39,28 @@ PERF_MODS = (
     ("ferrite-core", "uXXizFIs", "FerriteCore"),
     ("modernfix", "nmDcB62a", "ModernFix"),
     ("badoptimizations", "g96Z4WVZ", "BadOptimizations"),
+    ("fabric-api", "P7dR8mSH", "Fabric API"),
+    ("fabric-language-kotlin", "Ha28R6CL", "Fabric Language Kotlin"),
+    ("fzzy-config", "hYykXjDp", "Fzzy Config"),
+    ("resourceful-config", "M1953qlQ", "Resourceful Config"),
+    ("placeholder-api", "eXts2L7r", "Placeholder API"),
+    ("c2me-fabric", "VSNURh3q", "Concurrent Chunk Management Engine (C2ME)"),
+    ("cull-fewer-leaves", "alhWWxax", "Cull Fewer Leaves"),
+    ("debugify", "QwxR6Gcd", "Debugify"),
+    ("ixeris", "p8RJPJIC", "Ixeris"),
+    ("krypton", "fQEb0iXm", "Krypton"),
+    ("obe", "AtOSAunf", "Optimized Block Entities (OBE)"),
+    ("particle-core", "RSeLon5O", "Particle Core"),
+    ("quick-pack", "pSISfJ4O", "quick-pack"),
+    ("scalablelux", "Ps1zyz6x", "ScalableLux"),
+    ("sciophobia", "UlfKEvQE", "Sciophobia"),
+    ("servercore", "4WWQxlQP", "ServerCore"),
+    ("sodium-extra", "PtjYWJkn", "Sodium Extra"),
+    ("structure-layout-optimizer", "ayPU0OHc", "Structure Layout Optimizer"),
+    ("vmp-fabric", "wnEe9KBa", "Very Many Players (VMP)"),
+    ("appleskin", "EsAfCjCV", "AppleSkin"),
+    ("mouse-tweaks", "aC3cM3Vq", "Mouse Tweaks"),
+    ("modmenu", "mOgUt4GM", "Mod Menu"),
 )
 _MORE_CULLING = ("moreculling", "51shyZVL", "More Culling")
 OPTIONAL_PERF_MODS = (
@@ -52,6 +74,16 @@ _RADIUM = ("radium", "2gvRmQXx", "Radium")
 # Existing renderers satisfy the same job; never add a competing renderer.
 _RENDERERS = frozenset({"sodium", "embeddium", "rubidium", "optifine"})
 _LOGIC_MODS = frozenset({"lithium", "canary", "radium"})
+_BLOCK_ENTITY_MODS = frozenset({"obe", "ebe"})
+_SODIUM_COMPANIONS = frozenset({"sodium-extra", "cull-fewer-leaves"})
+# Fabric descriptor IDs differ from their Modrinth slugs. Recognize renamed
+# manual/disabled JARs too, including when recording a user's removal choice.
+_MOD_IDS = {
+    "c2me-fabric": "c2me", "fzzy-config": "fzzy_config",
+    "particle-core": "particle_core", "resourceful-config": "resourcefulconfig",
+    "structure-layout-optimizer": "structure_layout_optimizer", "vmp-fabric": "vmp",
+    "ferrite-core": "ferritecore", "mouse-tweaks": "mousetweaks",
+}
 _KNOWN_PERF_MODS = PERF_MODS + OPTIONAL_PERF_MODS + (_EMBEDDIUM, _CANARY, _RADIUM,
                               ("rubidium", "", "Rubidium"), ("optifine", "", "OptiFine"))
 
@@ -67,9 +99,15 @@ def _suite_candidates(loader, optional_mods=(), *, vulkan=False):
     selected = optional_mods if isinstance(optional_mods, (list, tuple, set, frozenset)) else ()
     candidates = (first + tuple((entry,) for entry in PERF_MODS[2:])
                   + tuple((entry,) for entry in OPTIONAL_PERF_MODS if entry[0] in selected))
+    # Preserve explicit optional choices over their automatic alternatives.
+    excluded = set()
+    if "moreculling" in selected:
+        excluded.add("cull-fewer-leaves")
+    if "ebe" in selected:
+        excluded.add("obe")
     if vulkan:
-        return tuple(group for group in candidates if group[0][0] not in VULKANMOD_SKIP_BOOST)
-    return candidates
+        excluded.update(VULKANMOD_SKIP_BOOST | _SODIUM_COMPANIONS)
+    return tuple(group for group in candidates if group[0][0] not in excluded)
 
 
 def _equivalents(slug):
@@ -77,13 +115,14 @@ def _equivalents(slug):
         return _RENDERERS
     if slug in _LOGIC_MODS:
         return _LOGIC_MODS
+    if slug in _BLOCK_ENTITY_MODS:
+        return _BLOCK_ENTITY_MODS
     return frozenset({slug})
 
 # The perf mods the suite used to install (2026-10-05 - 2026-10-14), kept here
 # so an existing profile can be cleaned up (see prune_retired_perf_mods). Do
 # NOT re-add these to PERF_MODS without the user's say-so.
 RETIRED_PERF_MODS = (
-    ("krypton", "fQEb0iXm"),
     ("threadtweak", "vSEH1ERy"),
     ("dynamic-fps", "LQ3K71Q1"),
 )
@@ -102,13 +141,13 @@ _REMOVAL_LOCK = threading.RLock()
 
 def _matching_slugs(mod: dict) -> set[str]:
     identities = {str(mod.get(key) or "").lower()
-                  for key in ("slug", "display_name", "project_id", "id", "name")}
+                  for key in ("slug", "display_name", "project_id", "mod_id", "id", "name")}
     identities.add(name_stem(mod.get("filename") or ""))
     if str(mod.get("filename") or "").lower().startswith(("optifine_", "optifine-")):
         identities.add("optifine")
     identities.discard("")
     return {slug for slug, project_id, label in _KNOWN_PERF_MODS
-            if identities & {slug, project_id.lower(), label.lower(),
+            if identities & {slug, _MOD_IDS.get(slug, slug), project_id.lower(), label.lower(),
                              label.lower().replace(" ", "")}}
 
 
@@ -464,7 +503,7 @@ def apply_max_fps_sodium(path: str | None = None, *, preserve_existing: bool = F
 
 
 def _inventory(mc_version: str | None, loader: str | None,
-               version_id: str | None = None) -> tuple[set[str], bool]:
+               version_id: str | None = None, *, enabled_only=False) -> tuple[set[str], bool]:
     """Return installed performance mods and whether VulkanMod is enabled.
 
     Matches the recorded Modrinth slug, the display name, the project id and
@@ -479,6 +518,8 @@ def _inventory(mc_version: str | None, loader: str | None,
         return found, False
     vulkan = False
     for mod in mods:
+        if enabled_only and not mod.get("enabled", True):
+            continue
         if (str(mod.get("mod_id") or "").lower() == VULKANMOD_ID
                 and mod.get("enabled") and loader in ("fabric", "quilt")):
             vulkan = True
@@ -505,11 +546,16 @@ def is_installed(mc_version: str | None, loader: str | None,
         return False
     present, vulkan = _inventory(mc_version, loader, version_id)
     return all(present & _equivalents(choices[0][0])
-               for choices in _suite_candidates(loader, vulkan=vulkan))
+               for choices in _suite_candidates(loader, vulkan=vulkan)
+               if not (choices[0][0] in _SODIUM_COMPANIONS and
+                       "sodium" not in present and present & _RENDERERS)
+               and not (choices[0][0] == "cull-fewer-leaves" and "moreculling" in present))
 
 
 def seed_renderer_options(mc_version, loader, version_id, game_dir):
     """Seed the installed renderer's config, preserving player workarounds."""
+    if is_modpack_profile(mc_version, loader, version_id):
+        return []
     reports = []
     for renderer in sorted(_present(mc_version, loader, version_id) &
                            {"sodium", "embeddium", "rubidium"}):
@@ -554,7 +600,8 @@ def prune_retired_perf_mods(mc_version: str | None, loader: str | None,
 
 def ensure_installed(mc_version: str | None, loader: str | None,
                      status_cb=None, version_id: str | None = None, *,
-                     repair_dependencies: bool = True, optional_mods=()) -> dict:
+                     repair_dependencies: bool = True, optional_mods=(),
+                     runtime_versions=None) -> dict:
     """Install missing performance mods in ordinary profiles; preserve packs.
 
     Returns installed/kept/skipped/unavailable/failed lists so the caller can log or
@@ -583,6 +630,8 @@ def ensure_installed(mc_version: str | None, loader: str | None,
     retired = retire_legacy_more_culling(mc_version, loader, version_id)
     present, vulkan = _inventory(mc_version, loader, version_id)
     suite = _suite_candidates(loader, optional_mods, vulkan=vulkan)
+    sodium_enabled = "sodium" in present and "sodium" in _inventory(
+        mc_version, loader, version_id, enabled_only=True)[0]
     relevant = set().union(*(_equivalents(choices[0][0]) for choices in suite))
     result["kept"] = sorted(present - relevant)
     try:
@@ -593,11 +642,9 @@ def ensure_installed(mc_version: str | None, loader: str | None,
         result["detail"] = f"Couldn't read performance-mod removal preferences: {error}"
         return result
     result["skipped"] = sorted(removed - relevant - present)
-    # Once a lookup fails at the connection level the route is down, and every
-    # remaining mod would pay the same timeout again before Minecraft starts
-    # (measured 3 s x 6 on a blackholed network). The answer for the rest of
-    # this launch is already known; the next launch retries. A server that
-    # *answered* (HTTP error) is not a dead route and does not trip this.
+    # One timed-out project must not cancel the entire remaining suite.
+    # Stop after two consecutive connection failures to bound offline startup.
+    connection_failures = 0
     network_down = False
     for choices in suite:
         primary = choices[0][0]
@@ -607,6 +654,13 @@ def ensure_installed(mc_version: str | None, loader: str | None,
             continue
         if removed & equivalent:
             result["skipped"].extend(sorted(removed & equivalent))
+            continue
+        # These mods require Sodium. Do not let dependency repair reintroduce
+        # a disabled/removed renderer, or replace an existing alternative.
+        if ((primary in _SODIUM_COMPANIONS and not sodium_enabled)
+                or (primary == "cull-fewer-leaves" and "moreculling" in present)
+                or (primary == "moreculling" and "cull-fewer-leaves" in present)):
+            result["skipped"].append(primary)
             continue
         if network_down:
             result["failed"].append(primary)
@@ -619,6 +673,7 @@ def ensure_installed(mc_version: str | None, loader: str | None,
                     slug, mc_version=mc_version, loader="fabric" if loader == "quilt" else loader,
                     timeout=LAUNCH_LOOKUP_TIMEOUT, attempts=LAUNCH_LOOKUP_ATTEMPTS,
                 )
+                connection_failures = 0
                 if not file_info:
                     continue
                 available = True
@@ -631,11 +686,16 @@ def ensure_installed(mc_version: str | None, loader: str | None,
                     hashes=file_info.get("hashes"), version_id=version_id,
                 )
                 result["installed"].append(slug)
+                if slug == "sodium":
+                    sodium_enabled = True
                 installed = True
             except Exception as ex:
                 available = True  # lookup/download failed; availability is unknown
                 if isinstance(ex, net.DownloadError) and not isinstance(ex, net.HTTPStatusError):
-                    network_down = True
+                    connection_failures += 1
+                    network_down = connection_failures >= 2
+                else:
+                    connection_failures = 0
             # Fallback ports are for missing builds, never for replacing a
             # failed download or a partially installed renderer.
             break
@@ -654,7 +714,7 @@ def ensure_installed(mc_version: str | None, loader: str | None,
             from .mod_dependencies import run_dependency_doctor
             dependencies = run_dependency_doctor(
                 mc_version, loader, version_id=version_id, status_cb=status_cb,
-                check_online=not network_down)
+                check_online=not network_down, runtime_versions=runtime_versions)
             if dependencies["fixed"]:
                 parts.append("repaired dependencies: " + ", ".join(
                     item["dependency"] for item in dependencies["fixed"]))
@@ -670,7 +730,7 @@ def ensure_installed(mc_version: str | None, loader: str | None,
         parts.append("already had " + ", ".join(
             _LABELS.get(s, s) for s in result["kept"]))
     if result["skipped"]:
-        parts.append("left removed by you: " + ", ".join(
+        parts.append("skipped for compatibility or your mod choices: " + ", ".join(
             _LABELS.get(s, s) for s in result["skipped"]))
     if result["failed"]:
         parts.append("couldn't get " + ", ".join(

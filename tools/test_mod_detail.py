@@ -88,11 +88,9 @@ def restore_net():
 def write_jar(profile_dir, filename, project_id=None, slug=None):
     os.makedirs(profile_dir, exist_ok=True)
     path = os.path.join(profile_dir, filename)
-    # A REAL (if empty) zip: the doctor now disables jars it cannot read, and a
-    # fake `PK\x03\x04 ...` blob is exactly the corrupt-download shape it
-    # must catch. These tests care about sidecar identity, not jar contents.
-    with zipfile.ZipFile(path, "w"):
-        pass
+    # A readable nonempty archive with identity supplied by the sidecar.
+    with zipfile.ZipFile(path, "w") as jar:
+        jar.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
     if project_id or slug:
         mods.record_mod_source(profile_dir, filename, slug=slug,
                                project_id=project_id)
@@ -801,10 +799,7 @@ with patch.object(ui_mods.threading, "Thread", QueuedThread), \
             patch.object(_core, "get_recommended_mods", return_value=[{"project_id": "old", "title": "old"}]):
         search.value = ""
         load()
-        # open_hook() kicks off BOTH the recommendation fetch and the
-        # background auto-check. The auto-check is a separate concern (and
-        # would hit the network), so drop it and order the fetch itself.
-        QueuedThread.queue.pop()
+        # The catalogue no longer starts a hidden repair on entry.
         old_recommend = QueuedThread.queue.pop()
         search.value = "older"
         fns["run_mod_search"]()
@@ -862,9 +857,10 @@ with patch.object(ui_mods.threading, "Thread", QueuedThread), \
         fns["run_mod_search"]()
         while QueuedThread.queue:
             QueuedThread.queue.pop(0)()
+        browse = closure_env(fns["_render_browse_page"])["browse_state"]
         status_label = closure_env(fns["_render_browse_page"])["browse_status_text"]
         check("exact search results are reported without fallback labels",
-              status_label.value == "2 result(s)")
+              not status_label.value and [hit["project_id"] for hit in browse["results"]] == ["exact"])
     unsupported = rowbuild({"project_id": "unsupported", "title": "Unsupported",
                             "game_versions": ["1.21.11"], "loaders": ["fabric"],
                             "compatible": False, "compatibility_target": ["1.20.1", "fabric"]})

@@ -456,13 +456,20 @@ class DependencyTests(unittest.TestCase):
             "project_id": "P7dR8mSH", "version_id": "api-build", "dependency_type": "required"}])
         return {"cudtvDnd": [ias], "P7dR8mSH": [api]}
 
+    def test_switcher_and_its_libraries_skip_modpacks(self):
+        self.profile.joinpath("_modpack.json").write_text("{}")
+        before = set(self.profile.iterdir())
+        with patch.object(mods, "get_mod_versions") as lookup:
+            self.assertFalse(account_switcher.ensure_installed(self.mc, "fabric", self.instance, {"java": 21}))
+            lookup.assert_not_called()
+        self.assertEqual(set(self.profile.iterdir()), before)
+
     def test_play_installs_the_switcher_and_its_api_before_spawning(self):
         from cubeon import content, content_checks
 
         releases = self.account_switcher_releases()
         pack_jar = jar("pack-mod", "1.0")
         self.profile.joinpath("pack-mod.jar").write_bytes(pack_jar)
-        self.profile.joinpath("_modpack.json").write_text("{}")
         module, scope, events = launch_gate(self)
         scope["install_account_switcher"] = True
         with patch.object(mods, "get_mod_versions", side_effect=lambda project, *a, **kw: releases[project]) as lookup, \
@@ -643,8 +650,11 @@ class FPSFirstStartupTests(unittest.TestCase):
                 patch.object(net, "download_to", side_effect=self.fixture.download):
             exec(compile(ast.Module(body=[block], type_ignores=[]), "<actual FPS preparation>", "exec"),
                  dict(__package__="cubeon", __name__="cubeon.launch", logging=logging,
+                      is_modpack_profile=mods.is_modpack_profile,
                       cfg=dict(fps_boost_enabled=True, fps_boost_optional_mods=list(optional_mods)),
                       mc_version=self.fixture.mc, loader="fabric", version_id=self.fixture.instance,
+                      java_path=None, find_java_for_version=lambda *args: "fixture-java",
+                      java_major_version=lambda path: 21,
                       game_dir=str(game), status_cb=None))
 
     def assert_clean_first_and_repeat_startup(self, optional_mods=()):
@@ -670,6 +680,23 @@ class FPSFirstStartupTests(unittest.TestCase):
         self.prepare(["moreculling"])
         self.assertTrue(self.fixture.profile.joinpath(candidate["filename"]).exists())
         self.assert_clean_first_and_repeat_startup(["moreculling"])
+
+    def test_fps_sciophobia_library_and_java_requirement_are_fixed_before_play(self):
+        self.builds['sciophobia'] = jar('sciophobia', '1', {'yet_another_config_lib_v3': '*'})
+        self.builds['c2me-fabric'] = jar('c2me', '3', {'java': '>=21', 'c2me-opts-natives-math': '*'},
+            nested={'natives': jar('c2me-opts-natives-math', '3', {'java': '>=25'})})
+        yacl = self.fixture.remote_jar('yet_another_config_lib_v3', '3.8.2')
+        self.fixture.remote['yacl'] = self.fixture.remote.pop('yet_another_config_lib_v3')
+        c2me = self.fixture.remote_jar('c2me', '2', depends={'java': '>=21'})
+        self.fixture.remote['c2me-fabric'] = self.fixture.remote.pop('c2me')
+        self.prepare()
+        self.assertTrue(self.fixture.profile.joinpath(yacl['filename']).exists())
+        self.assertTrue(self.fixture.profile.joinpath(c2me['filename']).exists())
+        self.assertEqual(self.fixture.profile.joinpath('c2me-fabric.jar.disabled').read_bytes(),
+                         self.builds['c2me-fabric'])
+        report = deps.run_dependency_doctor(self.fixture.mc, 'fabric', version_id=self.fixture.instance,
+            auto_fix=False, check_online=False, runtime_versions={'java': 21})
+        self.assertEqual(report['unfixed'], [], report)
 
     def test_fps_sodium_conflict_is_resolved_before_first_startup_preserving_existing_mod(self):
         moreculling = self.fixture.profile / "moreculling-1.9.2.jar"

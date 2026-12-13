@@ -37,6 +37,8 @@ public final class EmoteMenuScreen extends Screen {
             public int width(String value) { return font.width(ClientUiFont.text(value)); }
             public String translate(String key) { return Component.translatable(key).getString(); }
         }, this.width, this.height, mouseX, mouseY, CubeonHudConfig.get().showEmotes, Bridge.get().emotesReady(), CubeonHudConfig.get().menuAnimations);
+        if (minecraft.gui.screen() == this)
+            minecraft.textInputManager().onTextInputFocusChange(this, wheel.searchFocused());
     }
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) { onClose(); return true; }
@@ -63,6 +65,8 @@ public final class EmoteMenuScreen extends Screen {
     @Override public boolean charTyped(net.minecraft.client.input.CharacterEvent event) {
         return wheel.type((char)event.codepoint()) || super.charTyped(event);
     }
+    @Override public boolean isInputCaptured() { return wheel.searchFocused(); }
+    @Override public void removed() { minecraft.textInputManager().stopTextInput(this); }
     private boolean choose(int selection) {
         if (selection == EmoteWheel.SEARCH) return true;
         if (selection == EmoteWheel.PREVIOUS) return wheel.page(-1);

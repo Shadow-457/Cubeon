@@ -160,10 +160,10 @@ class LocalCheckTests(unittest.TestCase):
             content_checks.disable_problem_mod(self.target, option)
         self.assertEqual(self.fixture.profile.joinpath(filename).read_bytes(), replacement)
         protected = 'cubeon-client-test.jar'
-        self.fixture.profile.joinpath(protected).write_bytes(fixtures.jar('cubeon', '1', {'minecraft': '1.21.1'}))
-        issue = next(problem for problem in check_content(self.target)['unfixed'] if problem['mod'] == 'cubeon')
+        self.fixture.profile.joinpath(protected).write_bytes(fixtures.jar('cubeon-client', '1', {'minecraft': '1.21.1'}))
+        issue = next(problem for problem in check_content(self.target)['unfixed'] if problem['mod'] == 'cubeon-client')
         self.assertEqual(issue['disable_options'], [])
-        forged = dict(filename=protected, owner='cubeon', name='Cubeon Client',
+        forged = dict(filename=protected, owner='cubeon-client', name='Cubeon Client',
                       snapshot=mods._doctor_profile_snapshot(str(self.fixture.profile),
                                                             [protected, protected + mods.MOD_META_SUFFIX]))
         with self.assertRaisesRegex(ValueError, 'managed'):

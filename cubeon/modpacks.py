@@ -100,7 +100,7 @@ from .mods import (get_profile_dir, modrinth_search_index, rank_search_hits,
                    record_mod_source, profile_key, profile_key_for,
                    unique_profile_key, create_instance_version,
                    profile_dir_for_key, read_instance_meta, write_instance_meta,
-                   is_protected_mod, _jar_read_error)
+                   declared_mod_ids, is_protected_mod, read_mod_metadata, _jar_read_error)
 # Bundled resource packs/shaders belong to the INSTANCE, like the bundled mods
 # do - so they are routed into the pack's own profile rather than the shared
 # game folder (see _dest_is_content). Reuses content.py's profile layout so a
@@ -609,7 +609,8 @@ def _legacy_profile_is_empty(mc_version: str, loader: str) -> bool:
                 # are injected into every profile at install/launch. They do
                 # not make a profile "someone's hand-built instance", so a
                 # pack may still adopt it instead of cloning.
-                if is_protected_mod(filename=name):
+                descriptor = read_mod_metadata(os.path.join(path, name), loader)
+                if is_protected_mod(filename=name, mod_ids=declared_mod_ids(descriptor)):
                     continue
                 return False
     except OSError:
@@ -1165,6 +1166,10 @@ def _install_from_zip_body(zip_path: str, *, progress_cb=None, status_cb=None, m
             "pack_version": info["pack_version"],
             "loader_version": info.get("loader_version"),
         }
+        # The value is optional and can change or disappear on a pack update.
+        hint = index.get("recommendedRam")
+        if hint is not None or "recommended_ram_mb" in previous_meta:
+            instance_meta["recommended_ram_mb"] = hint if type(hint) is int and 1024 <= hint <= 32768 else None
         # Same identity as the marker: without it, the legacy-install retry
         # in _find_installed_pack cannot tell two same-named packs apart.
         recorded_source = source_id or previous_meta.get("source_id")
@@ -1861,6 +1866,9 @@ def _cf_manifest_to_mrpack(zip_path: str, dest_mrpack: str, *, status_cb) -> dic
             "files": mr_files,
             "dependencies": dependencies,
         }
+        hint = mc.get("recommendedRam", manifest.get("recommendedRam"))
+        if type(hint) is int and 1024 <= hint <= 32768:
+            index["recommendedRam"] = hint
         with zipfile.ZipFile(dest_mrpack, "w", zipfile.ZIP_DEFLATED) as out:
             out.writestr("modrinth.index.json", json.dumps(index))
             # Repack the pack's overrides/ directory as the overrides zip the
@@ -2112,7 +2120,7 @@ def _modrinth_modpack_search(query: str, mc_version: str | None, limit: int,
               "facets": json.dumps(facets),
               "index": modrinth_search_index(query)}
     payload = net.get_json(f"{MODRINTH_API}/search", params=params,
-                           headers=modrinth_headers(), timeout=15)
+                           headers=modrinth_headers(), timeout=(3, 10), attempts=1)
     hits = payload.get("hits") if isinstance(payload, dict) else None
     results = []
     for hit in hits if isinstance(hits, list) else []:

@@ -65,6 +65,8 @@ def ensure_installed(mc_version, loader, version_id, runtime_versions, *, status
     if not mc_version or loader not in MOD_CAPABLE_LOADERS or not runtime_versions.get("java"):
         return False
     profile = mods.get_profile_dir(mc_version, loader, version_id)
+    if mods.is_modpack_profile(mc_version, loader, version_id, profile_dir=profile):
+        return False
     if os.path.lexists(storage.metadata_path(profile, _REMOVED)) or any(
             storage.managed_removed(profile, prefix) for prefix in _PREFIXES):
         return False

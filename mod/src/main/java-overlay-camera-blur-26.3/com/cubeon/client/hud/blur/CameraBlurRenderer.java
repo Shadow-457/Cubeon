@@ -9,7 +9,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.resources.Identifier;
 import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.AddressMode;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.pipeline.UniformType;
@@ -33,12 +32,22 @@ public final class CameraBlurRenderer {
     public static double fov = 70;
 
     public static void beginFrame() {
+        beginFrame(configuredStrength());
+    }
+
+    public static void beginFrame(float strength) {
         var client = Minecraft.getInstance();
-        if (resetRequested || !CubeonHudConfig.get().cameraMotionBlur || client.level == null || client.gui.screen() != null
+        if (resetRequested || !(strength > 0) || client.level == null || client.gui.screen() != null
                 || client.level != scene) {
             shutdown(); scene = client.level;
         }
     }
+
+    private static float configuredStrength() {
+        var config = CubeonHudConfig.get();
+        return config.cameraMotionBlur ? config.cameraBlurIntensity : 0;
+    }
+
     /** May be requested from the settings/reload thread; GPU cleanup stays on render. */
     public static void reset() { resetRequested = true; }
     public static void shutdown() {
@@ -48,14 +57,18 @@ public final class CameraBlurRenderer {
     }
 
     public static void render(GameRenderer renderer) {
+        render(renderer, configuredStrength());
+    }
+
+    public static void render(GameRenderer renderer, float strength) {
         var client = Minecraft.getInstance();
-        if (failed || !CubeonHudConfig.get().cameraMotionBlur || client.level == null || client.gui.screen() != null) return;
+        if (failed || !(strength > 0) || client.level == null || client.gui.screen() != null) return;
         var main = renderer.mainRenderTarget();
         if (main.width <= 0 || main.height <= 0) return;
         var camera = renderer.mainCamera();
         CameraBlur blur = CameraBlur.INSTANCE;
         blur.update(System.nanoTime(), camera.yRot(), camera.xRot(), camera.getFov(),
-                (double)main.width / main.height, client.level, true, CubeonHudConfig.get().cameraBlurIntensity);
+                (double)main.width / main.height, client.level, true, strength);
         if (!blur.moving()) return;
         try {
             var device = RenderSystem.getDevice();
@@ -72,13 +85,18 @@ public final class CameraBlurRenderer {
             }
             var encoder = device.createCommandEncoder();
             encoder.copyTextureToTexture(color, scratch, 0, 0, 0, 0, 0, width, height);
-            DATA.clear(); DATA.putFloat(blur.x()).putFloat(blur.y()).putFloat(0).putFloat(0).flip();
+            // The original estimator caps intensity at 100%. Extend its vector
+            // for v2's 200% setting while retaining the old exposure at 100%.
+            float gain = Math.max(1.0F, Math.min(2.0F, strength));
+            DATA.clear();
+            DATA.putFloat(blur.x() * gain).putFloat(blur.y() * gain).putFloat(0).putFloat(0).flip();
             encoder.writeToBuffer(uniform.slice(), DATA);
             try (var pass = encoder.createRenderPass(() -> "Cubeon camera blur", main.getColorTextureView(), java.util.Optional.empty())) {
                 pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
                 pass.setUniform("InSampler", scratchView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
                 pass.setUniform("CameraBlur", uniform);
-                pass.draw(0, 3, 0, 1);
+                // RenderPearl takes the counts before the starting indices.
+                pass.draw(3, 1, 0, 0);
             }
             encoder.submit();
         } catch (Exception | LinkageError error) {

@@ -92,6 +92,9 @@ public final class SkinMenu implements AutoCloseable {
     }
     public void release() { dragging=false; }
     public boolean activate(int action) {
+        if (ClientUi.V2_MENUS && (action==BACK_ITEMS || action==SHOULDER || action==AURA || action==WINGS_VISIBLE)) {
+            return false;
+        }
         var library=activeLibrary();
         if(action==BACK) return false;
         if(action==SEARCH) { focus(); return true; }
@@ -145,14 +148,16 @@ public final class SkinMenu implements AutoCloseable {
         int searchEnd=w<480?w-pad:Math.min(toolbarX-12,w*72/100);
         control(SKINS,pad,8,sideW/2-1,button);
         control(CAPES,pad+sideW/2+1,8,sideW/2-1,button);
-        control(BACK_ITEMS,pad,8+button+gap,sideW/2-1,button);
-        control(SHOULDER,pad+sideW/2+1,8+button+gap,sideW/2-1,button);
-        control(AURA,pad,8+2*(button+gap),sideW,button);
         categoryButton(c,SKINS,"cubeonclient.skins.title");
         categoryButton(c,CAPES,"cubeonclient.capes.title");
-        categoryButton(c,BACK_ITEMS,"cubeonclient.back.title");
-        categoryButton(c,SHOULDER,"cubeonclient.shoulder.title");
-        categoryButton(c,AURA,"cubeonclient.aura.title");
+        if (!ClientUi.V2_MENUS) {
+            control(BACK_ITEMS,pad,8+button+gap,sideW/2-1,button);
+            control(SHOULDER,pad+sideW/2+1,8+button+gap,sideW/2-1,button);
+            control(AURA,pad,8+2*(button+gap),sideW,button);
+            categoryButton(c,BACK_ITEMS,"cubeonclient.back.title");
+            categoryButton(c,SHOULDER,"cubeonclient.shoulder.title");
+            categoryButton(c,AURA,"cubeonclient.aura.title");
+        }
         var tab=controls[category];
         c.fill(tab.x()+2,tab.y()+tab.h()-2,tab.x()+tab.w()-2,tab.y()+tab.h()-1,WHITE);
         if(skins) {
@@ -173,7 +178,8 @@ public final class SkinMenu implements AutoCloseable {
         control(REFRESH,toolbarX+2*(button+gap),8,button,button);
         control(RESET,toolbarX+3*(button+gap),8,button,button);
 
-        int headerY=8+3*(button+gap)+4,toolsY=headerY+25,listY=toolsY+button+5,listH=h-listY-pad;
+        int tabRows=ClientUi.V2_MENUS?1:3;
+        int headerY=8+tabRows*(button+gap)+4,toolsY=headerY+25,listY=toolsY+button+5,listH=h-listY-pad;
         ClientUi.left(c,c.translate(capes?"cubeonclient.capes.title":cosmetic?category==BACK_ITEMS?"cubeonclient.back.title":category==AURA?"cubeonclient.aura.title":"cubeonclient.shoulder.title":"cubeonclient.skins.title"),pad,headerY,WHITE);
         String count=(state.offset()+Math.max(0,firstRow)) + " / " + state.total();
         ClientUi.left(c,count,pad,headerY+11,DIM);
@@ -183,8 +189,12 @@ public final class SkinMenu implements AutoCloseable {
         control(GRID,toolsX+small+gap,toolsY,small,small);
         if(!cosmetic) control(EXPORT,toolsX+2*(small+gap),toolsY,small,small);
         // The whole library is a drop target; only its empty/import area is clickable.
-        c.fill(pad,listY,pad+sideW,listY+listH,0x392E3032);
-        cornerBorder(c,pad,listY,sideW,listH);
+        if (ClientUi.V2_MENUS) {
+            MenuUi.panel(c, pad, listY, sideW, listH, 6, 0x392E3032, 0x8098999C, 1);
+        } else {
+            c.fill(pad,listY,pad+sideW,listY+listH,0x392E3032);
+            cornerBorder(c,pad,listY,sideW,listH);
+        }
         var uploads=skins?state.items().stream().filter(item->!item.id().isEmpty()).toList():state.items();
         int pagingY=listY+listH-23,available=pagingY-listY-4;
         if(uploads.isEmpty()&&!cosmetic) {
@@ -257,7 +267,7 @@ public final class SkinMenu implements AutoCloseable {
         if(!tip.isEmpty()&&!dragging) {
             int tw=Math.min(w-16,c.width(tip)+12),tx=Math.max(8,Math.min(w-tw-8,mx-tw/2));
             int ty=Math.max(8,Math.min(h-26,my+17));
-            c.fill(tx,ty,tx+tw,ty+18,0xF018181B);
+            ClientUi.rounded(c, tx, ty, tw, 18, ClientUi.V2_MENUS ? 4 : 0, 0xF018181B);
             c.text(ClientUi.fit(c,tip,tw-8),tx+tw/2,ty+5,WHITE);
         }
     }
@@ -286,6 +296,10 @@ public final class SkinMenu implements AutoCloseable {
         textButton(c,id,label,scale);
     }
     private static void frame(ClientUi.Canvas c,HudMenu.Rect r,int fill,int border) {
+        if (ClientUi.V2_MENUS) {
+            MenuUi.panel(c, r.x(), r.y(), r.w(), r.h(), 5, fill, border, 1);
+            return;
+        }
         c.fill(r.x(),r.y(),r.x()+r.w(),r.y()+r.h(),0xB0101012);
         c.fill(r.x()+1,r.y()+1,r.x()+r.w()-1,r.y()+r.h()-1,border);
         c.fill(r.x()+2,r.y()+2,r.x()+r.w()-2,r.y()+r.h()-2,fill);

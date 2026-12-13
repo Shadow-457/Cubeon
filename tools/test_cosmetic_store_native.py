@@ -45,6 +45,12 @@ public class StoreProbe implements ClientModInitializer {
         return owner.getClass().getMethod(name(key)).invoke(owner);
     }
     void check(boolean ok,String message) { checks++; if(!ok) throw new AssertionError(message); }
+    void bindSelection(Path path) throws Exception {
+        CosmeticSelection.bind(path);
+        // Explicit probe binds own these rapid changes; suspend automatic polling.
+        Field poll=CosmeticSelection.class.getDeclaredField("lastCheck");poll.setAccessible(true);
+        poll.setLong(null,System.nanoTime()+60_000_000_000L);
+    }
     Object body(Object player) throws Exception { return call(call(player,"skin"),"body"); }
     Object image(Object textures,Object id,Class<?> identifier) throws Exception {
         return call(textures.getClass().getMethod(name("texture"),identifier).invoke(textures,id),"image");
@@ -86,7 +92,7 @@ public class StoreProbe implements ClientModInitializer {
     void checkSkinCache(Object client) throws Exception {
         Object player=client.getClass().getField(name("player")).get(client);
         Path selection=net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve(CosmeticSelection.FILE_NAME);
-        Files.writeString(selection,Json.object("head","head_horns")); CosmeticSelection.bind(selection);
+        Files.writeString(selection,Json.object("head","head_horns")); bindSelection(selection);
         applyProbeSkin();
         Object source=LiveSkinTexture.class.getMethod("texture").invoke(null);
         Object fitted=call(body(player),"location");
@@ -125,6 +131,8 @@ public class StoreProbe implements ClientModInitializer {
         try {
             if(client.getClass().getField(name("player")).get(client)==null || ++ticks<30) return;
             finished=true;
+            // A running launcher must not replace the synthetic probe skin.
+            com.cubeon.client.Bridge.get().setCapeSink(appearance -> {});
             if(Boolean.TRUE.equals(names.get("skin_cache_only"))) {
                 checkSkinCache(client);
                 System.out.println("CUBEON_STORE_NATIVE_PASS "+checks+" skin cache checks across a player ID and world change");
@@ -187,6 +195,10 @@ public class StoreProbe implements ClientModInitializer {
                         && height==((Number)expectedTexture.get("height")).intValue(),"GPU loaded the atlas, not the missing-texture image");
                 }
             }
+            if(Boolean.TRUE.equals(names.get("pack_only"))) {
+                System.out.println("CUBEON_STORE_NATIVE_PASS "+checks+" checks; compatible pack, downloaded catalogue and GPU textures");
+                return;
+            }
             Object player=client.getClass().getField(name("player")).get(client);
             Class<?> parts=Class.forName(name("playerParts"));
             Object hat=parts.getField(name("hatPart")).get(null);
@@ -197,7 +209,7 @@ public class StoreProbe implements ClientModInitializer {
             var aura=catalog.get("aura_butterfly");
             check(aura!=null && aura.emissiveTexture!=null && aura.boxes.size()<=48,"Lightweight glowing butterfly aura loaded");
             Path selection=net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve(CosmeticSelection.FILE_NAME);
-            Files.writeString(selection,"{\"aura\":\"aura_butterfly\"}"); CosmeticSelection.bind(selection);
+            Files.writeString(selection,"{\"aura\":\"aura_butterfly\"}"); bindSelection(selection);
             check((Boolean)visible.invoke(player,hat),"Removing the wearable restores the player's original layer setting");
             var sheet=applyProbeSkin();
             Object source=Class.forName("com.cubeon.client.skins.LiveSkinTexture").getMethod("texture").invoke(null);
@@ -207,7 +219,7 @@ public class StoreProbe implements ClientModInitializer {
             for(Object raw:(List<?>)names.get("wearables")) {
                 Map<?,?> sample=(Map<?,?>)raw;
                 String slot=(String)sample.get("slot"),id=(String)sample.get("id");
-                Files.writeString(selection,Json.object(slot,id));CosmeticSelection.bind(selection);
+                Files.writeString(selection,Json.object(slot,id));bindSelection(selection);
                 Object output=call(body(player),"location");
                 Set<Integer> covered=new HashSet<>();
                 for(Object texel:(List<?>)sample.get("pixels"))covered.add(((Number)texel).intValue());
@@ -229,7 +241,7 @@ public class StoreProbe implements ClientModInitializer {
                     check(fittedMeshes[2]==originalMeshes[2]&&fittedMeshes[3]==originalMeshes[3],"Uncovered 3D sleeves remain intact: "+id);
                     if("feet".equals(slot))check(fittedMeshes[4]>0&&fittedMeshes[5]>0,"Trousers above the shoes remain 3D");
                 }
-                Files.writeString(selection,"{}");CosmeticSelection.bind(selection);
+                Files.writeString(selection,"{}");bindSelection(selection);
                 check(call(body(player),"location").equals(source),"Unequip restores the original texture: "+id);
                 if(originalMeshes!=null)check(Arrays.equals(originalMeshes,meshes(player,source)),"Unequip restores all 3D meshes: "+id);
             }
@@ -249,13 +261,16 @@ public class StoreProbe implements ClientModInitializer {
 
 def names_for(version):
     if version.startswith("26."):
-        return dict(player="player", packs="getResourcePackRepository", enabled="getSelectedIds",
+        result = dict(player="player", packs="getResourcePackRepository", enabled="getSelectedIds",
                     profiles="getSelectedPacks", id="getId", compatibility="getCompatibility", compatible="isCompatible",
                     resources="getResourceManager", textures="getTextureManager", identifier="net.minecraft.resources.Identifier",
                     of="fromNamespaceAndPath", resource="getResource", packId="sourcePackId", input="open",
                     texture="getTexture", gpu="getTexture", stop="stop",skin="getSkin",body="body",location="texturePath",
                     image="getPixels",color="getPixel",entityId="getId",setEntityId="setId",
                     playerParts="net.minecraft.world.entity.player.PlayerModelPart",hatPart="HAT",jacketPart="JACKET",partVisible="isModelPartShown")
+        if version == "26.4":
+            result.update(gpu="texture", image="pixels")
+        return result
     mapping = next((Path.home() / ".gradle/caches/fabric-loom" / version).glob("net.fabricmc.yarn*/mappings.tiny"))
     wanted = {
         "net/minecraft/client/MinecraftClient": dict(player="player", getResourcePackManager="packs", getResourceManager="resources",
@@ -289,13 +304,13 @@ def names_for(version):
     return result
 
 
-def verify(version, *, skin_cache_only=False, client=None):
+def verify(version, *, skin_cache_only=False, client=None, pack_only=False):
     loader = next((RUNTIME / "versions").glob(f"fabric-loader-*-{version}")).name
     profile = Path(storage.game_dir(loader))
     api = next((profile / "mods").glob("fabric-api-*.jar"))
     client = client or ROOT / "assets/jars" / f"cubeon-client-1.0.0+mc{version}.jar"
     items = [] if skin_cache_only else [item for item in cosmetic_packages.installed_items()
-             if item["slot"] in ("head", "feet") or item.get("wing_flare") and item["slot"] == "back"]
+             if item["slot"] in ("head", "feet", "shoulder") or item.get("wing_flare") and item["slot"] == "back"]
     assert skin_cache_only or items, "Download a store wing before running the native probe"
     with tempfile.TemporaryDirectory(prefix=f"cubeon-store-native-{version}-") as temporary:
         work = Path(temporary)
@@ -322,7 +337,10 @@ def verify(version, *, skin_cache_only=False, client=None):
         selection=work / "config/cubeon-cosmetics.json"
         selection.parent.mkdir(exist_ok=True)
         if not skin_cache_only:
-            (work / "config/cubeon-store.json").write_text(json.dumps(dict(items=all_models, anchors=cosmetics.ANCHORS)))
+            catalog_data = json.dumps(dict(items=all_models, anchors=cosmetics.ANCHORS), separators=(",", ":"))
+            if len(catalog_data.encode()) > cosmetic_packages.MAX_GAME_CATALOG_BYTES:
+                raise ValueError("Probe catalogue exceeds the real client's 8 MiB bound; test fewer models.")
+            (work / "config/cubeon-store.json").write_text(catalog_data)
             selected=json.loads(selection.read_text())
             selected.update(head="head_horns",feet=None,aura="aura_butterfly")
             selection.write_text(json.dumps(selected))
@@ -339,7 +357,7 @@ def verify(version, *, skin_cache_only=False, client=None):
                 emissive=bool(item.get("emissive_texture"))))
         names = work / "names.json"
         wearables = [cosmetics.get("head_horns"), *[item for item in items if item['slot'] in ('head', 'feet')]]
-        names.write_text(json.dumps({**names_for(version), "models": expected, "skinlayers": bool(skinlayers), "skin_cache_only": skin_cache_only,
+        names.write_text(json.dumps({**names_for(version), "models": expected, "skinlayers": bool(skinlayers), "skin_cache_only": skin_cache_only, "pack_only": pack_only,
             "wearables": [dict(id=item['id'],slot=item['slot'],pixels=sorted(cosmetics.covered_skin_pixels(item))) for item in wearables]}))
         source = work / "StoreProbe.java"; source.write_text(PROBE)
         classes = work / "classes"; classes.mkdir()
@@ -373,6 +391,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("versions", nargs="*", default=["1.21.11"])
     parser.add_argument("--skin-cache-only", action="store_true", help="check world transitions without downloaded cosmetics")
+    parser.add_argument("--pack-only", action="store_true", help="check downloaded catalogue, pack acceptance and GPU atlases")
+    parser.add_argument("--client", type=Path, help="test this exact client JAR")
     args = parser.parse_args()
     for version in args.versions:
-        verify(version, skin_cache_only=args.skin_cache_only)
+        verify(version, skin_cache_only=args.skin_cache_only, pack_only=args.pack_only, client=args.client)

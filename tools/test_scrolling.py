@@ -57,6 +57,8 @@ check("normal following has a short ease-out animation",
                                  "duration": 180, "curve": ft.AnimationCurve.EASE_OUT_CUBIC}))
 scrolling.to_top(page, viewport)
 check("changed result pages reset with one native animation", commands[-1][1]['offset'] == 0 and commands[-1][1]['duration'] == 180)
+scrolling.to_top(page, viewport, animate=False)
+check("catalogues jump directly to the new results", commands[-1][1]["duration"] == 0)
 motion.set_level("reduced")
 scrolling.follow_end(page, viewport)
 check("reduced motion takes effect on the very next scroll", commands[-1][1]["duration"] == 0)
@@ -231,6 +233,7 @@ if "--native" in sys.argv:
     native_wheel()
 else:
     driver = app_driver.build_headless()
+    driver.open_tab("server")  # Mount the subnavigation before opening Console.
     driver.open_tab("server_console")
     console = next(control for control in every_control(driver.page)
                    if isinstance(control, ft.ListView) and control.auto_scroll)

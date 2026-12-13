@@ -18,7 +18,13 @@ for schema, the single sample, later uploads, hosting and verification.
 | `cubeon-invites.js` | Invite codes for tunnel addresses | `wrangler-invites.toml` |
 | `cubeon-friends.js` | Presence, chat, groups, and voice signaling | `wrangler-friends.toml` |
 | `cubeon-downloads.js` | Release lookup and installer downloads | `wrangler-downloads.toml` |
+| `cubeon-client.js` | Verified Fabric client JARs stored in Neon | `wrangler-client.toml` |
 | `cubeon-waitlist.js` | Website email signup | `wrangler-waitlist.toml` |
+
+Client publication, schema, exact-version download routes and offline fallback
+are documented in [Client delivery](../docs/development/client-delivery.md).
+The same Worker serves chunked Rust runtime/source archives from separate Neon
+tables; see [Rust delivery](../docs/development/rust-delivery.md).
 
 The downloads Worker also serves launcher update metadata at `/updates/stable`
 and `/updates/beta`, with per-file routes under each channel. These expose

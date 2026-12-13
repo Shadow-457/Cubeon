@@ -7,6 +7,8 @@ import net.fabricmc.loader.api.FabricLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Persisted toggles and overlay positions, stored as cubeon-client-hud.json in the config folder.
@@ -69,6 +71,7 @@ public final class CubeonHudConfig {
 	public boolean cosmeticAnimations = true;
 	/** Opening, hover and navigation motion across the client menus. */
 	public boolean menuAnimations = true;
+	public float menuScale = 1.2F;
 	/** Layered curved Giant feathers; false selects the inexpensive flat mesh. */
 	public boolean wingDepth = true;
 	/** Saved opt-in for future peer cosmetics; current renderers remain local-only. */
@@ -86,6 +89,26 @@ public final class CubeonHudConfig {
 	public boolean showArmorChest = true;
 	public boolean showArmorLegs = true;
 	public boolean showArmorFeet = true;
+
+	public boolean armorSlot(int slot) {
+		return switch (slot) {
+			case 0 -> showArmorHelmet;
+			case 1 -> showArmorChest;
+			case 2 -> showArmorLegs;
+			case 3 -> showArmorFeet;
+			default -> throw new IllegalArgumentException("Unknown armor slot: " + slot);
+		};
+	}
+
+	public void toggleArmorSlot(int slot) {
+		switch (slot) {
+			case 0 -> showArmorHelmet = !showArmorHelmet;
+			case 1 -> showArmorChest = !showArmorChest;
+			case 2 -> showArmorLegs = !showArmorLegs;
+			case 3 -> showArmorFeet = !showArmorFeet;
+			default -> throw new IllegalArgumentException("Unknown armor slot: " + slot);
+		}
+	}
 
 	/**
 	 * Size of each overlay, independent of the others (2026-10-28). A single
@@ -172,27 +195,65 @@ public final class CubeonHudConfig {
 		}
 	}
 
+	private record Placement(float x, float y, Float scale) { }
+
+	/** Undo and reset restore placement without touching the rest of the player's preferences. */
+	public static final class Layout {
+		private final float sharedScale;
+		private final List<Placement> placements;
+
+		private Layout(float sharedScale, List<Placement> placements) {
+			this.sharedScale = sharedScale;
+			this.placements = List.copyOf(placements);
+		}
+
+		public boolean sameAs(Layout other) {
+			return sharedScale == other.sharedScale && placements.equals(other.placements);
+		}
+	}
+
+	public Layout layout() {
+		List<Placement> placements = new ArrayList<>(HudFeatures.ALL.length);
+		for (HudFeatures feature : HudFeatures.ALL) {
+			placements.add(switch (feature) {
+				case FPS -> new Placement(fpsX, fpsY, fpsScale);
+				case KEYS -> new Placement(keysX, keysY, keysScale);
+				case ARMOR -> new Placement(armorX, armorY, armorScale);
+				case PING -> new Placement(pingX, pingY, pingScale);
+				case CPS -> new Placement(cpsX, cpsY, cpsScale);
+				default -> {
+					ExtraOverlay extra = extraOverlays == null ? null : extraOverlays.get(feature.slot);
+					yield extra == null ? new Placement(feature.defaultX(), feature.defaultY(), null)
+							: new Placement(extra.x, extra.y, extra.scale);
+				}
+			});
+		}
+		return new Layout(scale, placements);
+	}
+
+	public void restoreLayout(Layout layout) {
+		scale = layout.sharedScale;
+		for (HudFeatures feature : HudFeatures.ALL) {
+			Placement p = layout.placements.get(feature.ordinal());
+			switch (feature) {
+				case FPS -> { fpsX = p.x; fpsY = p.y; fpsScale = p.scale; }
+				case KEYS -> { keysX = p.x; keysY = p.y; keysScale = p.scale; }
+				case ARMOR -> { armorX = p.x; armorY = p.y; armorScale = p.scale; }
+				case PING -> { pingX = p.x; pingY = p.y; pingScale = p.scale; }
+				case CPS -> { cpsX = p.x; cpsY = p.y; cpsScale = p.scale; }
+				default -> {
+					ExtraOverlay extra = extra(feature.slot);
+					extra.x = p.x;
+					extra.y = p.y;
+					extra.scale = p.scale;
+				}
+			}
+		}
+	}
+
 	/** Puts every overlay back to its factory position and size. */
 	public static void resetPositions() {
-		CubeonHudConfig defaults = new CubeonHudConfig();
-		instance.fpsX = defaults.fpsX;
-		instance.fpsY = defaults.fpsY;
-		instance.keysX = defaults.keysX;
-		instance.keysY = defaults.keysY;
-		instance.armorX = defaults.armorX;
-		instance.armorY = defaults.armorY;
-		instance.pingX = defaults.pingX;
-		instance.pingY = defaults.pingY;
-		instance.cpsX = defaults.cpsX;
-		instance.cpsY = defaults.cpsY;
-		for (HudFeatures feature : HudFeatures.ALL) if (feature.extra()) {
-			ExtraOverlay reset = new ExtraOverlay(feature);
-			reset.enabled = instance.extraEnabled(feature.slot);
-			defaults.extraOverlays.put(feature.slot, reset);
-		}
-		// Position reset preserves visibility choices.
-		instance.extraOverlays = defaults.extraOverlays;
-		instance.resetScales();
+		instance.restoreLayout(new CubeonHudConfig().layout());
 	}
 
 	public static final float MIN_SCALE = 0.5F;
@@ -278,6 +339,8 @@ public final class CubeonHudConfig {
 			value.x = clamp01(value.x); value.y = clamp01(value.y);
 			if (value.scale != null) value.scale = clampScale(value.scale);
 		}
+		if (!Float.isFinite(menuScale)) menuScale = 1.2F;
+		menuScale = Math.max(0.75F, Math.min(1.2F, menuScale));
 		if (!Float.isFinite(cameraBlurIntensity)) cameraBlurIntensity = 1.0F;
 		cameraBlurIntensity = Math.max(0F, Math.min(1.0F, cameraBlurIntensity));
 		emoteFavorites = com.cubeon.client.emotes.EmoteFavorites.normalize(emoteFavorites);

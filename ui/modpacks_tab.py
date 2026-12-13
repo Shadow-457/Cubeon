@@ -45,7 +45,7 @@ from ui.modpack_detail import ModpackDetailPage
 from ui.install_feedback import InstallRegistry, compact_status
 from ui.content_states import loading_rows, empty_state
 from ui.content_tiles import (
-    catalogue_views, content_header, downloads_label, layout_tiles,
+    SEARCH_DELAY, catalogue_views, content_header, downloads_label, layout_tiles,
     tile_capacity, tile_grid, update_view_action,
 )
 from ui.content_tiles import style_tile as _style_tile, GLASS_FIELD
@@ -755,6 +755,9 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
     # build WITH it shows the whole catalogue - no user action either way.
 
     page_inflight = set()
+    # Keep only complete successful first pages. Provider results must still
+    # merge incrementally, and failed/empty searches must remain retryable.
+    first_pages = {}
 
     def _load_page(page_num: int, gen: int):
         """Fetches ONE page (PAGE_SIZE hits) from BOTH providers for the
@@ -788,7 +791,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                 finished.add(provider)
                 if len(finished) == 2:
                     page_inflight.discard(request)
-                if gen != search_gen["v"]:
+                if gen != search_gen["v"] or query != _current_query():
                     return
                 if error:
                     failed.add(provider)
@@ -807,6 +810,10 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                         len(hits) < limit for hits in provider_results.values()):
                     browse_state["total_pages"] = min(
                         browse_state["total_pages"], page_num + 1)
+                if not page_num and len(finished) == 2 and merged and not failed:
+                    first_pages[query] = (merged, browse_state["total_pages"])
+                    if len(first_pages) > 12:
+                        first_pages.pop(next(iter(first_pages)))
                 if browse_state["page"] == page_num:
                     _render_page()
 
@@ -849,6 +856,9 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
             browse_state["total_pages"] = MAX_PAGES
             browse_state["gen"] = search_gen["v"]
             browse_state["query"] = _current_query()
+            cached = first_pages.get(browse_state["query"])
+            if cached:
+                browse_state["pages"][0], browse_state["total_pages"] = cached
             _render_page()
 
     def installed_pack_tokens() -> set:
@@ -981,7 +991,12 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         pending = _search_debounce["timer"]
         if pending is not None:
             pending.cancel()
-        _search_debounce["timer"] = threading.Timer(0.45, run_search)
+        ft.context.disable_auto_update()
+        with thread_safe_ui.TREE_LOCK:
+            if _current_query() in first_pages:
+                run_search()
+                return
+        _search_debounce["timer"] = threading.Timer(SEARCH_DELAY, run_search)
         _search_debounce["timer"].daemon = True
         _search_debounce["timer"].start()
 
@@ -1001,6 +1016,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
                 return
             search_gen["v"] += 1
             browse_title.value = f'RESULTS FOR "{query.upper()}"'
+            thread_safe_ui.refresh(browse_title)
             render_results(empty_msg="No modpacks found for that search.")
 
     def build_pack_row(pack, is_installed=False):
@@ -1503,7 +1519,7 @@ def build_modpacks_tab(page: ft.Page, cfg: dict, state: dict, *,
         visible=False,
         expand=True,
     )
-    viewport, _, _, select_view = catalogue_views(browse_pane, installed_pane, fill=ft.Colors.TRANSPARENT)
+    viewport, _, _, select_view = catalogue_views(browse_pane, installed_pane)
 
     view_segment_row = ft.Row(spacing=8)
 

@@ -61,9 +61,7 @@ def main():
     controls = fz.every_control(page)
     select = callback(controls, '_pick_version')
     play = callback(controls, 'on_play_click')
-    folder_button = next(control for control in controls
-                         if getattr(getattr(control, 'content', None), 'label', None)
-                         == 'Open Minecraft folder')
+    folder_button = next(control for control in controls if control.data == 'play-open-folder')
     scope = inspect.getclosurevars(play).nonlocals
     state = scope['state']
     assert state['selected_version'] == damaged

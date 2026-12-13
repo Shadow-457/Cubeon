@@ -148,7 +148,7 @@ check("perf_mods.ensure_installed passes the launch policy",
       and grabbed.get("perf", {}).get("attempts") == mods.LAUNCH_LOOKUP_ATTEMPTS,
       repr(grabbed.get("perf")))
 check("a lookup that finds no build reports unavailable without a download failure",
-      len(result["unavailable"]) == len(perf_mods.PERF_MODS) and not result["failed"]
+      len(result["unavailable"]) == len(perf_mods.PERF_MODS) - len(perf_mods._SODIUM_COMPANIONS) and not result["failed"]
       and result["installed"] == [],
       repr(result["unavailable"]))
 
@@ -170,7 +170,8 @@ finally:
     perf_mods._present = real_present
     perf_mods.get_mod_download = real_pp
 check("one connection failure marks every mod failed",
-      sorted(result["failed"]) == sorted(s for s, _p, _l in perf_mods.PERF_MODS),
+      sorted(result["failed"]) == sorted(s for s, _p, _l in perf_mods.PERF_MODS
+                                        if s not in perf_mods._SODIUM_COMPANIONS),
       repr(result["failed"]))
 check("... and the launch still returns a normal result dict",
       set(result) == {"installed", "kept", "skipped", "unavailable", "failed", "detail"})
@@ -191,9 +192,10 @@ finally:
     perf_mods._present = real_present
     perf_mods.get_mod_download = real_pp
 check("an HTTP error (server answered) does NOT stop the other lookups",
-      len(tabulated) == len(perf_mods.PERF_MODS), f"{len(tabulated)} lookups")
+      len(tabulated) == len(perf_mods.PERF_MODS) - len(perf_mods._SODIUM_COMPANIONS),
+      f"{len(tabulated)} lookups")
 check("... and all of them are reported failed",
-      len(result["failed"]) == len(perf_mods.PERF_MODS),
+      len(result["failed"]) == len(perf_mods.PERF_MODS) - len(perf_mods._SODIUM_COMPANIONS),
       repr(result["failed"]))
 
 print()

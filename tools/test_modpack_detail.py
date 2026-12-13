@@ -71,7 +71,7 @@ class ModpackDetailTests(unittest.TestCase):
         self.open()
         self.assertTrue(self.pack_root.controls[1].visible)
         self.assertFalse(self.pack_root.controls[0].visible)
-        selector = self.mods_root.controls[0].controls[0]
+        selector = self.mods_root.controls[0].content.controls[0]
         self.assertFalse(selector.visible)
         self.assertEqual(self.page._dialogs.controls, [])
         readme = self.control("modpack-detail-readme")
@@ -115,7 +115,7 @@ class ModpackDetailTests(unittest.TestCase):
         self.open()
         self.mods_root.select_content_type("resourcepack")
         self.assertFalse(self.pack_root.controls[1].visible)
-        self.assertTrue(self.mods_root.controls[0].controls[0].visible)
+        self.assertTrue(self.mods_root.controls[0].content.controls[0].visible)
         self.assertEqual(self.pack_root.controls[1].controls, [])
 
     def test_curseforge_uses_cached_description_and_install_flow(self):

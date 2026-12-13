@@ -26,14 +26,13 @@ from cubeon import cubeonfriends, dialogs, i18n, mod_catalogue, net, rust_engine
 from cubeon import eta as cubeon_eta
 from cubeon import icons as _icons
 from cubeon import instances as instance_info
-from cubeon import motion
 from cubeon.background_refresh import BackgroundRefresh
 from cubeon.content import content_mc_versions
 from cubeon.content_checks import check_content
 from cubeon.fuzzy_search import search_items
 from cubeon.icon_loader import IconLoader
 from cubeon.mod_loaders import MOD_CAPABLE_LOADERS
-from cubeon.mods import find_mod_icon_projects, resolve_profile_dir
+from cubeon.mods import find_mod_icon_projects, is_cubeon_client_mod, resolve_profile_dir
 from cubeon.theme import (
     hover_hint,
     ACCENT_HI, ACCENT_TINT, CARD_BORDER, CARD_FILL, INFO, ON_ACCENT,
@@ -41,13 +40,13 @@ from cubeon.theme import (
     pixel_divider, quiet_chip,
 )
 from ui import toast
-from ui.chrome import PaneFade, SNAP, position_pane
 from ui.content_checks import show_content_issues
 from ui.content_states import empty_state
 from ui.content_tiles import (
-    catalogue_views, downloads_label, layout_tiles, loading_tiles,
+    SEARCH_DELAY, catalogue_views, set_catalogue_active, downloads_label, layout_tiles, loading_tiles,
     tile_grid, update_view_action,
 )
+from ui.chrome import SNAP
 from ui.content_tiles import style_tile as _style_tile
 
 
@@ -60,10 +59,6 @@ from ui.install_feedback import (
     InstallFeedback, InstallRegistry, action_text, compact_status, progress_text,
 )
 from ui.project_readme import readme_markdown
-
-
-CATEGORY_ICON_REST = ft.Offset(0, 0, transform_hit_tests=False)
-CATEGORY_ICON_SELECTED = ft.Offset(0, -0.14, transform_hit_tests=False)
 
 
 @dataclass(frozen=True)
@@ -271,7 +266,7 @@ class ModsView:
             dense=True,
             content_padding=ft.padding.Padding.symmetric(horizontal=12, vertical=6),
             prefix_icon=ft.Icons.SEARCH_ROUNDED,
-            on_submit=lambda e: self.run_mod_search(),  # Enter = search immediately
+            on_submit=self.run_mod_search_safe,  # Enter = search immediately
             expand=True,
         )
         self._search_timer = None
@@ -494,7 +489,7 @@ class ModsView:
             expand=True,
         )
 
-        view_port, _, _, self.select_view = catalogue_views(self.browse_pane, self.installed_pane, fill=ft.Colors.TRANSPARENT)
+        view_port, _, _, self.select_view = catalogue_views(self.browse_pane, self.installed_pane)
 
         self.view_segment_row = ft.Row(spacing=8)
 
@@ -507,12 +502,10 @@ class ModsView:
             kinds.append(('modpack', 'Modpacks', 'icons/modpacks.svg'))
         kinds.extend([('resourcepack', 'Resource Packs', 'icons/resource-packs.svg'),
                       ('shader', 'Shaders', 'icons/shaders.svg')])
-        initial_icon_offset = CATEGORY_ICON_REST  # no hop: the selected tab keeps its size and position
         self.content_buttons = {
             kind: ft.TextButton(
                 content=ft.Row([ft.Image(src=icon, width=16, height=16, fit=ft.BoxFit.CONTAIN,
-                                        offset=initial_icon_offset if kind == 'mod' else CATEGORY_ICON_REST,
-                                        animate_offset=SNAP, exclude_from_semantics=True), ft.Text(i18n.t(label), size=12,
+                                        exclude_from_semantics=True), ft.Text(i18n.t(label), size=12,
                                                               weight=ft.FontWeight.W_600)], spacing=8, tight=True),
                 height=34, style=self.selector_style(kind == 'mod'),
                 on_click=lambda e, t=kind: self.on_content_type_change(t),
@@ -588,26 +581,24 @@ class ModsView:
             expand=True,
         )
 
-        self.category_fades = {kind: PaneFade(ft.Colors.TRANSPARENT) for kind in self.content_buttons}
         self.mods_viewport = self.mods_body
         self.packs_viewport = None
         if self.modpacks_content is not None:
             self.modpacks_content.visible = False
             self.mods_viewport = ft.Stack([self.mods_body], fit=ft.StackFit.EXPAND)
             self.packs_viewport = ft.Stack([self.modpacks_content], fit=ft.StackFit.EXPAND)
-            position_pane(self.mods_viewport, True, animate=False)
-            position_pane(self.packs_viewport, False, animate=False)
         content_panes = [self.mods_viewport]
         if self.packs_viewport is not None:
             content_panes.append(self.packs_viewport)
         category_viewport = ft.Stack(
-            [*content_panes, *(fade.control for fade in self.category_fades.values())],
+            content_panes,
             fit=ft.StackFit.EXPAND, expand=True,
         )
-        self.category_viewport = category_viewport
-        self.catalogue_host = ft.Column([self.top_bar, category_viewport],
-                                       spacing=12, expand=True, data="mods-catalogue")
-        self.mods_tab = ft.Column([self.catalogue_host, self.detail_host], spacing=0, expand=True)
+        self.catalogue_host = ft.Container(
+            ft.Column([self.top_bar, category_viewport], spacing=12, expand=True),
+            expand=True, animate_opacity=SNAP, animate_offset=SNAP, data="mods-catalogue")
+        set_catalogue_active(self.catalogue_host, True)
+        self.mods_tab = ft.Stack([self.catalogue_host, self.detail_host], fit=ft.StackFit.EXPAND, expand=True)
         self.mods_tab.select_content_type = self.on_content_type_change
         self.mods_tab.pack_detail_changed = self.pack_detail_changed
         self.mods_tab.close_detail = self.close_mod_detail
@@ -753,7 +744,7 @@ class ModsView:
         try:
             with thread_safe_ui.TREE_LOCK:
                 self._render_installed_snapshot(self._cached_installed())
-                scrolling.to_top(self.page, self.mods_list_view)
+                scrolling.to_top(self.page, self.mods_list_view, animate=False)
         except Exception:
             pass
 
@@ -885,9 +876,9 @@ class ModsView:
         return self.installed_snapshots.get(self._installed_target(kind), [])
 
     def _is_client_mod(self, m):
-        name = str(m.get('filename') or '').lower()
-        return (name.startswith(('cubeon-client', 'cubeon-friends'))
-                or m.get('slug') in ('cubeon-client', 'cubeon-friends'))
+        mod_id = m.get('mod_id')
+        return (is_cubeon_client_mod(m.get('filename'), mod_ids=(mod_id,))
+                or not mod_id and m.get('slug') in ('cubeon-client', 'cubeon-friends'))
 
     def _installed_display_count(self):
         items = self._cached_installed()
@@ -952,7 +943,7 @@ class ModsView:
         def worker():
             try:
                 profile = resolve_profile_dir(target[1], target[2], target[3])
-                if not cubeonfriends.ensure_installed(target[1], target[2], profile):
+                if not cubeonfriends.ensure_installed(target[1], target[2], profile, version_id=target[3]):
                     raise RuntimeError('The matching Cubeon Client file is unavailable. Update the launcher and retry.')
                 feedback.finish(note='Cubeon Client installed. Available on the next game launch.')
                 self._refresh_after_install(target)
@@ -1884,9 +1875,12 @@ class ModsView:
         pending = self._search_timer
         if pending is not None:
             pending.cancel()
-        # Match Prism Launcher's search cadence: quick enough to feel live,
-        # long enough that typing a word still produces one request.
-        self._search_timer = threading.Timer(0.35, self.run_mod_search_safe)
+        with thread_safe_ui.TREE_LOCK:
+            cached = self.browse_sessions.get(self._browse_key())
+            if cached and cached["pages"].get(0):
+                self.run_mod_search()
+                return
+        self._search_timer = threading.Timer(SEARCH_DELAY, self.run_mod_search_safe)
         self._search_timer.daemon = True
         self._search_timer.start()
 
@@ -1896,7 +1890,9 @@ class ModsView:
             pending.cancel()
             self._search_timer = None
 
-    def run_mod_search_safe(self):
+    def run_mod_search_safe(self, e=None):
+        if e is not None:
+            ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
             self.run_mod_search()
 
@@ -2027,19 +2023,6 @@ class ModsView:
         self.local_install_label.value = i18n.t('Import mods' if self._is_mod() else 'Import packs' if self._ct() == 'resourcepack' else 'Import shaders')
         self._refresh_browse_scope()
 
-    def _fade_content_in(self):
-        """Second half of the tab transition; runs a beat after the dip so the
-        client sees 0 -> 1 as two separate frames and actually animates."""
-        try:
-            with thread_safe_ui.TREE_LOCK:
-                self.category_viewport.animate_opacity = motion.BASE
-                self.category_viewport.opacity = 1
-                thread_safe_ui.refresh(self.category_viewport)
-        except Exception:
-            logging.getLogger(__name__).debug("content fade-in failed", exc_info=True)
-            self.category_viewport.animate_opacity = SNAP
-            self.category_viewport.opacity = 1
-
     def on_content_type_change(self, new_type):
         ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
@@ -2055,15 +2038,6 @@ class ModsView:
                                        self.installed_filter_field.value, self.active_view['value'],
                                        self.installed_limit['value'])
             self.selected_content['value'] = new_type
-            animate = thread_safe_ui.has_ui_loop(self.page)
-            full_motion = motion.transforms()
-            # One quiet transition: the content dips out and fades back in. The
-            # tab buttons only change colour - no hop, no resize, no dark flash.
-            if animate and full_motion:
-                self.category_viewport.animate_opacity = SNAP
-                self.category_viewport.opacity = 0
-                thread_safe_ui.refresh(self.category_viewport)
-                threading.Timer(0.05, self._fade_content_in).start()
             for kind in (previous_type, new_type):
                 button = self.content_buttons[kind]
                 button.style = self.selector_style(kind == new_type)
@@ -2073,8 +2047,6 @@ class ModsView:
             if self.packs_viewport is not None and change_pane:
                 self.mods_body.visible = not show_packs
                 self.modpacks_content.visible = show_packs
-                position_pane(self.mods_viewport, not show_packs, animate=False)
-                position_pane(self.packs_viewport, show_packs, animate=False)
             if show_packs:
                 thread_safe_ui.refresh(self.mods_viewport)
                 if self.on_modpacks_open:
@@ -2426,6 +2398,7 @@ class ModsView:
                 if session['paged']:
                     items = items[:self.BROWSE_PAGE_SIZE]
                 session["pages"][page_num] = items
+                session["fetched_at"] = time.monotonic()
                 if len(items) < self.BROWSE_PAGE_SIZE:
                     session["total_pages"] = min(session["total_pages"], page_num + 1)
                 if self._browse_current(token):
@@ -2686,7 +2659,7 @@ class ModsView:
         self._rendered_browse_items = displayed_results if infinite else []
         if painted_key != self._painted_browse['key']:
             self._painted_browse['key'] = painted_key
-            scrolling.to_top(self.page, self.browse_results_view)
+            scrolling.to_top(self.page, self.browse_results_view, animate=False)
 
     # --- Mod detail menu ----------------------------------------------------
     # Clicking a mod (browse or installed) opens this: cover art, the full
@@ -2732,7 +2705,7 @@ class ModsView:
         with thread_safe_ui.TREE_LOCK:
             self.detail_navigation["generation"] += 1
             self.detail_host.visible = False
-            self.catalogue_host.visible = True
+            set_catalogue_active(self.catalogue_host, True)
             self.detail_host.controls.clear()
             thread_safe_ui.refresh(self.detail_host)
             thread_safe_ui.refresh(self.catalogue_host)
@@ -2785,7 +2758,7 @@ class ModsView:
             padding=16, height=120, bgcolor=self.SURFACE_HI, border_radius=RADIUS)
         detail_tabs = ft.Row(spacing=8, data="mod-detail-tabs")
         with thread_safe_ui.TREE_LOCK:
-            self.catalogue_host.visible = False
+            set_catalogue_active(self.catalogue_host, False)
             self.detail_host.visible = True
             self.detail_host.controls = [ft.Row([
                 ft.TextButton(content=i18n.t("Back"), icon=ft.Icons.ARROW_BACK_ROUNDED,
@@ -3865,8 +3838,8 @@ class ModsView:
             say(f"Couldn't start shader setup: {error}", bad=True)
             self._sync_shader_notice()
 
-    def _sync_view_hosts(self, animate=False):
-        self.select_view(self.active_view['value'], animate=animate)
+    def _sync_view_hosts(self):
+        self.select_view(self.active_view['value'])
         changed = False
         for host, view in ((self.browse_search_host, 'browse'), (self.installed_search_host, 'installed')):
             visible = self.active_view['value'] == view
@@ -3894,7 +3867,7 @@ class ModsView:
             if self.active_view["value"] == new_view:
                 return
             self.active_view["value"] = new_view
-            self._sync_view_hosts(animate=True)
+            self._sync_view_hosts()
             self.browse_scope_text.visible = (new_view == "browse")
             thread_safe_ui.refresh(self.browse_scope_text)
             self._build_view_segment()

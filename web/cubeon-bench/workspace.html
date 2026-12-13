@@ -820,6 +820,7 @@ body.inapp .theme{display:none}
             </div>
             <div class="tool-group">
               <button class="tb" type="button" data-t="glow" aria-pressed="false" aria-label="Glow brush (J)" aria-keyshortcuts="J" title="Glow brush · J"><i data-i="sun"></i></button>
+              <button class="tb" type="button" data-t="depth" aria-pressed="false" aria-label="3D depth brush (V)" aria-keyshortcuts="V" title="Paint raised or recessed depth · V"><i data-i="cube"></i></button>
             </div>
           </div>
           <div class="edarea" id="edArea" tabindex="0" role="region" aria-label="Drawing canvas">
@@ -863,10 +864,17 @@ body.inapp .theme{display:none}
         <div class="editor-panel-tabs" id="editorPanelTabs" role="tablist" aria-label="Editor panels" data-active="edit">
           <button id="editTab" type="button" role="tab" data-panel="edit" aria-selected="true" aria-controls="edEdit">Edit</button>
           <button id="animationTab" type="button" role="tab" data-panel="animation" aria-selected="false" aria-controls="edAnimation" tabindex="-1">Animation</button>
-          <button id="layersTab" type="button" role="tab" data-panel="layers" aria-selected="false" aria-controls="edLayers" title="Layers and depth" tabindex="-1">3D</button>
+          <button id="layersTab" type="button" role="tab" data-panel="layers" aria-selected="false" aria-controls="edLayers" title="Layers" tabindex="-1">Layers</button>
         </div>
         <div class="editor-tool-panel" id="edEdit" role="tabpanel" aria-labelledby="editTab" tabindex="0">
-          <div class="rc"><h5>Color</h5>
+            <div class="rc depth-brush-options" id="depthBrushOptions" hidden>
+              <h5>3D depth · <span id="depthLayerName"></span></h5>
+              <div class="fr2"><div class="sgs" id="depthBrushModes" role="group" aria-label="Depth brush mode"><button class="sg" type="button" data-depth-mode="raise" aria-pressed="true">Raise</button><button class="sg" type="button" data-depth-mode="recess" aria-pressed="false">Recess</button><button class="sg" type="button" data-depth-mode="erase" aria-pressed="false">Erase</button></div></div>
+              <div class="depth-brush-amount"><label for="depthBrushAmount">Amount</label><input id="depthBrushRange" type="range" min="0" max="4" step="0.001" value="1" aria-label="3D depth amount in pixels"><span class="depth-brush-value"><input class="pack-input" id="depthBrushAmount" type="number" inputmode="decimal" min="0" max="4" step="0.001" value="1" aria-label="3D depth amount in pixels"><span aria-hidden="true">px</span></span></div>
+              <label class="layer-mirror"><input type="checkbox" id="depthMirror"> Mirror raised depth</label>
+              <small class="depth-brush-help">Paint existing pixels on the active layer. Green shows raised areas, orange shows recesses. Hold Shift to erase depth.</small>
+            </div>
+          <div class="rc" id="paintColors"><h5>Color</h5>
             <div class="chosen-color"><button type="button" id="edCol" class="color-trigger" aria-label="Open custom color chooser" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorChooser"><span></span><b>Choose color</b></button></div>
             <div class="lb2">Colors in this texture <span id="textureColorCount"></span></div><div class="texture-palette" id="texturePalette"></div><button type="button" class="link" id="texturePaletteMore" hidden>More colors</button>
             <div id="colorOptions">

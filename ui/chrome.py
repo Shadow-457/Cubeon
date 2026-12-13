@@ -187,9 +187,9 @@ class NavSlider:
 class TabEntryQueue:
     """Run tab preparation off the event loop, coalescing rapid navigation.
 
-    The shell paints immediately. One page-context worker finishes the current
-    preparation, then takes the latest request. Prepared hidden tabs stay cached;
-    the callback checks the generation before publishing or refreshing content.
+    One page-context worker finishes the current preparation, then takes the
+    latest request. Prepared hidden tabs stay cached. The callback checks the
+    generation before opening or refreshing a tab.
     """
 
     def __init__(self, page, prepare):
@@ -272,11 +272,10 @@ class PaneFade:
 class RevealViewport:
     """Grow a native circular clip around the stationary tab body."""
 
-    ANIMATION = ft.Animation(560, ft.AnimationCurve.EASE_IN_OUT_SINE)
-    LAYER_OPACITY = 0.996  # Flutter needs a local compositing layer for CLEAR.
+    ANIMATION = ft.Animation(580, ft.AnimationCurve.EASE_IN_OUT)
     CLEAR = ft.Paint(color=ft.Colors.BLACK, blend_mode=ft.BlendMode.CLEAR)
 
-    def __init__(self, body):
+    def __init__(self, body, fill):
         self.body = body
         body.left = body.top = 0
         body.width = body.height = 1
@@ -291,7 +290,7 @@ class RevealViewport:
         )
         self.clip = ft.Container(
             self._centered(self.width_slot), width=0, height=0,
-            bgcolor=ft.Colors.TRANSPARENT, shape=ft.BoxShape.CIRCLE,
+            bgcolor=fill, shape=ft.BoxShape.CIRCLE,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS, animate=SNAP,
         )
         self.control = self._centered(self.clip)
@@ -307,7 +306,7 @@ class RevealViewport:
     def _centered(child):
         return ft.Stack([child], alignment=ft.Alignment.CENTER, clip_behavior=ft.ClipBehavior.NONE)
 
-    def open(self, size, *, origin=None):
+    def open(self, size, *, origin=None, animate=False):
         width, height = size
         x, y = (width / 2, height / 2) if origin is None else origin
         radius = math.hypot(max(x, width - x), max(y, height - y)) + 3
@@ -317,14 +316,14 @@ class RevealViewport:
         self.body.width, self.body.height = size
         self.control.width = self.control.height = diameter
         self.width_slot.width = self.height_slot.height = diameter
-        self.clip.animate = SNAP if origin is None else self.ANIMATION
+        self.clip.animate = self.ANIMATION if animate else SNAP
         self.clip.width = self.clip.height = diameter
         return radius
 
     def erase(self, origin, radius):
         x, y = origin
-        # The unscaled canvas must fit the entire circle. Otherwise Flutter
-        # crops it to a rectangle before scaling the cutout into the viewport.
+        # Flutter scales the full disk. Cropping the unscaled canvas to the
+        # viewport would leave straight edges along the reveal.
         self.cutout.left, self.cutout.top = x - radius, y - radius
         self.cutout.width = self.cutout.height = 2 * radius
         self.canvas.shapes = [cv.Circle(radius, radius, radius, paint=self.CLEAR)]
@@ -332,7 +331,6 @@ class RevealViewport:
         self.cutout.scale = ft.Scale(1, transform_hit_tests=False)
 
     def park(self):
-        self.clip.on_animation_end = None
         self.clip.animate = SNAP
         self.clip.width = self.clip.height = 0
         self.canvas.shapes = []
@@ -348,8 +346,6 @@ class TabLayer:
     def __init__(self, pane=None, *, fill, slide=True, reveal=False, **layout):
         self.active = False
         self.pane = None
-        self.loading = None
-        self.fill = fill
         self.slide = slide and not reveal
         self.fade = None if reveal else PaneFade(fill)
         # Empty Stacks pass hit tests through to the active pane. A full-size
@@ -357,7 +353,7 @@ class TabLayer:
         self.body = ft.Stack([], fit=ft.StackFit.EXPAND)
         if self.slide:
             position_pane(self.body, False, animate=False)
-        self.viewport = RevealViewport(self.body) if reveal else None
+        self.viewport = RevealViewport(self.body, fill) if reveal else None
         layers = ([self.viewport.control, self.viewport.cutout] if reveal
                   else [self.body, self.fade.control])
         self.control = ft.Stack(layers, fit=ft.StackFit.EXPAND,
@@ -365,16 +361,9 @@ class TabLayer:
         if pane is not None:
             self.mount(pane)
 
-    def mount(self, pane, *, placeholder=None):
+    def mount(self, pane):
         self.pane = pane
         self.body.controls.append(pane)
-        if placeholder is None:
-            return
-        self.loading = ft.Container(
-            placeholder, padding=pane.padding, bgcolor=self.fill,
-            ignore_interactions=True,
-        )
-        self.body.controls.append(self.loading)
 
     def select(self, active, *, animate):
         if self.pane is None:
@@ -386,39 +375,38 @@ class TabLayer:
                 position_pane(self.body, active, animate=animate)
             if self.fade is not None:
                 self.fade.select(active, animate=animate)
-        waiting = self.loading is not None and self.loading.opacity != 0
-        self.pane.visible = active and not waiting
-        if self.loading is not None and (changed or waiting):
-            self.loading.visible = active and waiting
-
-    def reveal_content(self):
-        if self.loading is not None:
-            self.pane.visible = self.active
-            self.loading.opacity = 0
-            self.loading.visible = False
-            thread_safe_ui.refresh(self.body)
+        self.pane.visible = active
 
 
 class TabReveal:
     """Keep both live panes stationary until the native reveal lands."""
 
+    LAYER_OPACITY = 0.996  # Give CLEAR a local Flutter compositing layer.
+
     def __init__(self, page, on_finish):
         self.page = page
         self.on_finish = on_finish
         self.previous = self.incoming = None
+        self.animation_control = None
         self.started = 0.0
         self.input_cover = ft.Container(
             bgcolor=ft.Colors.TRANSPARENT, left=0, top=0, right=0, bottom=0, visible=False,
         )
 
-    def start(self, previous, incoming, origin, size):
+    def start(self, previous, incoming, origin, size, *, incoming_above):
         self.previous, self.incoming = previous, incoming
         self.started = time.monotonic()
         self.input_cover.visible = True
-        radius = incoming.viewport.open(size, origin=origin)
-        previous.control.opacity = RevealViewport.LAYER_OPACITY
-        previous.viewport.erase(origin, radius)
-        incoming.viewport.clip.on_animation_end = self._on_animation_end
+        # Flutter preserves the native tween in fixed Stack slots. Animate
+        # the front pane only, revealing the destination through its mask.
+        radius = incoming.viewport.open(size, origin=origin, animate=incoming_above)
+        if incoming_above:
+            self.animation_control = incoming.viewport.clip
+        else:
+            previous.control.opacity = self.LAYER_OPACITY
+            previous.viewport.erase(origin, radius)
+            self.animation_control = previous.viewport.cutout
+        self.animation_control.on_animation_end = self._on_animation_end
         self.page.run_task(self._finish_if_pending, self.started)
 
     def finish(self):
@@ -426,24 +414,27 @@ class TabReveal:
             return False
         self.previous.select(False, animate=False)
         self.previous.control.opacity = 1
+        self.animation_control.on_animation_end = None
         self.previous.viewport.park()
-        self.incoming.viewport.clip.on_animation_end = None
         self.previous = self.incoming = None
+        self.animation_control = None
         self.input_cover.visible = False
         return True
 
     async def _on_animation_end(self, event):
         ft.context.disable_auto_update()
-        if event.data != 'container':
+        if event.data not in ('container', 'scale'):
             return
         with thread_safe_ui.TREE_LOCK:
-            if (self.incoming is not None and event.control is self.incoming.viewport.clip
+            if (event.control is self.animation_control
                     and time.monotonic() - self.started >= RevealViewport.ANIMATION.duration / 1000 - 0.02):
                 self.finish()
                 self.on_finish()
 
     async def _finish_if_pending(self, started):
-        await asyncio.sleep(RevealViewport.ANIMATION.duration / 1000 + 0.2)
+        # The desktop may need time to lay out a new pane before its tween
+        # starts. Let the native completion settle it on the normal path.
+        await asyncio.sleep(RevealViewport.ANIMATION.duration / 1000 + 0.8)
         with thread_safe_ui.TREE_LOCK:
             if self.started == started and self.finish():
                 self.on_finish()

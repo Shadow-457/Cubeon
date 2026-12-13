@@ -1568,7 +1568,7 @@ def search_plugins(query: str, mc_version: str | None = None, limit: int = 100, 
         params = {"query": query, "limit": str(limit), "facets": json.dumps(facets),
                   "index": modrinth_search_index(query)}
         data = net.get_json(f"{MODRINTH_API}/search", params=params,
-                            headers=modrinth_headers(), timeout=15)
+                            headers=modrinth_headers(), timeout=(3, 10), attempts=1)
         results = []
         for hit in data.get("hits", []):
             results.append({

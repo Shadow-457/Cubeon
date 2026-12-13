@@ -2,11 +2,11 @@
 
 # Neon cosmetics store
 
-Cubeon's **Wardrobe → Browse** downloads capes, animated GIF capes, pets,
-wings, headwear, footwear and auras from the public website API. Downloads appear in
-**Cape**, **Pets**, **Back**, **Head**, **Feet** or **Aura**; the user explicitly selects an item to equip it. Custom capes use the
-existing importer and animation support. Pets and wings use Cubeon's existing
-box/feather geometry, texture atlas and animation rig.
+Cubeon's **Wardrobe → Store** downloads static and animated capes, pets, wings,
+headwear, footwear and auras from the public website API. Each library lists
+its Store downloads newest first. Select an item to equip it. Custom capes
+use the cape importer's animation support. Pets and wings use Cubeon's
+box and feather geometry, texture atlas and animation rig.
 
 The launcher keeps visible category buttons inside **My items** and remembers
 that category when returning from **Browse**. Category toolbars stay outside a
@@ -18,6 +18,17 @@ category returns. Equip repaints the previous/new cards and current toolbar,
 without diffing the whole grid or page. Back filters retain their controls.
 Cape cards load on first opening; uploads add cards without replacing unchanged
 skin/cape artwork. The character preview is requested once on entry.
+
+The library reuses the Store's PNG for each downloaded model revision. For
+older downloads, it looks for the matching checksum in saved or bundled
+listings. When it needs a render, it saves the resulting thumbnail with the
+installed revision for the next visit.
+
+At a supported Fabric or Quilt launch, Cubeon prepares owned Store models in
+that instance's resource pack. Equipped items take priority within the client
+catalogue size limit. The running client polls for wearable changes and can
+switch among the prepared items. A model downloaded during play can be selected
+for the next launch. The game displays its current accessory while waiting.
 
 The Store shows a validated saved page immediately while refreshing it in the
 background. Pages are keyed by API address and offset, saved atomically, and
@@ -160,8 +171,11 @@ Explicitly retired designs are listed by stable identity in
 and the local picker, and owner sync rejects them before uploading. The owner
 generator excludes them too, so regeneration cannot restore a removed design.
 Morpho Orbit Halo, Zephyr Sprite, Dune Runner Cap, Cloudlet Head Wings and
-Dawnflare Halo are retired Store entries; Floating Crown and Sun Halo are retired
-bundled choices. Existing bundled source artwork is retained for compatibility.
+Dawnflare Halo are retired Store entries. Floating Crown and Sun Halo are retired
+bundled choices. The Blazing Fire Aura retirement covers both catalogue sources.
+Existing bundled source artwork is retained for compatibility.
+Killer Thunder and its GIF preview are retired from the Store. Previously
+downloaded copies remain available in the local cape library.
 
 The explicit single-file command remains available:
 
@@ -171,8 +185,8 @@ python worker/manage-cosmetics.py upload /path/to/cape.png \
   --description "An original emerald cape."
 ```
 
-Inputs are validated with the launcher's cape decoder. PNG and animated GIF
-files are limited to **2 MB**. The original file, SHA-256 checksum, metadata,
+Inputs are validated with the launcher's cape decoder. PNG (including APNG)
+and GIF files are limited to **2 MB**. The original file, SHA-256 checksum, metadata,
 and a static first-frame preview are stored in Neon. Using the same id updates
 that catalog entry; the checksum changes when its bytes change. A later download
 of a new revision creates a separate local cape, preserving equipped older
@@ -216,6 +230,21 @@ compose hovering with the pet's breathing and glances. `orbit` and
 `orbit_wing_left`/`orbit_wing_right` provide a slow head-centred butterfly orbit
 and local wing beats. `aura` rotates around the box pivot while hovering.
 Motion respects the existing in-game Cosmetic motion setting.
+Seated pets use `body` and `head` with one root pivot and one shared neck
+pivot for every head detail. Reserve `hover_body`/`hover_head` for airborne
+companions; `float` is independent and must not rig attached gills or wings.
+The nine original collection pets receive the idempotent `pet_rig: 2` repair
+when preparing owner packages and reading installed manifests. This preserves
+Store revision IDs and texture bytes, seats land pets, joins loose details,
+and fits Jade Cloud Dragon and Lantern Pilot beside the player's head.
+Scaled models may use up to 32 texels per unit so their UV rectangles stay
+identical. Repaired pet thumbnails use a separate cache from old Store posters.
+Regenerate only the bundled pet surface with
+`python tools/gen_cosmetics.py --slot shoulder`.
+Built-in pet faces use restrained 16px pixel clusters; `paint_pet_face` in
+`tools/gen_store_collection.py` repaints the seven small collection pets inside
+their existing head-front UV rectangles. Preserve the source texture backups
+when applying this artwork change to owner recipes.
 Set `orbital_burst: true` on an Aura model to attach it to the torso and send
 its `aura` boxes on a five-second lap after a random 45–75 second wait. The orbs
 bank and change height as they accelerate out and ease back into their idle
@@ -331,6 +360,31 @@ subfolder. Keep manual designs outside those subfolders. It generates layered
 feathers, curved membrane wings, companions, headwear and sneakers; it does
 not upload anything. Review the generated models before running the publisher.
 Normal client builds regenerate the bundled art only.
+
+The restrained headwear generator reuses the same box atlas and collection
+builders. It keeps the 49 family items' IDs, names and material palettes, and
+replaces the six collection caps, masks and crowns that use these builders:
+
+```bash
+python tools/gen_headwear.py          # stage and validate 55 owner recipes
+python tools/test_headwear.py         # joins, opaque faces, fit and packages
+python tools/gen_headwear.py --apply  # back up originals and replace owner files
+```
+
+This requires the existing owner recipes under `cosmetics/head/49-items/`
+and `cosmetics/head/collection/`. Staging and original backups stay under
+`build/headwear-polish/`; supplied archive artwork, colored halos and the
+blindfold are preserved. The broad shapes use two texels per model unit,
+with six opaque faces per box and no overlapping coplanar faces. Floating
+ornaments retain their shared motion and never suppress skin texels.
+Applying these files does not publish them or update installed revisions.
+Publish the reviewed IDs with the owner publisher to update the live Store.
+
+The native Store probe owns its synthetic skin and explicit selection changes.
+It disconnects only its own game's appearance callback and temporarily suspends
+selection polling while binding each fixture. This prevents a running launcher
+from replacing the synthetic skin during coverage and 3D Skin Layers checks;
+the user's skin, library and launcher bridge are untouched.
 
 ## Website gallery
 

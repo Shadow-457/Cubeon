@@ -10,7 +10,6 @@ import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.resources.Identifier;
 import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.AddressMode;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.pipeline.UniformType;
@@ -79,7 +78,8 @@ public final class CameraBlurRenderer {
                 pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
                 pass.setUniform("InSampler", scratchView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
                 pass.setUniform("CameraBlur", uniform);
-                pass.draw(0, 3, 0, 1);
+                // RenderPearl takes the counts before the starting indices.
+                pass.draw(3, 1, 0, 0);
             }
             encoder.submit();
         } catch (Exception | LinkageError error) {

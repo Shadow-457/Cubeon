@@ -957,34 +957,42 @@ def supersede_older_copies(profile_dir: str, filename: str,
 # installs and preserve existing copies. Removing one breaks skins or the
 # Cubeon button - protected the same way
 # the server's managed plugins are (see cubeon/server.py PROTECTED_PLUGINS).
-# Matched by filename stem (without .jar/.jar.disabled, lowercase prefix) and
-# by Modrinth slug for the one we download from there (kept as a literal, not
-# imported from csl.py - csl imports from this module, so it can't go the
-# other way; tools/test_csl.py checks the two stay in agreement). The old
-# cubeon-friends- name is still protected: profiles from before the rename
-# have that jar until the next launch sweeps it (cubeonfriends.LEGACY_JAR_GLOBS).
-PROTECTED_MOD_STEM_PREFIXES = ("customskinloader", "cubeon-client", "cubeon-friends")
+# Cubeon Client uses its descriptor ID, including the old Friends release
+# and the Forge build. Filenames identify legacy files with no readable ID.
+_CLIENT_FILE_PREFIXES = ("cubeon-client", "cubeon-friends")
+_CLIENT_MOD_IDS = frozenset(("cubeon-client", "cubeon-friends", "cubeonclient"))
 CSL_MODRINTH_SLUG_LOCAL = "customskinloader"
+# Local imports and bundled client installation can claim the same filename.
+MOD_JAR_WRITE_LOCK = threading.RLock()
+
+
+def declared_mod_ids(descriptor: dict | None) -> set[str]:
+    identity = descriptor.get("id") if descriptor else None
+    if not isinstance(identity, str) or not identity:
+        return set()
+    return {identity.lower(), *(descriptor.get("provided") or {})}
+
+
+def is_cubeon_client_mod(filename: str | None = None, *, mod_ids=()) -> bool:
+    identities = {identity.lower() for identity in mod_ids if isinstance(identity, str) and identity}
+    if identities:
+        return not _CLIENT_MOD_IDS.isdisjoint(identities)
+    return (filename or "").lower().startswith(_CLIENT_FILE_PREFIXES)
 
 
 def is_protected_mod_stem(stem: str) -> bool:
-    """Whether a mod jar's name (without .jar/.jar.disabled) belongs to a
-    Cubeon-managed client mod. Prefix match so versioned names like
-    CustomSkinLoader_Fabric-14.15 or cubeon-friends-1.0.0+mc1.21 are covered."""
-    low = (stem or "").lower()
-    return any(low.startswith(p) for p in PROTECTED_MOD_STEM_PREFIXES)
+    """Legacy protection check for callers without JAR metadata."""
+    return is_protected_mod(filename=stem)
 
 
-def is_protected_mod(meta: dict | None = None, filename: str | None = None) -> bool:
-    """Protected either by jar name or by the Modrinth slug it was installed
-    from (the slug matters because Modrinth filenames don't always start with
-    the project name)."""
-    if meta and meta.get("slug") in (CSL_MODRINTH_SLUG_LOCAL,):
+def is_protected_mod(meta: dict | None = None, filename: str | None = None, *, mod_ids=None) -> bool:
+    """Check declared integration IDs and CustomSkinLoader's provider metadata."""
+    if meta and meta.get("slug") == CSL_MODRINTH_SLUG_LOCAL:
         return True
-    if filename:
-        stem = filename.replace(".jar.disabled", "").replace(".jar", "")
-        return is_protected_mod_stem(stem)
-    return False
+    ids = tuple(mod_ids) if mod_ids is not None else ((meta or {}).get("mod_id"),)
+    return (any(isinstance(name, str) and name.lower().startswith(CSL_MODRINTH_SLUG_LOCAL)
+                for name in (filename, *ids))
+            or is_cubeon_client_mod(filename, mod_ids=ids))
 
 
 def list_mods(mc_version: str | None, loader: str | None,
@@ -1043,7 +1051,7 @@ def list_mods(mc_version: str | None, loader: str | None,
                 # Cubeon-managed mods (CustomSkinLoader, Cubeon Friends) -
                 # the Mods UI hides their controls and the core refuses to
                 # delete/disable them even if asked directly.
-                "protected": is_protected_mod(meta, fname),
+                "protected": is_protected_mod(meta, fname, mod_ids=declared_mod_ids(descriptor)),
             }
             if include_artwork:
                 path = os.path.realpath(full)
@@ -1158,7 +1166,8 @@ def toggle_mod(mc_version: str | None, loader: str | None, filename: str,
     # handler - say what happened instead.
     if not os.path.lexists(full):
         raise ValueError("That mod is no longer on disk - refresh the mod list.")
-    if is_protected_mod(_read_meta(profile_dir, filename), filename):
+    if is_protected_mod(_read_meta(profile_dir, filename), filename,
+                        mod_ids=declared_mod_ids(read_mod_metadata(full, loader))):
         raise ValueError(
             "That mod is managed by Cubeon and can't be disabled. "
             "Skins/capes and the Friends button depend on it.")
@@ -1188,7 +1197,8 @@ def delete_mod(mc_version: str | None, loader: str | None, filename: str,
     # a crash. Missing sidecar/meta cleanup below is already exists()-guarded.
     if not os.path.lexists(full):
         return
-    if is_protected_mod(_read_meta(profile_dir, filename), filename):
+    if is_protected_mod(_read_meta(profile_dir, filename), filename,
+                        mod_ids=declared_mod_ids(read_mod_metadata(full, loader))):
         raise ValueError(
             "That mod is managed by Cubeon and can't be removed. "
             "Skins/capes and the Friends button depend on it.")
@@ -2353,7 +2363,7 @@ def read_mod_metadata(jar_path: str, loader: str | None = None) -> dict | None:
                     }
             if descriptor is None:
                 descriptor = next((name for name in ("fabric.mod.json", "quilt.mod.json",
-                                  "META-INF/neoforge.mods.toml", "META-INF/mods.toml")
+                                  "META-INF/neoforge.mods.toml", "META-INF/mods.toml", "mcmod.info")
                                   if name in names), None)
             if descriptor == "mcmod.info":
                 data = json.loads(descriptor_bytes(descriptor).decode("utf-8", "replace"))

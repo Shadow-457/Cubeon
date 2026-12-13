@@ -193,9 +193,48 @@ class LocalImports(unittest.TestCase):
         self.assertEqual([r['status'] for r in results], ['imported', 'failed'])
         self.assertEqual(len(list(self.profile.glob('*.jar'))), 1)
 
-    def test_managed_identity_cannot_be_smuggled_through_renamed_jar(self):
-        review = self.review([self.jar(identity='customskinloader')])
-        self.assertEqual(review['entries'][0]['status'], 'blocked')
+    def test_client_named_mod_with_a_distinct_id_imports_and_remains_manageable(self):
+        name = 'cubeon-client-helper.jar'
+        source = self.jar(name, identity='cubeon-client-helper')
+        self.assertEqual(self.install(source)[0]['status'], 'imported')
+        self.assertEqual((self.profile / name).read_bytes(), Path(source).read_bytes())
+        [item] = mods.list_mods('1.21.11', 'fabric')
+        self.assertFalse(item['protected'])
+        mods.toggle_mod('1.21.11', 'fabric', name)
+        disabled = name + '.disabled'
+        self.assertTrue((self.profile / disabled).is_file())
+        mods.delete_mod('1.21.11', 'fabric', disabled)
+        self.assertFalse((self.profile / disabled).exists())
+
+    def test_managed_id_is_reserved_after_renaming_the_jar(self):
+        for identity in ('customskinloader', 'cubeon-client', 'cubeon-friends'):
+            with self.subTest(identity=identity):
+                review = self.review([self.jar(identity=identity)])
+                self.assertEqual(review['entries'][0]['status'], 'blocked')
+
+    def test_exact_managed_filename_collision_uses_a_reviewed_available_name(self):
+        name = 'cubeon-client-1.jar'
+        self.profile.mkdir(parents=True)
+        installed = self.profile / name
+        shutil.copyfile(self.jar(name, identity='cubeon-client'), installed)
+        original = installed.read_bytes()
+        source = self.jar(name, identity='other-mod')
+        review = self.review([source])
+        [entry] = review['entries']
+        self.assertEqual(entry['status'], 'ready')
+        target = entry['target_filename']
+        self.assertNotEqual(target, name)
+        self.assertIn(target, entry['detail'])
+        occupied = self.profile / target
+        occupied.write_bytes(b'new file since review')
+        [stale] = local_mods.import_review(review, [entry])
+        self.assertIn('Installed mods changed', stale['detail'])
+        self.assertEqual(occupied.read_bytes(), b'new file since review')
+        occupied.unlink()
+        [result] = local_mods.import_review(review, [entry])
+        self.assertEqual((result['status'], result['filename']), ('imported', target))
+        self.assertEqual(occupied.read_bytes(), Path(source).read_bytes())
+        self.assertEqual(installed.read_bytes(), original)
 
     def test_profile_rebinding_after_review_never_writes_to_another_profile(self):
         review = local_mods.review_files([self.jar()], '1.21.11', 'fabric', version_id='capture-instance')

@@ -30,6 +30,16 @@ JSON serialization errors and unrelated I/O failures retain their error handling
 `python3 tools/test_local_api_disconnect.py` covers response disconnects,
 completed POST actions and a real client disconnect followed by a healthy request.
 
+## In-game conversation history
+
+Authenticated `GET /chat?friend=<handle>` returns the latest page of up to 40
+cached messages. Send `after=<seq>` to get newer messages or `before=<seq>` to
+page backwards. Recent and earlier pages include `has_more` when the launcher
+has more cached messages before that page. Earlier pages leave the read marker
+and viewing lease alone. A client can poll with `view=0` while the conversation
+is out of focus or the player is reading older messages. `POST /chatclose`
+releases Minecraft's viewing lease independently of the launcher's Chat tab.
+
 ## Public online count
 
 `GET /online` returns `{"online": 0}` with the number of distinct authenticated

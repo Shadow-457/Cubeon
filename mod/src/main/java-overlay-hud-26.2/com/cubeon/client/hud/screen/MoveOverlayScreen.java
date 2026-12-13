@@ -22,6 +22,7 @@ public final class MoveOverlayScreen extends Screen {
     private static final Overlay[] OVERLAYS = Overlay.values();
 
 	private final Screen parent;
+    private final HudEditorChrome.Editor editor = new HudEditorChrome.Editor();
 	private Overlay overlay;
 
 	/** Grab offset in pixels from the widget's top-left corner to the click point. */
@@ -71,7 +72,7 @@ public final class MoveOverlayScreen extends Screen {
 		}
 
 		CubeonHudConfig config = CubeonHudConfig.get();
-		ClientUi.Canvas ui=canvas(graphics);
+		ClientUi.Canvas ui = ClientUi.V2_MENUS ? ClientUiDraw.canvas(graphics, font) : canvas(graphics);
 		int x = CubeonHud.posX(overlay, config, this.minecraft, this.width);
 		int y = CubeonHud.posY(overlay, config, this.minecraft, this.height);
 		int w = CubeonHud.widthOf(overlay, this.minecraft);
@@ -87,15 +88,28 @@ public final class MoveOverlayScreen extends Screen {
         }
         CubeonHud.renderPreview(graphics, this.minecraft, config, overlay, this.width, this.height);
 
-        HudEditorChrome.render(ui, this.width, this.height,
+        editor.render(ui, this.width, this.height,
                 ui.translate("cubeonclient.hud."+CubeonHud.slotOf(overlay)),
                 mouseX, mouseY, x, y, w, h, this.dragging||this.resizing);
 	}
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && HudEditorChrome.done(this.width, this.height, event.x(), event.y())) { onClose(); return true; }
-        if (event.button() == 1) { onClose(); return true; }
+        if (event.button() == 0) {
+            if (editor.done(this.width, this.height, event.x(), event.y())) { onClose(); return true; }
+            if (editor.clickToolbar(event.x(), event.y())) return true;
+        }
+        if (event.button() == 1) {
+            if (ClientUi.V2_MENUS && this.minecraft != null) {
+                Overlay target = hitOverlay(event.x(), event.y());
+                if (target != null) {
+                    CubeonHudMenuScreen.openOverlaySettings(this, target);
+                    return true;
+                }
+            }
+            onClose();
+            return true;
+        }
 
 		// Preserve native screen focus handling before grabbing the preview.
 		if (super.mouseClicked(event, doubleClick)) {
@@ -106,6 +120,7 @@ public final class MoveOverlayScreen extends Screen {
 			Overlay hit=hitOverlay(event.x(),event.y());
 			if(hit==null) return false;
 			this.overlay=hit;
+			editor.beginChange();
 			CubeonHudConfig config = CubeonHudConfig.get();
 			int x=CubeonHud.posX(overlay,config,this.minecraft,this.width),y=CubeonHud.posY(overlay,config,this.minecraft,this.height);
 			int w=CubeonHud.widthOf(overlay,this.minecraft),h=CubeonHud.heightOf(overlay,this.minecraft);
@@ -154,6 +169,7 @@ public final class MoveOverlayScreen extends Screen {
 		if (this.dragging || this.resizing) {
 			this.dragging = false;
 			this.resizing = false;
+			editor.finishChange();
 			CubeonHudConfig.save();
 			return true;
 		}
@@ -163,6 +179,7 @@ public final class MoveOverlayScreen extends Screen {
 
 	@Override
 	public void removed() {
+		editor.finishChange();
 		CubeonHudConfig.save();
 	}
 

@@ -43,15 +43,12 @@ _STATUS_DISPLAY_NAME = 0
 
 _HEADER = struct.Struct("<II")  # opcode (uint32 LE) + frame length (uint32 LE)
 
-# The link every activity carries. Discord renders up to two buttons under an
-# activity, and a button is just a label + a URL Discord opens in the browser
-# itself - no app-side handling, nothing to break. It gives anyone who sees
-# "Cubeon" on a friend's profile a way to find it again.
-#
-# The button opens Cubeon's public website. tools/test_ui_smoke.py verifies
-# the activity payload and its website URL.
 SITE_URL = "https://www.ylet.online"
-SITE_BUTTONS = ({"label": "Cubeon website", "url": SITE_URL},)
+DISCORD_INVITE_URL = "https://discord.gg/DTbG8P3Ru9"
+DEFAULT_BUTTONS = (
+    {"label": "Cubeon website", "url": SITE_URL},
+    {"label": "Join Discord", "url": DISCORD_INVITE_URL},
+)
 
 
 def _frame(opcode: int, payload: dict) -> bytes:
@@ -79,6 +76,7 @@ class DiscordPresence:
         self._lock = threading.RLock()
         self._last = {}             # last sent activity, to dedupe no-op updates
         self._image_provider = None
+        self._image_fallback = None
         self._image_text = None
         self._stop = threading.Event()
         # Discord may not be running when the launcher starts (or may be
@@ -128,14 +126,14 @@ class DiscordPresence:
                      large_image=None, large_text=None,
                      small_image=None, small_text=None,
                      small_image_provider=None,
-                     buttons=SITE_BUTTONS) -> None:
+                     buttons=DEFAULT_BUTTONS) -> None:
         """Publish a Rich Presence activity. Any field may be omitted (empty
         fields are dropped, as Discord rejects clutter). Thread-safe; a no-op if
         the feature is off or Discord isn't reachable.
 
-        ``buttons`` defaults to the website link (see SITE_BUTTONS) so that
-        every activity - in the launcher, playing Minecraft - carries it without
-        each call site having to remember. Pass ``buttons=[]`` for a bare card.
+        Buttons default to the Cubeon website and Discord invite. Pass
+        ``buttons=[]`` for a bare card. When a small image provider is set,
+        ``small_image`` is the fallback until the provider has an image.
         """
         activity = {"status_display_type": _STATUS_DISPLAY_NAME}
         if details:
@@ -170,6 +168,7 @@ class DiscordPresence:
         }
         with self._lock:
             self._image_provider = small_image_provider
+            self._image_fallback = small_image
             self._image_text = small_text
             activity = self._with_avatar(activity)
             payload["args"]["activity"] = activity
@@ -186,6 +185,7 @@ class DiscordPresence:
         }
         with self._lock:
             self._image_provider = None
+            self._image_fallback = None
             self._image_text = None
             self._memoize_and_send("activity", None, payload)
 
@@ -210,7 +210,7 @@ class DiscordPresence:
         if not activity or self._image_provider is None:
             return activity
         try:
-            image = self._image_provider()
+            image = self._image_provider() or self._image_fallback
         except Exception:
             return activity
         result = dict(activity)

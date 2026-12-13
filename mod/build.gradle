@@ -53,7 +53,9 @@ if (bracket == null) {
 def obfuscated = bracket.mappings == 'yarn'
 apply plugin: (obfuscated ? 'fabric-loom' : 'net.fabricmc.fabric-loom')
 
-version = "${matrix.mod_version}+mc${bracket.key}"
+def v2Menus = providers.gradleProperty('clientV2Compat').isPresent()
+def clientVersion = v2Menus ? matrix.client_v2.version : matrix.mod_version
+version = "${clientVersion}+mc${bracket.key}"
 group = 'com.cubeon'
 
 base { archivesName = 'cubeon-client' }
@@ -150,6 +152,24 @@ if (versionSources.isDirectory()) {
     }
 }
 
+if (v2Menus) {
+    def port = file('../cubeon-client-v2/compat')
+    def nativeMenus = obfuscated ? 'yarn' : (bracket.key == '26.4' ? 'mojang-26.4' : 'mojang')
+    if (!new File(port, "${nativeMenus}/com/cubeon/client/v2/mixin/HomeMenuMixin.java").isFile()) {
+        throw new GradleException("Missing private v2 menu sources for ${bracket.key}")
+    }
+    sourceSets.main.java.srcDirs(new File(port, 'common'), new File(port, nativeMenus))
+    if (obfuscated) {
+        def iconFont = bracket.overlays.contains('tab-logo-yarn-modern') ? 'yarn-modern-font' : 'yarn-legacy-font'
+        def shortcutRender = bracket.key == '1.21.11' ? 'yarn-draw-icon' :
+                (bracket.key in ['1.20', '1.20.1', '1.20.2'] ? 'yarn-render-button' : 'yarn-render-widget')
+        sourceSets.main.java.srcDirs(new File(port, iconFont), new File(port, shortcutRender))
+    } else {
+        sourceSets.main.java.srcDirs(new File(port, 'mojang-actions'), new File(port, 'mojang-common'))
+    }
+    sourceSets.main.resources.srcDir new File(port, 'resources')
+}
+
 // The 26.x HUD brings a mixin of its own - a ClientPacketListener hook that feeds
 // pong responses into the HUD's latency probe so the HUD ping updates every second
 // instead of waiting for the next tab-list refresh. Its mixin config therefore
@@ -190,6 +210,7 @@ processResources {
             mixins_extra   : obfuscated ? '' :
                     ',\n    {\n      "config": "cubeon-client-hud.mixins.json",\n' +
                             '      "environment": "client"\n    }',
+            v2_menu_mixins : v2Menus ? ',\n    {"config": "cubeon-client-v2.ui.mixins.json", "environment": "client"}' : '',
             zoom_mixins    : zoom ? ',\n    {\n      "config": "cubeon-client.zoom.mixins.json",\n' +
                             '      "environment": "client"\n    }' : '',
             emotes_entrypoint : emotes ? ',\n      "com.emotesmod.client.EmotesClient"' : '',
@@ -218,6 +239,21 @@ processResources {
     def zoomLook = [zoom_look_mixin: obfuscated ? ',\n    "ZoomLookMixin"' : '']
     inputs.properties zoomLook
     filesMatching('cubeon-client.zoom.mixins.json') { expand zoomLook }
+    if (v2Menus) {
+        from('../cubeon-client-v2/src/main/resources') {
+            include 'assets/cubeon-client/font/material-symbols-rounded.json',
+                    'assets/cubeon-client/font/material-symbols-rounded.ttf',
+                    'licenses/material-symbols-apache-2.0.txt'
+            include 'assets/cubeon-client/textures/gui/fx/wilderness-bound.png*'
+            def icons = ['fps', 'keys', 'keystokes', 'armor-status', 'ping', 'cps', 'stopwatch', 'system-resources',
+                         'potion', 'coordinates', 'direction-', 'horses', 'playtime', 'combo-display', 'motion-blur',
+                         'brightness', 'hearts', 'playermodel', 'ui-scaling']
+            icons.each { include "assets/cubeon-client/textures/gui/icons/${it}.png*" }
+        }
+        def v2Widgets = [menu_java: 'JAVA_17', menu_accessors: obfuscated ? ', "PauseMenuAccessor"' : '']
+        inputs.properties v2Widgets
+        filesMatching('cubeon-client-v2.ui.mixins.json') { expand v2Widgets }
+    }
 }
 
 tasks.register('printBracket') {

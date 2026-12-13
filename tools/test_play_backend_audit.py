@@ -11,6 +11,7 @@ import _sandbox_home
 _sandbox_home.isolate()
 import _fuzz_common as fz
 import app_driver
+import flet as ft
 from cubeon import thread_safe_ui, version_art, versions, watchdog
 
 
@@ -74,6 +75,24 @@ with patch.object(version_art, 'key_art_src', side_effect=lambda base: lookups.a
     refresh_banner('1.20.1')
     assert lookups[-1] == '1.20.1'
     assert backdrop.src == 'bundled-art'
+
+tools = next(control for control in controls if control.data == 'play-instance-tools')
+folder, upload_cover, reset_cover, *_ = tools.content.controls
+assert all(isinstance(button, ft.IconButton) for button in tools.content.controls)
+assert (folder.data, upload_cover.data, reset_cover.data) == (
+    'play-open-folder', 'play-upload-cover', 'play-reset-cover')
+select('1.20.1', 'vanilla')
+assert not upload_cover.disabled and reset_cover.disabled
+with patch.object(stubs.app, 'run_file_picker') as picker:
+    upload_cover.on_click(None)
+    assert upload_cover.disabled and reset_cover.disabled
+    picker.call_args.kwargs['on_files']([])
+    assert not upload_cover.disabled and reset_cover.disabled
+with patch.dict(play_scope['cfg'], {'instance_covers': {'1.20.1': 'fixture-cover'}}):
+    select('1.20.1', 'vanilla')
+    assert not reset_cover.disabled
+    reset_cover.on_click(None)
+    assert play_scope['cfg']['instance_covers'] == {} and reset_cover.disabled
 
 
 class HeldThread:
@@ -210,8 +229,9 @@ with patch('main.threading.Thread', HeldThread), \
     with patch.object(stubs.core, 'dependents_of', return_value=[fabric]), \
             patch.object(stubs.core, 'private_profile_for_deletion', return_value=None):
         deleted = []
-        def erase(version):
+        def erase(version, *, allow_damaged):
             assert not thread_safe_ui.TREE_LOCK._is_owned(), 'recursive deletion held the UI lock'
+            assert allow_damaged
             deleted.append(version)
             installed[:] = [v for v in installed if v['id'] != version]
         with patch.object(stubs.core, 'delete_version', erase):

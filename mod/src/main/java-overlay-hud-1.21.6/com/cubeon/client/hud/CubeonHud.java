@@ -1,5 +1,8 @@
 package com.cubeon.client.hud;
 
+import com.cubeon.client.hud.screen.ClientUiDraw;
+import com.cubeon.client.ui.ClientUi;
+import com.cubeon.client.ui.MenuUi;
 import com.cubeon.client.hud.screen.MoveOverlayScreen;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.minecraft.client.MinecraftClient;
@@ -309,7 +312,7 @@ public final class CubeonHud {
 		String text = client.getCurrentFps() + " FPS";
 		int textWidth = client.textRenderer.getWidth(text);
 
-		context.fill(x, y, x + textWidth + 4, y + fpsHeight(client), FPS_BACKGROUND);
+		ClientUi.hudCard(extraCanvas(context, client), x, y, textWidth + 4, fpsHeight(client), FPS_BACKGROUND);
 		context.drawTextWithShadow(client.textRenderer, text, x + 2, y + 1, 0xFFFFFFFF);
 	}
 
@@ -332,7 +335,7 @@ public final class CubeonHud {
 		keyBox(context, client, x + MOUSE_BUTTON_WIDTH + GAP, thirdRowY, MOUSE_BUTTON_WIDTH, KEY_SIZE, "RMB",
 				preview || client.options.useKey.isPressed());
 
-		spaceBar(context, x, y + 3 * (KEY_SIZE + GAP), widgetWidth(), preview || client.options.jumpKey.isPressed());
+		spaceBar(context, client, x, y + 3 * (KEY_SIZE + GAP), widgetWidth(), preview || client.options.jumpKey.isPressed());
 	}
 
 	public static void renderArmor(DrawContext context, MinecraftClient client, int x, int y) {
@@ -395,16 +398,27 @@ public final class CubeonHud {
 			color = latency <= 60 ? COLOR_GOOD : latency <= 130 ? COLOR_OK : COLOR_BAD;
 		}
 
-		context.fill(x, y, x + pingWidth(client), y + client.textRenderer.fontHeight + 3, FPS_BACKGROUND);
+		ClientUi.hudCard(extraCanvas(context, client), x, y, pingWidth(client), client.textRenderer.fontHeight + 3, FPS_BACKGROUND);
 		context.drawTextWithShadow(client.textRenderer, text, x + 2, y + 1, color);
 	}
 
 	public static void renderCps(DrawContext context, MinecraftClient client, int x, int y) {
 		int lineHeight = client.textRenderer.fontHeight + 2;
 
-		context.fill(x, y, x + cpsWidth(client), y + cpsHeight(client), FPS_BACKGROUND);
+		ClientUi.hudCard(extraCanvas(context, client), x, y, cpsWidth(client), cpsHeight(client), FPS_BACKGROUND);
 		context.drawTextWithShadow(client.textRenderer, "LMB: " + LEFT_CLICKS.size() + " CPS", x + 2, y + 1, 0xFFFFFFFF);
 		context.drawTextWithShadow(client.textRenderer, "RMB: " + RIGHT_CLICKS.size() + " CPS", x + 2, y + lineHeight + 1, 0xFFFFFFFF);
+	}
+
+	private static void drawKeyCard(DrawContext context, MinecraftClient client, int x, int y, int width, int height, boolean down) {
+		ClientUi.Canvas canvas = extraCanvas(context, client);
+		ClientUi.hudCard(canvas, x, y, width, height, down ? BOX_BACKGROUND_DOWN : BOX_BACKGROUND);
+		int border = down ? BOX_BORDER_DOWN : BOX_BORDER;
+		if (ClientUi.V2_MENUS) {
+			MenuUi.panel(canvas, x, y, width, height, ClientUi.HUD_CARD_RADIUS, 0, border, 1.0f);
+		} else {
+			drawOutline(context, x, y, width, height, border);
+		}
 	}
 
 	public static void drawOutline(DrawContext context, int x, int y, int width, int height, int color) {
@@ -439,8 +453,7 @@ public final class CubeonHud {
 
 	private static void keyBox(DrawContext context, MinecraftClient client, int x, int y,
 			int width, int height, String label, boolean down) {
-		context.fill(x, y, x + width, y + height, down ? BOX_BACKGROUND_DOWN : BOX_BACKGROUND);
-		drawOutline(context, x, y, width, height, down ? BOX_BORDER_DOWN : BOX_BORDER);
+		drawKeyCard(context, client, x, y, width, height, down);
 
 		var textRenderer = client.textRenderer;
 		int textX = x + (width - textRenderer.getWidth(label)) / 2;
@@ -448,9 +461,8 @@ public final class CubeonHud {
 		context.drawTextWithShadow(textRenderer, label, textX, textY, down ? KEY_TEXT_DOWN : KEY_TEXT);
 	}
 
-	private static void spaceBar(DrawContext context, int x, int y, int width, boolean down) {
-		context.fill(x, y, x + width, y + SPACE_HEIGHT, down ? BOX_BACKGROUND_DOWN : BOX_BACKGROUND);
-		drawOutline(context, x, y, width, SPACE_HEIGHT, down ? BOX_BORDER_DOWN : BOX_BORDER);
+	private static void spaceBar(DrawContext context, MinecraftClient client, int x, int y, int width, boolean down) {
+		drawKeyCard(context, client, x, y, width, SPACE_HEIGHT, down);
 
 		// The little dash in the middle, like the usual keystrokes mods draw.
 		int dashX = x + width / 2 - 5;
@@ -511,9 +523,14 @@ public final class CubeonHud {
             if (ExtraHud.effects().get(i).icon() instanceof net.minecraft.client.texture.Sprite icon) { context.drawSpriteStretched(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, icon, x + 2, y + 1 + i * 12, 10, 10); }
         }
     }
-    private static com.cubeon.client.ui.ClientUi.Canvas extraCanvas(DrawContext context, MinecraftClient client) {
-        return new com.cubeon.client.ui.ClientUi.Canvas() {
+    private static ClientUi.Canvas extraCanvas(DrawContext context, MinecraftClient client) {
+        return new ClientUi.Canvas() {
             public void fill(int x0, int y0, int x1, int y1, int color) { context.fill(x0, y0, x1, y1, color); }
+            public boolean textures() { return true; }
+            public void image(String path, int x, int y, int w, int h, int u, int v,
+                              int regionW, int regionH, int textureW, int textureH, int color) {
+                ClientUiDraw.image(context, path, x, y, w, h, u, v, regionW, regionH, textureW, textureH, color);
+            }
             public void text(String value, int centerX, int y, int color) { context.drawTextWithShadow(client.textRenderer, value, centerX - client.textRenderer.getWidth(value) / 2, y, color); }
             public int width(String value) { return client.textRenderer.getWidth(value); }
             public String translate(String key) { return net.minecraft.text.Text.translatable(key).getString(); }

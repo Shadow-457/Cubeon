@@ -134,6 +134,39 @@ class GameFeatureSwitches(unittest.TestCase):
         cubeonfriends.remove_installed(str(self.profile), strict=True)
         self.assertEqual(list(self.profile.glob("*.jar")), [other])
 
+    def test_client_preparation_preserves_different_mods_with_client_filenames(self):
+        bundle = self.root / "bundled"
+        bundle.mkdir()
+        source = self.jar("cubeon-client-1.jar", "cubeon-client", directory=bundle)
+        collision = self.jar(source.name, "cubeon-client-helper")
+        namesake = self.jar("cubeon-friends-guide.jar", "guide")
+        client = self.jar("cubeon-friends-old.jar", "cubeon-friends")
+        original = {p: p.read_bytes() for p in (collision, namesake)}
+        with patch.object(cubeonfriends, "find_jar", return_value=str(source)):
+            for _ in range(2):
+                self.assertTrue(cubeonfriends.ensure_installed("1.20", "fabric", str(self.profile), automatic=True))
+        self.assertFalse(client.exists())
+        [installed] = set(self.profile.glob("*.jar")) - original.keys()
+        self.assertEqual(installed.read_bytes(), source.read_bytes())
+        for enabled in (False, True):
+            self.assertEqual(cubeonfriends.set_enabled(str(self.profile), "fabric", enabled), 1)
+            self.assertEqual(installed.exists(), enabled)
+            self.assertEqual({p: p.read_bytes() for p in original}, original)
+        cubeonfriends.remove_installed(str(self.profile), strict=True)
+        self.assertEqual(set(self.profile.glob("*.jar")), set(original))
+
+    def test_namesake_removal_and_disable_are_not_client_opt_outs(self):
+        with patch.object(paths, "MINECRAFT_DIR", str(self.root / "registered")):
+            storage.initialize()
+            version = "fabric-loader-0.20.1-26.3"
+            profile = Path(storage.game_dir(version, create=True)) / "mods"
+            disabled = self.jar("cubeon-client-other.jar.disabled", "other", directory=profile)
+            removed = self.jar("cubeon-friends-guide.jar", "guide", directory=profile)
+            storage.record_installed_file(str(removed))
+            removed.unlink()
+            self.assertTrue(cubeonfriends.ensure_installed("26.3", "fabric", str(profile), automatic=True))
+            self.assertTrue(disabled.exists())
+
     def play(self, cfg, *, skin_order=None, real_client=False, version="selected", mc_version="1.20"):
         with ExitStack() as stack:
             sync_skin = (lambda _cfg: skin_order.append("sync")) if skin_order is not None else None
@@ -282,7 +315,7 @@ class GameFeatureSwitches(unittest.TestCase):
 
     def test_renamed_client_restore_keeps_one_copy_and_manual_disable(self):
         profile = str(self.profile)
-        client = self.jar("my-client.jar", "cubeon-client")
+        client = self.jar("Cubeon-Client-mine.jar", "cubeon-client")
         cubeonfriends.set_enabled(profile, "fabric", False)
         self.assertFalse(client.exists())
         cubeonfriends.set_enabled(profile, "fabric", True)
