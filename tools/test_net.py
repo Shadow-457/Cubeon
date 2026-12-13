@@ -212,6 +212,38 @@ _resume()
 
 
 @with_monkeypatched_get
+def _short_stream():
+    dest = os.path.join(tmpdir(), "runtime.zip")
+    responses = [FakeResp([b"abc"]), FakeResp([b"def"], status=206)]
+    offsets = []
+
+    def get(url, **kwargs):
+        offsets.append(kwargs["headers"].get("Range"))
+        return responses.pop(0)
+
+    net.requests.get = get
+    previous = net.BACKOFF_BASE
+    try:
+        net.BACKOFF_BASE = 0
+        net.download_to(dest, "https://cdn/runtime", expected_size=6, attempts=2,
+                        expected_hash=("sha256", hashlib.sha256(b"abcdef").hexdigest()))
+    finally:
+        net.BACKOFF_BASE = previous
+    check(offsets == [None, "bytes=3-"], "short stream resumes even without Content-Length")
+    check(open(dest, "rb").read() == b"abcdef", "resumed stream verifies the complete hash")
+    net.requests.get = fake_get_factory([FakeResp([b"oversize"])])
+    try:
+        net.download_to(dest, "https://cdn/runtime", expected_size=6, attempts=1)
+        check(False, "oversized stream must raise")
+    except net.DownloadError:
+        check(not os.path.exists(dest + ".part") and open(dest, "rb").read() == b"abcdef",
+              "oversized stream leaves the verified file intact")
+
+
+_short_stream()
+
+
+@with_monkeypatched_get
 def _hash_mismatch():
     d = tmpdir()
     dest = os.path.join(d, "f")

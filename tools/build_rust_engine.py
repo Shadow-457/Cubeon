@@ -31,23 +31,23 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def package(binary_dir, exporter_dir, destination, *, build_profile=None):
+def package(binary_dir, exporter_dir, destination, *, build_profile=None, target_platform=None):
     if build_profile not in (None, "release", "fast"):
         raise ValueError("Unknown Rust build profile")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="rust-bundle-", dir=destination.parent) as temp:
         stage = Path(temp) / "runtime"
         stage.mkdir()
-        suffix = ".exe" if os.name == "nt" else ""
+        suffix = ".exe" if (target_platform or platform_tag()).startswith("windows") else ""
         for name in ("cubeon-rust", "cubeon-rust-prepare"):
             shutil.copy2(binary_dir / (name + suffix), stage)
         for name in ("research-lock.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"):
             shutil.copy2(SOURCE / name, stage)
         # Embedded fonts/icons and patched libraries retain their license texts.
-        license_roots = (SOURCE / "third_party", SOURCE / "crates/cubeon-theme")
+        license_roots = (SOURCE / "third_party", SOURCE / "crates/cubeon-theme", SOURCE / "LICENSES")
         for directory in license_roots:
             for file in directory.rglob("*"):
-                if file.is_file() and file.name.startswith(("LICENSE", "OFL-", "COPYING")):
+                if file.is_file() and (directory.name == "LICENSES" or file.name.startswith(("LICENSE", "OFL-", "COPYING"))):
                     target = stage / file.relative_to(SOURCE)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(file, target)
@@ -73,7 +73,7 @@ def package(binary_dir, exporter_dir, destination, *, build_profile=None):
         if not (stage / "exporters/manifest.json").is_file():
             raise ValueError("Compiled exporter manifest is missing")
         manifest = {"engine": "rust", "build": BUILD, "minecraft": VERSION,
-                    "upstream_commit": "33816de710f3c14632ee10be5915fca7240b9754",
+                    "upstream_commit": "e42f66f356a06d2217c9468870bc92a8418a9282",
                     "files": {p.relative_to(stage).as_posix(): sha256(p)
                               for p in sorted(stage.rglob("*")) if p.is_file()}}
         if build_profile is not None:
@@ -104,13 +104,14 @@ def main():
     parser.add_argument("--server-jar", required=True)
     parser.add_argument("--exporter-dir", type=Path)
     args = parser.parse_args()
-    env = {**os.environ, "CUBEON_RUST_VERSION": BUILD}
+    env = {**os.environ, "CUBEON_RUST_VERSION": BUILD,
+           "CUBEON_GAME_BUILD_ID": "e42f66f356a06d2217c9468870bc92a8418a9282"}
     if not args.skip_build:
         subprocess.run(["cargo", "build", "--locked", "--manifest-path", str(SOURCE / "Cargo.toml"),
-                        "--profile", args.profile, "--jobs", str(args.jobs), "-p", "cubeon-client",
+                        "--profile", args.profile, "--jobs", str(args.jobs), "-p", "cubeon-game",
                         "--bin", "cubeon-rust", "-p", "cubeon-prepare", "--bin", "cubeon-rust-prepare"],
                        env=env, check=True)
-    binaries = SOURCE / "target" / args.profile
+    binaries = Path(env.get("CARGO_TARGET_DIR", SOURCE / "target")) / args.profile
     exporters = args.exporter_dir
     if exporters is None:
         preparer = binaries / ("cubeon-rust-prepare.exe" if os.name == "nt" else "cubeon-rust-prepare")

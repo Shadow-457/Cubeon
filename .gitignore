@@ -96,3 +96,7 @@ discord-bot/
 !tools/prepare_store_gallery.py
 !tools/prepare_bench_site.py
 !tools/test_website_store.cjs
+
+# Native engine is maintained locally and published as verified Neon artifacts.
+# Corresponding LGPL source is distributed separately with each Rust release.
+/native/cubeon-rust/

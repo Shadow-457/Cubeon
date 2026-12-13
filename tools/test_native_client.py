@@ -60,6 +60,7 @@ fn main() {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiled", action="store_true")
+    parser.add_argument("--profile", choices=("debug", "fast", "release"), default="fast")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="native-client-check-") as temp:
         directory = Path(temp)
@@ -155,7 +156,7 @@ def main():
             appearance_path.write_text(json.dumps(appearance))
             credentials = directory / "bridge.json"
             credentials.write_text(json.dumps({"port": server.server_port, "token": token}))
-            dependencies = ROOT / "native/cubeon-rust/target/fast/deps"
+            dependencies = Path(BUILD_ENV.get("CARGO_TARGET_DIR", ROOT / "native/cubeon-rust/target")) / args.profile / "deps"
             renderer = max(dependencies.glob("libcubeon_client_render-*.rlib"), key=lambda p: p.stat().st_mtime)
             source = directory / "native.rs"
             source.write_text(COMPILED)

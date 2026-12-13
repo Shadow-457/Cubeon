@@ -1,10 +1,12 @@
 # Cubeon Rust beta integration
 
-Status updated 2026-11-21. The Linux runtime and original resource exporters
-are built and packaged. Native terrain rendering, save/reopen and persistent
-local identity are verified on Linux. Linux and Windows runtime packages are
-published as `rust-26.3-beta.2`; Windows gameplay and FPS benchmarking remain
-unverified.
+Status updated 2026-12-13. Cubeon Rust 26.3 beta 3 uses Horizon
+`e42f66f356a06d2217c9468870bc92a8418a9282`. Both optimized `fast` builds
+and the corresponding source are available through [Neon](rust-delivery.md).
+Linux checks covered prepared output version 5, terrain rendering, companion
+controls, texture packs, content mods and world save/reopen. The Windows
+executables passed launch API checks under Wine. Native Windows gameplay
+and comparative FPS measurements remain unverified.
 
 ## Product behavior
 
@@ -32,10 +34,15 @@ link, open details and select **Install** or a specific release under
 provides enable/disable and remove controls; changes apply on the next launch.
 New mods start enabled and updates preserve an existing disabled choice.
 
-This integration supports API 0.2 content mods for 26.3. Native-code mods and
-retired WebAssembly mods remain unavailable, with their compatibility reason.
+This integration supports API 0.2 content mods for 26.3. Native-code and
+WebAssembly mod installation remain unavailable through the launcher, with their compatibility reason.
 It does not upgrade the engine. Some content packages supply assets for a
 separate native mod; their project description explains that requirement.
+
+Resource packs can also be imported or downloaded for the Rust instance from the
+launcher. They are stored directly in its `resourcepacks/` folder as regular files
+or directories, since native pack discovery rejects symlinks by default. Enable
+and order packs in the game's resource-pack screen. Java shader packs remain gated.
 
 Native appearance reads Cubeon's CSL-compatible LocalSkin mirrors first, then
 public Cubeon skins/capes, with explicit slim models and transparent hidden capes.
@@ -57,11 +64,14 @@ native rendering, not measured FPS or a guarantee for any computer.
 
 ## Source and ownership
 
-`native/cubeon-rust/` contains the MIT Horizon source pinned to
-`33816de710f3c14632ee10be5915fca7240b9754`, its required local crate closure,
+The owner checkout keeps ignored, local-only `native/cubeon-rust/` source pinned to
+`e42f66f356a06d2217c9468870bc92a8418a9282` (2026-12-12, LGPL-3.0-or-later), its required local crate closure,
 patched third-party dependencies, research pins and original Java exporter
-sources. The original MIT notice and third-party notices are retained.
-Horizon's separate launcher and hosted applications are excluded.
+sources. The LGPL license, historical MIT notices and third-party notices are retained.
+Horizon's separate launcher and hosted applications are excluded. Corresponding
+source is distributed as a verified archive through the Neon runtime service;
+see [Rust delivery](rust-delivery.md). Removing source from the current Git tree
+does not rewrite old history.
 
 Cubeon builds `cubeon-rust` and `cubeon-rust-prepare` from this tree. Engine
 acquisition uses Cubeon's pinned bundles. Optional content-mod discovery reads
@@ -84,7 +94,8 @@ dependencies and licenses.
 | Prepared engine textures, sounds and world data | Generated locally on the player's machine |
 
 Runtime archives exclude Minecraft JARs, textures, sounds and generated data.
-The MIT engine license does not grant rights to publish Minecraft assets.
+The engine's LGPL license and retained third-party licenses do not grant rights
+to publish Minecraft assets.
 
 The adapter reuses Cubeon's official version installer and verifies the server
 JAR against its Mojang SHA-1 before downloading. It compares the installed
@@ -95,6 +106,10 @@ original from Mojang, verifies its SHA-1 and caches it separately under Rust's
 `inputs/`. The preparer receives that file through `--version-json`, while
 libraries and asset objects still come from the shared install. The shared
 Java version JSON stays current, and a verified pinned cache needs no download.
+Before export, the adapter also verifies the pinned manifest's applicable library
+JARs and repairs missing/corrupt bytes from `libraries.minecraft.net`. Installing
+the current Java metadata alone is insufficient when Mojang has changed its
+library list since the Rust pin. Existing valid libraries are reused.
 
 The Rust artifact CI uses `tools/fetch_rust_build_inputs.py` to seed its isolated
 version directory with the verified source-pinned manifest before installing
@@ -162,27 +177,26 @@ for the API, content fence, revocations and update contracts.
 compiled exporter classes, source fingerprints, research lock and licenses.
 It writes per-file SHA-256 metadata, a platform ZIP and an archive-size/digest
 release manifest under `build/rust-engine/`, recording `build_profile` in both
-runtime and release metadata. Shipped builds use Cargo's `release` profile
-(thin LTO, one codegen unit); `fast` is for iteration.
+runtime and build metadata. Manual CI uses Cargo's `release` profile
+(thin LTO, one codegen unit). The published beta 3 uses `fast`.
 
 Source checkouts use the verified local platform bundle. At install or normal
 Play, a rebuilt local bundle replaces an earlier bundle with the same beta
 identifier when its hashes differ. Play only refreshes verified local artifacts;
 it never downloads, and invalid local bundles preserve the installed runtime.
 Worlds and settings are untouched.
-Distributed builds use only Cubeon's pinned release assets, with no Horizon
-fallback. The current release destination is
-`Shadow-457/Cubeon`, tag `rust-26.3-beta.2`, published on 2026-11-09 from
-CI run `42564833017` at `7490365f`. This runtime uses the production `release`
-profile. Fresh profiles start Balanced, VSync off, 240 FPS and simulation
-distance 8; existing settings are preserved. The earlier `rust-26.3-beta.1`
-runtime used `fast`, VSync on, a 120 FPS cap and simulation distance 12.
-Source edits and local rebuilds do not update the installed public release.
+Fresh installs without a local platform bundle use the launcher's pinned
+[beta 3 manifest](https://cubeon-client.hamza-457-shahbaz.workers.dev/rust/26.3-beta.3/manifest.json).
+The Cubeon delivery Worker reads verified chunks from Neon. The launcher
+resumes short streams from the last byte written and checks the complete
+archive against its expected size and SHA-256 before installation.
+Existing world and video settings are preserved.
 
-`.github/workflows/rust-beta.yml` runs on relevant main pushes or manual dispatch, builds Linux/Windows
+`.github/workflows/rust-beta.yml` uses manual dispatch with a pinned Neon source
+URL and SHA-256. It restores the verified local-only source, builds Linux/Windows
 x64 artifacts and merges verified platform manifests. It does not publish.
-The published Linux/Windows artifacts passed CI and archive verification;
-Windows gameplay remains unverified.
+The published beta 3 archives were built locally. Both passed live download,
+installation and individual file verification in isolated launcher homes.
 
 ## Native Cubeon Client
 
@@ -198,15 +212,16 @@ Camera motion blur uses the current world image before the HUD. Enemy health
 shows a heart and rounded-up heart count beneath visible enemy names.
 
 In-game wardrobe and additional cosmetic rendering are excluded from this change.
-GUI verification of this revision is intentionally left to the user. A source push
-builds CI artifacts; it does not replace the separately published Rust runtime.
+The manual CI workflow produces artifacts only. Publishing the runtime is a
+separate step.
 The local source launcher can use a verified same-beta bundle built from this checkout.
 
 ## Verification and remaining work
 
-The checks below include earlier native releases and content-mod integration.
-This client revision has non-GUI checks only; its interactive controls and rendering
-remain for the user to verify.
+The December source update passed Linux offscreen rendering and control checks,
+compiled appearance/bridge checks, local bundle installation and actual resource
+regeneration. These automated checks cover the paths below; they do not certify
+every inherited gameplay feature.
 
 Completed checks:
 
@@ -223,12 +238,23 @@ Completed checks:
 - Offscreen native controls exercised the companion menus, saved auto sprint,
   HUD editor, zoom, freelook and emote wheel. Compiled worker checks verified
   local/public appearance, slim models, cape hiding, opt-out and authenticated
-  friends/message/emote bridge behavior. No new captures were taken.
+  friends/message/emote bridge behavior. The resource-pack screen was captured
+  and visually inspected with its translated button and selected fixture pack.
 - Native Flet captures verified the existing picker flow and Server
   unavailability/restoration. Cubeon's default mega smoke gate passed.
 - Horizon's live API and a verified Additional Lights 3.1.4 download passed
   the launcher adapter. The installed Linux beta.2 loaded its custom registries,
   rendered terrain and saved/reopened an isolated world with the content mod.
+- The updated optimized binary loaded Additional Lights and the owner's
+  Gravestone asset package in isolated worlds. Their registries/resources and
+  save/reopen checks passed. Gravestone is an assets package, not a verification
+  of the separate native-code mod. Launcher installs remain limited to the
+  supported API 0.2 content format.
+- The launcher downloaded both published bundles without local build folders.
+  Windows resumed at offsets 1,048,573 and 58,720,256. The downloaded Linux
+  preparer validated the installed resources. Both Linux binaries report
+  internal version `0.1.0` for this build. Use the verified runtime manifest
+  to identify beta 3. Local evidence is under `build/horizon-update/verification/`.
 
 These resolve the earlier dependency, UUID persistence and exporter-packaging
 prototype questions. Interactive gameplay coverage and Windows execution remain
@@ -238,7 +264,7 @@ worlds, graphics, resolution, distances, camera movement, VSync and frame limits
 
 ## Source references
 
-- [Pinned MIT license](https://github.com/horizon-rust/horizon/blob/33816de710f3c14632ee10be5915fca7240b9754/LICENSE).
-- [Preparation and launch interface](https://github.com/horizon-rust/horizon/blob/33816de710f3c14632ee10be5915fca7240b9754/docs/api/launch.md).
-- [Original account boundary](https://github.com/horizon-rust/horizon/blob/33816de710f3c14632ee10be5915fca7240b9754/docs/microsoft-account.md#the-owner-gate).
-- [Resource preparer dependencies](https://github.com/horizon-rust/horizon/blob/33816de710f3c14632ee10be5915fca7240b9754/crates/horizon-prepare/Cargo.toml).
+- [Pinned LGPL license](https://github.com/horizon-rust/horizon/blob/e42f66f356a06d2217c9468870bc92a8418a9282/LICENSE).
+- [Preparation and launch interface](https://github.com/horizon-rust/horizon/blob/e42f66f356a06d2217c9468870bc92a8418a9282/docs/api/launch.md).
+- [Original account boundary](https://github.com/horizon-rust/horizon/blob/e42f66f356a06d2217c9468870bc92a8418a9282/docs/microsoft-account.md#the-owner-gate).
+- [Resource preparer dependencies](https://github.com/horizon-rust/horizon/blob/e42f66f356a06d2217c9468870bc92a8418a9282/crates/horizon-prepare/Cargo.toml).

@@ -371,7 +371,8 @@ def _manifest(text):
     value = tomllib.loads(text)
     _id(value.get("id"))
     allowed = {"id", "name", "version", "description", "authors", "api", "side",
-               "capabilities", "namespaces", "experimental"}
+               "capabilities", "namespaces", "experimental", "license", "license_url",
+               "credits", "homepage", "issues"}
     if set(value) - allowed:
         raise ValueError("This package uses a newer or native mod format.")
     if (value.get("api") != "0.2" or _strings(value.get("capabilities", [])) != ["registries"]
@@ -383,6 +384,11 @@ def _manifest(text):
     _text(value["version"], 128)
     _text(value.get("description", ""), 10000)
     _strings(value.get("authors", []))
+    for key in ("license", "credits"):
+        _text(value.get(key, ""), 10000)
+    for key in ("license_url", "homepage", "issues"):
+        if value.get(key) is not None:
+            _text(value[key], 2048)
     if any(capability != "registries" for capability in _strings(value.get("experimental", []))):
         raise ValueError("This content mod declares unsupported experimental capabilities.")
     namespaces = value.get("namespaces", [])

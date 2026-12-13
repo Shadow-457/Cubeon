@@ -307,11 +307,13 @@ def stream_to_file(resp: requests.Response, dest_path: str, *,
 def download_to(dest_path: str, url: str, *, headers: dict | None = None,
                 timeout: int = 30, attempts: int = DEFAULT_ATTEMPTS,
                 expected_hash: tuple[str, str] | None = None,
+                expected_size: int | None = None,
                 progress_cb=None, deadline: float | None = None, url_validator=None,
                 cancel_check=None) -> int:
     """Download url -> dest_path with retry + Range resume, capped by the
     global download gate. Verifies expected_hash=(algo, hexdigest) when
-    given; a hash mismatch clears the partial file and raises (a resume
+    given. With a known size, retry a short stream even on clean EOF.
+    A hash mismatch clears the partial file and raises (a resume
     that landed on wrong bytes must never be kept).
 
     Returns the final file size. dest_path itself is only replaced on
@@ -377,9 +379,16 @@ def download_to(dest_path: str, url: str, *, headers: dict | None = None,
                         stream_args["deadline"] = deadline
                     if cancel_check is not None:
                         stream_args["cancel_check"] = cancel_check
-                    stream_to_file(resp, part_path, **stream_args)
+                    received = resume_from + stream_to_file(resp, part_path, **stream_args)
                 finally:
                     resp.close()
+                if expected_size is not None and received < expected_size:
+                    # Streamed responses without Content-Length can end early
+                    # without a transport error. Keep the prefix for Range.
+                    raise requests.ConnectionError(f"Received {received} of {expected_size} bytes")
+                if expected_size is not None and received > expected_size:
+                    os.unlink(part_path)
+                    raise DownloadError("The downloaded file exceeds the expected size.")
                 if expected_hash and hasher.hexdigest().lower() != expected_hash[1].lower():
                     try:
                         os.unlink(part_path)

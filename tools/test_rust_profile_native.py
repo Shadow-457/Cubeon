@@ -10,9 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("fast", "release"), default="fast")
+    parser.add_argument("--profile", choices=("debug", "fast", "release"), default="fast")
     args = parser.parse_args()
-    dependencies = ROOT / "native/cubeon-rust/target" / args.profile / "deps"
+    dependencies = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "native/cubeon-rust/target")) / args.profile / "deps"
     libraries = list(dependencies.glob("libcubeon_client_render-*.rlib"))
     library = max(libraries, key=lambda p: p.stat().st_mtime)
     with tempfile.TemporaryDirectory(prefix="cubeon-rust-profile-") as temp:
@@ -26,8 +26,11 @@ fn main() {
     assert!(!saved.contains("agentControl") && !saved.contains("discordPresence"));
     let atlas = cubeon_client_render::hud::HudAtlas::boot();
     assert_eq!(atlas.sprites["cubeon/logo"].w, 64);
-    let mut batch = cubeon_client_render::hud::HudBatch::new([640, 480]);
-    cubeon_client_render::ui::glass_panel(&mut batch, &atlas, [10.0, 20.0, 150.0, 20.0], true, true);
+    let mut batch = cubeon_client_render::hud::HudBatch::scratch([640, 480]);
+    cubeon_client_render::cubeon_ui::Canvas {
+        batch: &mut batch, atlas: &atlas,
+        palette: cubeon_client_render::cubeon_ui::Palette([0xff111111; 6]), fade: 1.0,
+    }.panel([10.0, 20.0, 150.0, 20.0], 0x88111111, 0x44ffffff);
     assert!(!batch.vertices.is_empty());
     assert!(batch.vertices.iter().all(|v| v.pos[0] >= 10.0 && v.pos[0] <= 160.0 && v.pos[1] >= 20.0 && v.pos[1] <= 40.0));
     assert!(batch.vertices.iter().any(|v| v.color >> 24 < 255));

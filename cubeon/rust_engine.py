@@ -1,6 +1,6 @@
 """Cubeon's offline Rust 26.3 engine, independent of upstream release/services.
 
-Runtime archives contain our MIT-derived executable/exporters, never Minecraft
+Runtime archives contain our LGPL-derived engine and original exporters, never Minecraft
 assets. Minecraft inputs are verified official/local files, prepared locally.
 """
 from __future__ import annotations
@@ -27,8 +27,8 @@ from . import atomicio, net, paths, storage
 
 VERSION = "26.3"
 INSTANCE_ID = "cubeon-rust-26.3"
-BUILD = "26.3-beta.2"
-RELEASE_BASE = f"https://github.com/Shadow-457/Cubeon/releases/download/rust-{BUILD}"
+BUILD = "26.3-beta.3"
+RELEASE_BASE = f"https://cubeon-client.hamza-457-shahbaz.workers.dev/rust/{BUILD}"
 _lock = threading.RLock()
 
 
@@ -244,9 +244,7 @@ def _download_url(url: str) -> bool:
         return False
     if not secure or parsed.username or parsed.password:
         return False
-    if parsed.hostname == "github.com":
-        return url.startswith(RELEASE_BASE + "/")
-    return parsed.hostname in ("release-assets.githubusercontent.com", "objects.githubusercontent.com")
+    return parsed.hostname == "cubeon-client.hamza-457-shahbaz.workers.dev" and url.startswith(RELEASE_BASE + "/")
 
 
 def _extract(archive: Path, stage: Path, *, cancel=None):
@@ -340,7 +338,7 @@ def _release_archive(tag, cancel, progress_cb):
         progress_cb(done / size)
 
     resuming = partial.is_file() and partial.stat().st_size > 0
-    options = dict(expected_hash=("sha256", digest), progress_cb=progress,
+    options = dict(expected_hash=("sha256", digest), expected_size=size, progress_cb=progress,
                    url_validator=_download_url, cancel_check=check_cancel)
     try:
         net.download_to(str(archive), url, **options)
@@ -431,6 +429,7 @@ def _run(command, *, cancel=None, status_cb=lambda _: None, progress_cb=lambda _
     tail = []
     diagnostic = None
     plain_output = None
+    last_message = None
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    stdin=subprocess.DEVNULL, env=child_environment(),
@@ -485,12 +484,16 @@ def _run(command, *, cancel=None, status_cb=lambda _: None, progress_cb=lambda _
                     continue
                 progress_cb(max(0, min(1, fraction)))
             if isinstance(data, dict) and data.get("message"):
-                status_cb(str(data["message"]))
+                last_message = str(data["message"])
+                status_cb(last_message)
         code = process.wait(timeout=10)
         if code not in allowed_exit_codes:
             logging.getLogger(__name__).warning("Rust preparer exited with code %s:\n%s", code, "\n".join(tail))
             result = f"0x{code & 0xffffffff:08X}" if os.name == "nt" and (code < 0 or code >= 0x80000000) else str(code)
-            detail = (diagnostic or plain_output or f"The preparer exited with code {result}.").strip()
+            fallback = f"The preparer exited with code {result}."
+            if last_message:
+                fallback += " Last step: " + last_message
+            detail = (diagnostic or plain_output or fallback).strip()
             raise RustEngineError("Rust preparation failed: " + detail.removeprefix("error: ")[:1200])
         return code
     finally:
@@ -580,6 +583,8 @@ def install(*, cfg=None, cancel=None, status_cb=lambda _: None,
             manifest = _preparation_manifest(runtime, version_dir / (VERSION + ".json"),
                                              cancel=cancel, status_cb=status_cb, progress_cb=progress_cb)
             info = _read(manifest)
+            _ensure_preparation_libraries(info, Path(storage.runtime_dir()), cancel=cancel,
+                                          status_cb=status_cb, progress_cb=progress_cb)
             server = (info.get("downloads") or {}).get("server") or {}
             server_jar = _owned(root() / "inputs" / "server-26.3.jar")
             server_jar.parent.mkdir(parents=True, exist_ok=True)
@@ -635,6 +640,41 @@ def install(*, cfg=None, cancel=None, status_cb=lambda _: None,
         game_dir(create=True)
         atomicio.write_json(str(_owned(root() / "instance.json")),
                             {"engine": "rust", "minecraft": VERSION, "build": BUILD})
+
+
+def _ensure_preparation_libraries(manifest, minecraft, *, cancel=None,
+                                  status_cb=lambda _: None, progress_cb=lambda _: None):
+    """Repair the pinned exporter's inputs, even when Java installed newer metadata."""
+    from minecraft_launcher_lib._helper import parse_rule_list
+    for library in manifest.get("libraries", []):
+        _check_cancel(cancel)
+        if library.get("rules") and not parse_rule_list(library["rules"], {}):
+            continue
+        artifact = (library.get("downloads") or {}).get("artifact")
+        if not artifact:
+            continue
+        name, digest, url = artifact.get("path"), artifact.get("sha1"), artifact.get("url")
+        relative = Path(name.replace("\\", "/")) if isinstance(name, str) else Path()
+        parsed = urlsplit(url) if isinstance(url, str) else None
+        if (not name or relative.is_absolute() or ".." in relative.parts or ":" in name
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{40}", digest)
+                or parsed is None or parsed.scheme != "https"
+                or parsed.hostname != "libraries.minecraft.net"
+                or parsed.netloc != "libraries.minecraft.net"):
+            raise RustEngineError("Invalid pinned Rust library metadata.")
+        target = minecraft / "libraries" / relative
+        if any(p.is_symlink() for p in (target, *target.parents)):
+            raise RustEngineError("Rust preparation libraries must not be symbolic links.")
+        if _matches_file(target, "sha1", digest):
+            continue
+        status_cb("Getting Rust preparation library · " + relative.name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        net.download_to(str(target), url, expected_hash=("sha1", digest),
+                        progress_cb=lambda done, total: progress_cb(done / (total or max(done, 1))),
+                        url_validator=lambda value: isinstance(value, str) and value.startswith("https://libraries.minecraft.net/"),
+                        cancel_check=lambda: _check_cancel(cancel))
+        if not _matches_file(target, "sha1", digest):
+            raise RustEngineError("Rust preparation library failed verification: " + relative.name)
 
 
 def launch_command(username: str, width: int, height: int) -> list[str]:

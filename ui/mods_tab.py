@@ -975,7 +975,8 @@ class ModsView:
         kind, mc, loader, version = target
         if rust_engine.is_instance(version):
             mods = core.list_mods(mc, "rust", version_id=version) if kind == 'mod' else None
-            return InstalledSnapshot(target, mods or [], mods, "rust")
+            items = mods if kind == "mod" else core.list_content(kind, mc, loader="rust", version_id=version)
+            return InstalledSnapshot(target, items or [], mods, "rust")
         mods = core.list_mods(mc, loader, version_id=version, include_artwork=True) if kind in ('mod', 'shader') else None
         items = mods if kind == 'mod' else core.list_content(kind, mc, loader=loader, version_id=version)
         # Describe once on the worker, never once per tile while painting.
@@ -1944,7 +1945,7 @@ class ModsView:
     def _can_install(self, content_type=None, *, verify=True):
         kind = content_type or self._ct()
         if self._is_rust():
-            return kind == "mod"
+            return kind in ("mod", "resourcepack")
         if kind == "resourcepack":
             # Texture packs work in plain Vanilla - always allowed.
             return True
@@ -1995,7 +1996,7 @@ class ModsView:
         allowed = self._can_install(verify=False)
         disabled = self.local_install_busy or self.picker_target is not None or not allowed
         tooltip = None if allowed else hover_hint(
-            'This Rust beta supports Horizon content mods.' if self._is_rust()
+            'This Rust beta supports Horizon content mods and resource packs.' if self._is_rust()
             else 'Select or create a modded instance on Play.')
         if (self.local_install_btn.disabled, self.local_install_btn.tooltip) != (disabled, tooltip):
             self.local_install_btn.disabled, self.local_install_btn.tooltip = disabled, tooltip
@@ -2134,7 +2135,7 @@ class ModsView:
             thread_safe_ui.refresh(self.provider_tabs)
         if self._is_rust():
             label = (f"Horizon · Rust {rust_engine.VERSION} · Content mods" if self._is_mod()
-                     else f"Rust {rust_engine.VERSION} · Horizon content mods are supported in this beta")
+                     else f"Rust {rust_engine.VERSION} · Resource packs")
         elif self._is_mod() and not self.search_scope["compatible"]:
             label = "All Minecraft versions · all loaders"
         else:
@@ -3004,7 +3005,7 @@ class ModsView:
             blocked = (not detail_mc or not detail_loader or not detail_version
                        or not v.get('url') or not v.get('filename')
                        or (content_type != "resourcepack" and detail_loader not in MOD_CAPABLE_LOADERS and not rust_target)
-                       or (rust_engine.is_instance(detail_version) and not rust_target)
+                       or (rust_engine.is_instance(detail_version) and content_type != "resourcepack" and not rust_target)
                        or v.get('compatible') is False)
             blocked_note = ('This release has no downloadable file.' if not v.get('url') or not v.get('filename') else
                             (v.get('compatibility_reason') or "This build doesn't match this instance's Minecraft version or loader.")

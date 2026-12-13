@@ -63,12 +63,6 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(names[:10],['wave','dance','bow','salute','shrug','point','clap','laugh','sit','celebrate'])
         self.assertEqual(names,list(DURATIONS))
         self.assertEqual(dict(zip(names,durations)),DURATIONS)
-        rust=(ROOT/'native/cubeon-rust/crates/cubeon-client/src/cubeon_emotes.rs').read_text()
-        rust_names=re.findall(r'"([a-z]+)"', re.search(r'pub const NAMES: \[&str; \d+\] = \[(.*?)\];',rust,re.S).group(1))
-        rust_values=re.search(r'pub const DURATIONS: \[f32; \d+\] = \[(.*?)\];',rust,re.S).group(1)
-        rust_durations=[float(item.strip()) for item in rust_values.split(',')]
-        self.assertEqual(rust_names,names)
-        self.assertEqual(dict(zip(rust_names,rust_durations)),DURATIONS)
         worker=(ROOT/'worker/cubeon-friends.js').read_text()
         values=re.search(r'EMOTE_DURATIONS = Object.freeze\(\{(.*?)\}\)',worker,re.S).group(1)
         self.assertEqual({name:float(value) for name,value in re.findall(r'(\w+): ([\d.]+)',values)},DURATIONS)
@@ -76,6 +70,17 @@ class RelayTests(unittest.TestCase):
         self.assertTrue(all(labels.get(f'cubeonclient.emote.{name}') for name in names))
         atlas=(ROOT/'mod/src/main/resources/assets/cubeon-client/textures/ui/icons.png').read_bytes()
         self.assertEqual(struct.unpack('>II',atlas[16:24]),(31*128,128))
+
+    @unittest.skipUnless((ROOT/'native/cubeon-rust/Cargo.toml').is_file(), 'Local Rust source required')
+    def test_catalogue_matches_native_client(self):
+        from cubeon.emotes import DURATIONS
+        import re
+        rust=(ROOT/'native/cubeon-rust/crates/cubeon-client/src/cubeon_emotes.rs').read_text()
+        rust_names=re.findall(r'"([a-z]+)"', re.search(r'pub const NAMES: \[&str; \d+\] = \[(.*?)\];',rust,re.S).group(1))
+        rust_values=re.search(r'pub const DURATIONS: \[f32; \d+\] = \[(.*?)\];',rust,re.S).group(1)
+        rust_durations=[float(item.strip()) for item in rust_values.split(',')]
+        self.assertEqual(rust_names,list(DURATIONS))
+        self.assertEqual(dict(zip(rust_names,rust_durations)),DURATIONS)
 
     def test_new_catalogue_relay_and_expiry(self):
         from cubeon.emotes import DURATIONS

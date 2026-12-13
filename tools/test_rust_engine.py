@@ -54,6 +54,8 @@ class RustEngineTests(unittest.TestCase):
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
+    @unittest.skipUnless((build_rust_engine.SOURCE / 'Cargo.toml').is_file(),
+                         'Owner Rust source is local; published archives are verified separately')
     def test_packaged_profiles_keep_hashes_notices_and_exclude_game_assets(self):
         binaries = self.home / "binaries"
         binaries.mkdir()
@@ -71,6 +73,9 @@ class RustEngineTests(unittest.TestCase):
                 build_rust_engine.package(binaries, exporters, destination, build_profile=profile)
                 metadata = json.loads((destination / "cubeon-runtime.json").read_text())
                 self.assertEqual(metadata["build_profile"], profile)
+                self.assertEqual(metadata["upstream_commit"], "e42f66f356a06d2217c9468870bc92a8418a9282")
+                self.assertTrue((destination / "LICENSES/MIT.txt").is_file())
+                self.assertIn("GNU LESSER GENERAL PUBLIC LICENSE", (destination / "LICENSE").read_text())
                 self.assertTrue(rust._runtime_valid(destination))
                 for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
                     self.assertEqual((destination / notice).read_bytes(),
@@ -159,6 +164,7 @@ class RustEngineTests(unittest.TestCase):
         def resumed(destination, url, **kwargs):
             self.assertEqual(partial.read_bytes(), payload[:100])
             self.assertEqual(kwargs["expected_hash"], ("sha256", digest))
+            self.assertEqual(kwargs["expected_size"], len(payload))
             self.assertTrue(kwargs["url_validator"](url))
             kwargs["cancel_check"]()
             partial.write_bytes(payload)
@@ -319,6 +325,10 @@ class RustEngineTests(unittest.TestCase):
         self.assertFalse(rust._official_url("https://piston-meta.mojang.com:444/file"))
         self.assertFalse(rust._download_url("https://github.com/horizon-rust/horizon/releases/download/v/test"))
         self.assertTrue(rust._download_url(rust.RELEASE_BASE + "/runtime.zip"))
+        self.assertFalse(rust._download_url('https://release-assets.githubusercontent.com/file'))
+        self.assertFalse(rust._download_url('https://github.com/Shadow-457/Cubeon/releases/download/rust-26.3-beta.2/runtime.zip'))
+        self.assertFalse(rust._download_url(rust.RELEASE_BASE.replace('beta.3', 'beta.99') + '/runtime.zip'))
+        self.assertFalse(rust._download_url(rust.RELEASE_BASE.replace('workers.dev', 'workers.dev.attacker.invalid') + '/runtime.zip'))
         with patch.dict(os.environ, {"HORIZON_SESSION": "secret", "LIBGL_ALWAYS_SOFTWARE": "1"}):
             env = rust.child_environment()
             self.assertNotIn("HORIZON_SESSION", env)
@@ -337,8 +347,39 @@ class RustEngineTests(unittest.TestCase):
                   "raise SystemExit(1)")
         with self.assertRaisesRegex(rust.RustEngineError, r"^Rust preparation failed: A required input is missing$"):
             rust._run([sys.executable, "-c", output])
+        message_only = "print(" + repr(json.dumps({"message": "Imported client 26.3"})) + "); raise SystemExit(9)"
+        with self.assertRaisesRegex(rust.RustEngineError, r"code 9\. Last step: Imported client 26.3"):
+            rust._run([sys.executable, "-c", message_only])
         with self.assertRaisesRegex(rust.RustEngineError, "timed out"):
             rust._run([sys.executable, "-c", "import time; time.sleep(10)"], timeout=0.15)
+
+    def test_pinned_libraries_repair_missing_corrupt_and_reuse_verified_bytes(self):
+        payload = b"pinned lwjgl fixture"
+        digest = hashlib.sha1(payload).hexdigest()
+        relative = "org/lwjgl/lwjgl/3.4.0/lwjgl-3.4.0.jar"
+        artifact = {"path": relative, "sha1": digest,
+                    "url": "https://libraries.minecraft.net/" + relative}
+        manifest = {"libraries": [{"name": "org.lwjgl:lwjgl:3.4.0", "downloads": {"artifact": artifact}}]}
+        runtime = self.home / "minecraft"
+        target = runtime / "libraries" / relative
+
+        def download(destination, url, **kwargs):
+            self.assertEqual(kwargs["expected_hash"], ("sha1", digest))
+            kwargs["cancel_check"]()
+            Path(destination).write_bytes(payload)
+
+        with patch.object(rust.net, "download_to", side_effect=download) as fetch:
+            rust._ensure_preparation_libraries(manifest, runtime)
+            self.assertEqual(target.read_bytes(), payload)
+            rust._ensure_preparation_libraries(manifest, runtime)
+            self.assertEqual(fetch.call_count, 1)
+            target.write_bytes(b"corrupt")
+            rust._ensure_preparation_libraries(manifest, runtime)
+            self.assertEqual(fetch.call_count, 2)
+            artifact["path"] = "../../escape.jar"
+            with self.assertRaisesRegex(rust.RustEngineError, "Invalid pinned"):
+                rust._ensure_preparation_libraries(manifest, runtime)
+            self.assertEqual(fetch.call_count, 2)
 
     def test_local_java_25_and_cached_server_skip_both_downloads(self):
         from cubeon import jre

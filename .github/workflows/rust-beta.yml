@@ -1,19 +1,14 @@
 name: Build Cubeon Rust beta artifacts
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'native/cubeon-rust/**'
-      - 'mod/src/main/java/com/cubeon/client/ui/HudIcon.java'
-      - 'mod/src/main/resources/assets/cubeon-client/lang/**'
-      - 'mod/src/main/resources/assets/cubeon-client/textures/ui/**'
-      - 'assets/icon_128.png'
-      - 'cubeon/rust_engine.py'
-      - 'tools/build_rust_engine.py'
-      - 'tools/fetch_rust_build_inputs.py'
-      - '.github/workflows/rust-beta.yml'
   workflow_dispatch:
+    inputs:
+      source_url:
+        description: Immutable source archive URL from the Neon Rust manifest
+        required: true
+      source_sha256:
+        description: SHA-256 from the published source artifact
+        required: true
 
 permissions:
   contents: read
@@ -35,9 +30,28 @@ jobs:
             platform: windows-x86_64
     runs-on: ${{ matrix.os }}
     env:
-      CUBEON_RUST_VERSION: 26.3-beta.2
+      CUBEON_RUST_VERSION: 26.3-beta.3
     steps:
       - uses: actions/checkout@v4
+      - name: Restore verified local-only Rust source
+        env:
+          RUST_SOURCE_URL: ${{ inputs.source_url }}
+          RUST_SOURCE_SHA256: ${{ inputs.source_sha256 }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, io, os, re, tarfile, urllib.request
+          from pathlib import Path
+          url, sha = os.environ['RUST_SOURCE_URL'], os.environ['RUST_SOURCE_SHA256']
+          assert re.fullmatch(r'https://cubeon-client\.hamza-457-shahbaz\.workers\.dev/rust/26\.3-beta\.\d+/source-[a-f0-9]{64}\.tar\.gz', url)
+          assert re.fullmatch(r'[a-f0-9]{64}', sha)
+          with urllib.request.urlopen(url, timeout=180) as response: data = response.read(128*1024*1024)
+          assert hashlib.sha256(data).hexdigest() == sha
+          Path('native').mkdir(exist_ok=True)
+          with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
+              assert all(p.name.startswith('cubeon-rust/') and p.isfile() for p in archive.getmembers())
+              archive.extractall('native', filter='data')
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -90,7 +104,7 @@ jobs:
           import hashlib, json, os
           from pathlib import Path
           root = Path('artifacts')
-          merged = {'engine': 'rust', 'build': '26.3-beta.2', 'minecraft': '26.3', 'build_profile': 'release', 'platforms': {}}
+          merged = {'engine': 'rust', 'build': '26.3-beta.3', 'minecraft': '26.3', 'build_profile': 'release', 'platforms': {}}
           for manifest in sorted(root.glob('*/manifest.json')):
               data = json.loads(manifest.read_text())
               assert all(data[key] == merged[key] for key in ('engine', 'build', 'minecraft', 'build_profile'))

@@ -205,7 +205,11 @@ def resolve_content_profile_dir(content_type: str, mc_version: str | None,
                                 loader: str | None,
                                 version_id: str | None = None) -> str:
     require_loader_and_version(mc_version, loader, "read content")
-    from . import storage
+    from . import rust_engine, storage
+    if rust_engine.is_instance(version_id):
+        if content_type != "resourcepack":
+            raise ValueError("Rust instances accept resource packs here, not Java shader packs.")
+        return child_directory(rust_engine.game_dir(), "resourcepacks")
     direct = storage.game_dir(version_id)
     if direct:
         return child_directory(direct, _cfg(content_type)["subdir"])
@@ -369,9 +373,8 @@ def link_into_profile(content_type: str, stored_path: str,
                       version_id: str | None = None) -> str:
     """Links a stored pack into an instance's profile; returns the linked path.
 
-    Links (symlink, then hardlink, then copy - global_mod_cache.link_into_place)
-    rather than copying: the profile stays cheap metadata and the store stays
-    the single place the bytes actually live."""
+    Java profiles reuse links into the shared store. Native packs use regular
+    files/folders because the engine's pack validator rejects symlinks."""
     if not inside(store_dir(content_type), stored_path):
         raise ValueError('The stored pack points outside its content store.')
     name = entry_name(os.path.basename(stored_path))
@@ -382,7 +385,8 @@ def link_into_profile(content_type: str, stored_path: str,
         with tempfile.TemporaryDirectory(prefix='.link-', dir=os.path.dirname(dest)) as work:
             staged = os.path.join(work, 'pack')
             from . import storage
-            if storage.enabled():
+            from . import rust_engine
+            if storage.enabled() or rust_engine.is_instance(version_id):
                 shutil.copytree(stored_path, staged)
             else:
                 try:
@@ -391,7 +395,15 @@ def link_into_profile(content_type: str, stored_path: str,
                     shutil.copytree(stored_path, staged)
             replace_directory(staged, dest)
         return dest
-    global_mod_cache.link_into_place(stored_path, dest)
+    from . import rust_engine
+    if rust_engine.is_instance(version_id):
+        # Native pack discovery rejects symlinks by default. Publish real bytes atomically.
+        with tempfile.TemporaryDirectory(prefix=".pack-", dir=os.path.dirname(dest)) as work:
+            staged = os.path.join(work, "pack.zip")
+            shutil.copyfile(stored_path, staged)
+            os.replace(staged, dest)
+    else:
+        global_mod_cache.link_into_place(stored_path, dest)
     return dest
 
 

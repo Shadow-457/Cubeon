@@ -10,6 +10,7 @@ import stat
 import sys
 import tempfile
 import threading
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -193,6 +194,53 @@ class RustModsTests(unittest.TestCase):
         self.assertIn("mod.demo:true", self.settings.read_text())
         self.assertTrue(mods.list_mods("26.3", "rust", INSTANCE)[0]["enabled"])
         self.assertEqual(mods.resolve_profile_dir("wrong", "fabric", INSTANCE), str(self.directory))
+
+    def test_current_horizon_content_metadata_survives_import(self):
+        raw = package(manifest='''id = "demo"
+name = "Demo"
+version = "1.0"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+license = "MIT"
+license_url = "https://example.org/LICENSE"
+credits = "Original artists"
+homepage = "https://example.org"
+issues = "https://example.org/issues"
+''')
+        self.local(raw)
+        with zipfile.ZipFile(self.directory / "demo.hmod") as archive:
+            manifest = tomllib.loads(archive.read("cubeon-mod.toml").decode())
+        self.assertEqual(manifest["license"], "MIT")
+        self.assertEqual(manifest["credits"], "Original artists")
+        self.assertEqual(manifest["homepage"], "https://example.org")
+
+    def test_resource_pack_is_published_to_native_folder_without_symlinks(self):
+        from cubeon import content
+        store = self.root / "packs"
+        store.mkdir()
+        source = store / "example.zip"
+        source.write_bytes(b"preserved pack bytes")
+        with patch.object(content, "store_dir", return_value=str(store)):
+            target = Path(content.link_into_profile("resourcepack", str(source), "26.3", "rust", INSTANCE))
+        self.assertEqual(target.parent, Path(rust_engine.game_dir()) / "resourcepacks")
+        self.assertFalse(target.is_symlink())
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+        folder = store / "folder-pack"
+        (folder / "assets/minecraft").mkdir(parents=True)
+        (folder / "pack.mcmeta").write_text('{"pack":{"pack_format":84,"description":"Fixture"}}')
+        texture = folder / "assets/minecraft/fixture.png"
+        texture.write_bytes(b"original texture bytes")
+        with patch.object(content, "store_dir", return_value=str(store)):
+            target = Path(content.link_into_profile("resourcepack", str(folder), "26.3", "rust", INSTANCE))
+            # Replacing an installed folder must preserve regular-file discovery too.
+            content.link_into_profile("resourcepack", str(folder), "26.3", "rust", INSTANCE)
+        self.assertFalse(target.is_symlink())
+        self.assertEqual((target / texture.relative_to(folder)).read_bytes(), texture.read_bytes())
+        installed = content.list_content("resourcepack", "26.3", loader="rust", version_id=INSTANCE)
+        self.assertEqual({item["filename"] for item in installed}, {"example.zip", "folder-pack"})
+        with self.assertRaises(ValueError):
+            content.resolve_content_profile_dir("shader", "26.3", "rust", INSTANCE)
 
     def test_download_reuses_original_bytes_and_pins_the_receipt(self):
         with patch.object(net, "download_to", side_effect=self.fake_download) as fetch:
@@ -408,7 +456,7 @@ class ZRustModsUITests(unittest.TestCase):
         self.assertEqual(self.view._installed_target(), ("mod", "26.3", "rust", INSTANCE))
         self.assertTrue(self.view._can_install())
         self.assertFalse(self.view._can_install("shader"))
-        self.assertFalse(self.view._can_install("resourcepack"))
+        self.assertTrue(self.view._can_install("resourcepack"))
         self.assertIn("Horizon", self.view.mod_search_field.hint_text)
         self.assertIn("Content mods", self.view.header_subtitle.value)
         self.assertFalse(self.view.check_repair_btn.visible)
