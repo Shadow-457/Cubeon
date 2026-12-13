@@ -5,10 +5,11 @@
   var SKIN=[Object.assign({},MT.resolve('entity/player/wide/steve'),{id:'skin',n:'Skin',cat:'Skin'})];
 
   /* ---------- state ---------- */
-  var E={p:null,catalog:MT,loading:false,docs:{},pending:{},open:[],cur:null,last:null,doc:null,faceModel:null,tool:'pencil',color:'#7AC24A',alpha:100,size:1,mx:false,my:false,zoom:16,grid:true,uv:true,cat:'',q:'',page:0,res:[],ri:0,lb:0};
+  var E={p:null,catalog:MT,loading:false,docs:{},pending:{},open:[],cur:null,last:null,doc:null,faceModel:null,tool:'pencil',color:'#7AC24A',alpha:100,size:1,depthAmount:1,depthMode:'raise',mx:false,my:false,zoom:16,grid:true,uv:true,cat:'',q:'',page:0,res:[],ri:0,lb:0};
   var BC={},hover=null,drag=null,activeToken=0,clipboard=null;
   var thumbnailStates=new WeakMap(), TEXTURES_PER_PAGE=24;
   var panning=null,lastTool=null,PALETTE_PAGE=16,frameClipboard=null,spaceHand=null;
+  var depthScale=1000;
   var TOOL_HELP={
     pencil:['Draw','Drag on the canvas to draw.','B'],
     eraser:['Erase','Drag to erase pixels.','E'],
@@ -20,14 +21,15 @@
     select:['Select','Drag to select pixels, then copy or clear.','M'],
     light:['Lighten','Drag to make pixels lighter.','U'],
     dark:['Darken','Drag to make pixels darker.','D'],
+    depth:['Depth','Drag to paint raised or recessed depth on this layer.','V'],
     glow:['Glow','Drag to add a bright center and a soft halo in the selected color.','J']
   };
   var toolKeys=new Map(),toolButtons=$$('#edTools button[data-t]');
   Object.keys(TOOL_HELP).forEach(function(tool){toolKeys.set(TOOL_HELP[tool][2].toLowerCase(),tool);});
-  var toolShortcuts=toolButtons.slice(0,8).map(function(button,index){
-    var tool=button.dataset.t,help=TOOL_HELP[tool],number=String(index+1),keys=number+' / '+help[2];
-    toolKeys.set(number,tool);
-    button.setAttribute('aria-keyshortcuts',number+' '+help[2]);
+  var toolShortcuts=toolButtons.map(function(button,index){
+    var tool=button.dataset.t,help=TOOL_HELP[tool],number=index<8?String(index+1):null,keys=number?number+' / '+help[2]:help[2];
+    if(number)toolKeys.set(number,tool);
+    button.setAttribute('aria-keyshortcuts',(number?number+' ':'')+help[2]);
     button.title=help[1]+' · '+keys;
     return [tool==='pick'?'Pick color':help[0],keys];
   });
@@ -53,7 +55,7 @@
   function layerId(){return 'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
   function makeLayer(name,data,id){var canvas=document.createElement('canvas');canvas.width=data.width;canvas.height=data.height;return {id:id||layerId(),name:name,visible:true,opacity:1,depth:0,mirrorDepth:false,depthMap:new Uint8Array(256),recessMap:new Uint8Array(256),data:data,canvas:canvas,dirty:true}}
   function supportsLayerDepth(d){
-    if(!d||E.p.type==='skin')return false;
+    if(!d||E.p.type==='skin'||d.e.animation&&!d.layout)return false;
     var size=d.layout||{w:d.w,h:d.h};
     return size.w>=16&&size.h>=16&&(d.e.cat==='block'||MT.reliefItem(d.e));
   }
@@ -69,8 +71,10 @@
       var pixels=codec.decode(item.pixels,project);
       if(pixels.width!==data.width||pixels.height!==data.height)throw new Error('This texture has layers with mismatched dimensions.');
       if(item.depthMap!==undefined&&(!Array.isArray(item.depthMap)||item.depthMap.length!==256||item.depthMap.some(function(value){return !Number.isInteger(value)||value<0||value>16}))||item.recessMap!==undefined&&(!Array.isArray(item.recessMap)||item.recessMap.length!==256||item.recessMap.some(function(value){return !Number.isInteger(value)||value<0||value>16})))throw new Error('This texture has invalid pixel depth settings.');
+      if(!MT.validDepthFrames(item.depthFrames,Math.floor(data.width*data.height/256)))throw new Error('This texture has invalid frame depths.');
       if(item.groupId!==undefined&&(typeof item.groupId!=='string'||!/^l[a-z0-9]{1,32}$/.test(item.groupId)))throw new Error('This texture has an invalid layer group.');
       var layer=makeLayer(item.name.slice(0,40),pixels,item.id);layer.visible=item.visible;layer.opacity=item.opacity;layer.depth=item.depth===undefined?0:item.depth;layer.mirrorDepth=!!item.mirrorDepth;if(item.depthMap)layer.depthMap.set(item.depthMap);if(item.recessMap)layer.recessMap.set(item.recessMap);
+      if(item.depthFrames)layer.depthFrames=item.depthFrames.map(map=>map&&new Float32Array(map));
       layer.groupId=item.groupId;
       return layer;
     });
@@ -97,12 +101,14 @@
     E.p.textureLayers[d.id]={activeLayerId:d.activeLayerId,layers:d.layers.map(function(layer){return {
       id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,mirrorDepth:!!layer.mirrorDepth,
       depthMap:Array.from(layer.depthMap),recessMap:Array.from(layer.recessMap),pixels:codec.encode(layer.data),
+      ...(layer.depthFrames&&{depthFrames:Array.from(layer.depthFrames,map=>map?Array.from(map,v=>Math.round(v*1000)/1000):null)}),
       ...(layer.groupId&&{groupId:layer.groupId})
     }})};
   }
   function refreshEntry(d){
     d.e=TA.effectiveEntry(d.source,d.animationOverride,d.w,d.h);
     try{d.layout=TA.layout(d.e)}catch(_){d.layout=null}
+    if(d.layout)d.frame=Math.max(0,Math.min(d.frame,d.layout.steps.length-1));
   }
   function viewRect(d){return d.frameView&&d.layout?TA.frameRect(d.layout,d.frame):{x:0,y:0,w:d.w,h:d.h}}
   function paintRect(d){
@@ -248,8 +254,53 @@
   function apply(x,y){
     var d=E.doc,t=drag.t,r=paintRect(d);if(x<r.x||y<r.y||x>=r.x+r.w||y>=r.y+r.h)return;
     if(t==='eraser')setPx(x,y,[0,0,0,0]);
+    else if(t==='depth')applyDepth(x,y);
     else if(t==='light'||t==='dark'){var layer=activeLayer(d),a=layer.data.data,i=(y*d.w+x)*4;if(a[i+3]){var k=t==='light'?1.14:.86;a[i]=Math.min(255,a[i]*k);a[i+1]=Math.min(255,a[i+1]*k);a[i+2]=Math.min(255,a[i+2]*k);layer.dirty=true}}
     else setPx(x,y,rgba());
+  }
+  function depthCell(d,x,y){
+    var f=d.layout||{w:d.w,h:d.h,columns:1};
+    // Inverse of reliefPixelRect's rounded boundaries, including odd HD sizes.
+    var column=Math.floor(x/f.w),row=Math.floor(y/f.h);
+    var gx=Math.ceil(((x%f.w)+.5)*16/f.w)-1,gy=Math.ceil(((y%f.h)+.5)*16/f.h)-1;
+    return {frame:row*f.columns+column,index:gy*16+gx};
+  }
+  function applyDepth(x,y){
+    var d=E.doc,layer=activeLayer(d),cell=depthCell(d,x,y);
+    if(drag.value&&!layer.data.data[(y*d.w+x)*4+3])return;
+    drag.hit=true;
+    var map=layer.depthFrames?.[cell.frame];
+    if(!map)map=MT.layerDepths(layer,cell.frame);
+    if(map[cell.index]===drag.value)return;
+    if(!drag.changed){pushUndo(d,true);drag.changed=true}
+    (layer.depthFrames??=[])[cell.frame]=map;
+    map[cell.index]=drag.value;
+  }
+  function depthOverlay(d,r,z){
+    var layer=activeLayer(d),f=d.layout||{w:d.w,h:d.h,count:1};
+    if(!layer.visible||!layer.opacity)return;
+    var first=d.frameView&&d.layout?d.layout.steps[d.frame].index:0;
+    var end=d.frameView?first+1:f.count;
+    var size={width:f.w,height:f.h};
+    octx.save();
+    for(var i=first;i<end;i++){
+      var frame=d.layout?TA.physicalRect(f,i):r;
+      var depths=MT.layerDepths(layer,i);
+      depths.forEach(function(value,index){
+        if(!value)return;
+        var cell=MT.reliefPixelRect(size,{x:index%16,y:index>>4,w:1,h:1});
+        var x=frame.x+cell.x,y=frame.y+cell.y;
+        var painted=false;
+        for(var j=y;j<y+cell.h&&!painted;j++)for(var k=x;k<x+cell.w;k++){
+          if(layer.data.data[(j*d.w+k)*4+3]){painted=true;break}
+        }
+        if(!painted)return;
+        octx.fillStyle=value>0?'#44f49a':'#ff8464';
+        octx.globalAlpha=.32+Math.abs(value)*.1;
+        octx.fillRect((x-r.x)*z,(y-r.y)*z,cell.w*z,cell.h*z);
+      });
+    }
+    octx.restore();
   }
   function stamp(x,y){
     if(drag.t==='glow'){drag.glow(x,y);return}
@@ -322,11 +373,11 @@
     setColor('#'+hex2(a[i])+hex2(a[i+1])+hex2(a[i+2]),true);
     setAlpha(Math.round(a[i+3]/255*100));
   }
-  function checkpoint(d){return {layers:d.layers.map(function(layer){return {id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,mirrorDepth:layer.mirrorDepth,depthMap:new Uint8Array(layer.depthMap),recessMap:new Uint8Array(layer.recessMap),data:clone(layer.data),groupId:layer.groupId}}),activeLayerId:d.activeLayerId,animation:TA.copy(d.animationOverride),frame:d.frame,frameView:d.frameView,selection:d.selection&&Object.assign({},d.selection),layerSelection:d.layerSelection&&new Set(d.layerSelection)}}
+  function checkpoint(d){return {layers:d.layers.map(function(layer){return {id:layer.id,name:layer.name,visible:layer.visible,opacity:layer.opacity,depth:layer.depth||0,mirrorDepth:layer.mirrorDepth,depthMap:new Uint8Array(layer.depthMap),recessMap:new Uint8Array(layer.recessMap),depthFrames:TA.copy(layer.depthFrames),data:clone(layer.data),groupId:layer.groupId}}),activeLayerId:d.activeLayerId,animation:TA.copy(d.animationOverride),frame:d.frame,frameView:d.frameView,selection:d.selection&&Object.assign({},d.selection),layerSelection:d.layerSelection&&new Set(d.layerSelection)}}
   function pushUndo(d,quiet){d.undo.push(checkpoint(d));var bytes=d.undo.reduce(function(sum,item){return sum+item.layers.reduce(function(total,layer){return total+layer.data.data.byteLength},0)},0);while(d.undo.length>1&&(d.undo.length>60||bytes>25165824)){var removed=d.undo.shift();bytes-=removed.layers.reduce(function(total,layer){return total+layer.data.data.byteLength},0)}d.redo.length=0;if(!quiet)sync()}
   function restoreCheckpoint(d,item){
     var keepZoom=!d.fitMode;
-    d.layers=item.layers.map(function(layer){var result=makeLayer(layer.name,layer.data,layer.id);result.visible=layer.visible;result.opacity=layer.opacity;result.depth=layer.depth||0;result.mirrorDepth=!!layer.mirrorDepth;result.depthMap.set(layer.depthMap||[]);result.recessMap.set(layer.recessMap||[]);result.groupId=layer.groupId;return result});
+    d.layers=item.layers.map(function(layer){var result=makeLayer(layer.name,layer.data,layer.id);result.visible=layer.visible;result.opacity=layer.opacity;result.depth=layer.depth||0;result.mirrorDepth=!!layer.mirrorDepth;result.depthMap.set(layer.depthMap||[]);result.recessMap.set(layer.recessMap||[]);result.depthFrames=layer.depthFrames;result.groupId=layer.groupId;return result});
     setActiveLayer(d,item.activeLayerId,item.layerSelection);d.animationOverride=TA.copy(item.animation);d.frame=item.frame;d.frameView=item.frameView;d.selection=item.selection;
     redraw();if(!keepZoom)setZoom(fitZoom(d),true);commit(d);
   }
@@ -367,8 +418,14 @@
       var result=TA.transformAnimation(d,kind),layerResults=d.layers.map(function(layer){return TA.transformAnimation(Object.assign({},d,{data:layer.data}),kind).data});
       pushUndo(d);
       if(supportsLayerDepth(d))d.layers.forEach(function(layer){
-        layer.depthMap=TA.transformDepthMap(layer.depthMap,kind);
-        layer.recessMap=TA.transformDepthMap(layer.recessMap,kind);
+        if(d.layout&&d.frameView){
+          var index=d.layout.steps[d.frame].index;
+          (layer.depthFrames??=[])[index]=TA.transformDepthMap(MT.layerDepths(layer,index),kind);
+        }else{
+          layer.depthMap=TA.transformDepthMap(layer.depthMap,kind);
+          layer.recessMap=TA.transformDepthMap(layer.recessMap,kind);
+          if(layer.depthFrames)layer.depthFrames=layer.depthFrames.map(map=>map&&TA.transformDepthMap(map,kind));
+        }
       });
       applyAnimationChange(d,result,layerResults);
     }catch(error){CB.toast(error.message)}
@@ -397,7 +454,20 @@
         }
         return TA.change(Object.assign({},d,{data:layer.data}),action,input).data;
       }):null;
-      pushUndo(d);applyAnimationChange(d,result,layerResults)
+      pushUndo(d);
+      if(result.data&&supportsLayerDepth(d))d.layers.forEach(function(layer){
+        var maps=layer.depthFrames,selected=d.layout?.steps[d.frame].index||0;
+        if(action==='paste'){
+          var saved=value.layers?.find(item=>item.id===layer.id);
+          var depths=saved?.depths||(!saved&&layer.id===d.activeLayerId&&value.depths);
+          if(depths||hasDepth(layer))(layer.depthFrames??=[])[d.layout.count]=depths?depths.slice():new Float32Array(256);
+        }else if(maps){
+          if(action==='toggle')layer.depthFrames=d.layout?[maps[selected]||null]:[maps[0],maps[0]?.slice()];
+          else if(action==='add')maps[d.layout.count]=maps[selected]?.slice()||null;
+          else if(result.sources)layer.depthFrames=result.sources.map(i=>maps[i]||null);
+        }
+      });
+      applyAnimationChange(d,result,layerResults)
     }
     catch(error){CB.toast(error.message);animationControls.refresh()}
   }
@@ -407,7 +477,9 @@
     if(action==='copy'||action==='cut') {
       if(action==='cut'&&d.layout.steps.length<=1){CB.toast('Keep at least one animation frame.');return}
       frameClipboard=TA.copyFrame(d);
-      frameClipboard.layers=d.layers.map(function(layer){return {id:layer.id,data:TA.copyFrame(Object.assign({},d,{data:layer.data})).data}});
+      var index=d.layout.steps[d.frame].index;
+      frameClipboard.depths=MT.layerDepths(activeLayer(d),index).slice();
+      frameClipboard.layers=d.layers.map(function(layer){return {id:layer.id,depths:MT.layerDepths(layer,index).slice(),data:TA.copyFrame(Object.assign({},d,{data:layer.data})).data}});
       CB.toast('Frame copied, including its duration. Paste to insert a new frame.');
       if(action==='cut')changeAnimation('remove');
     } else if(action==='paste') {
@@ -469,17 +541,27 @@
   function hud(c){
     var d=E.doc;if(!d)return;var r=viewRect(d),inb=c&&c[0]>=r.x&&c[1]>=r.y&&c[0]<r.x+r.w&&c[1]<r.y+r.h;
     var label=$('#edHud'),text=inb?'Pixel '+(c[0]-r.x)+', '+(c[1]-r.y):r.w+' × '+r.h+' pixels';
+    if(inb&&E.tool==='depth'&&supportsLayerDepth(d)){
+      var cell=depthCell(d,c[0],c[1]);
+      text+=' · '+Math.round(MT.layerDepths(activeLayer(d),cell.frame)[cell.index]*1000)/1000+' px';
+    }
     if(label.textContent!==text)label.textContent=text;
   }
   ec.addEventListener('pointerdown',function(e){
     if(!E.doc||e.button>0||E.hand)return;
     ec.focus({preventScroll:true});
     var d=E.doc,c=cellAt(e),t=e.altKey?'pick':E.tool;
-    if(t!=='pick'&&t!=='select'&&!canPaintPixels(d))return;
+    if(t!=='pick'&&t!=='select'&&!canPaintPixels(d)||t==='depth'&&!supportsLayerDepth(d))return;
     if(t==='glow'&&!E.alpha)return;
     try{ec.setPointerCapture(e.pointerId)}catch(_){}
     if(t==='pick'){pickAt(c);drag={t:'pick'};return}
     if(t==='select'){drag={t:t,s:c,l:c};selectArea(c,c);return}
+    if(t==='depth'){
+      if(!activeLayer(d).visible||!activeLayer(d).opacity){CB.toast('Show the active layer to paint depth.');return}
+      var amount=e.shiftKey||E.depthMode==='erase'?0:E.depthMode==='recess'?-E.depthAmount:E.depthAmount;
+      drag={t:t,l:c,value:Math.fround(amount)};
+      plot(c[0],c[1]);hud(c);ovl();return;
+    }
     pushUndo(d);drag={t:t,s:c,l:c};
     if(t==='glow'){
       var layer=activeLayer(d), previous=d.undo[d.undo.length-1];
@@ -501,14 +583,24 @@
       if(drag.t==='pick')pickAt(c);
       else if(drag.t==='select'){selectArea(drag.s,c)}
       else if(drag.t==='line'||drag.t==='rect'||drag.t==='ellipse'){var layer=activeLayer(d);layer.data.data.set(drag.snap);layer.dirty=true;if(drag.t==='line')line(drag.s,c);else if(drag.t==='ellipse')ellipse(drag.s,c,e.shiftKey);else rectShape(drag.s,c,e.shiftKey);redraw()}
-      else if(c[0]!==drag.l[0]||c[1]!==drag.l[1]){line(drag.l,c,true);drag.l=c;redraw()}
+      else if(c[0]!==drag.l[0]||c[1]!==drag.l[1]){line(drag.l,c,true);drag.l=c;if(drag.t!=='depth')redraw();else hud(c)}
     }
     ovl();
   });
-  function end(){if(!drag)return;var finished=drag,t=finished.t;drag=null;if(t==='pick'||t==='select')return;pushRecent();commit(E.doc)}
+  function end(){
+    if(!drag)return;
+    var finished=drag;drag=null;
+    if(finished.t==='pick'||finished.t==='select')return;
+    if(finished.t==='depth'){
+      if(!finished.hit){CB.toast('Paint depth over existing pixels on the active layer.');return}
+      if(!finished.changed)return;
+      E.doc.version++;
+    }else pushRecent();
+    commit(E.doc);
+  }
   ec.addEventListener('pointerup',function(e){end()});
   ec.addEventListener('pointercancel',function(e){end()});
-  ec.addEventListener('lostpointercapture',function(e){});
+  ec.addEventListener('lostpointercapture',end);
   ec.addEventListener('pointerleave',function(){hover=null;ovl();hud(null)});
   var area=$('#edArea');
   area.addEventListener('pointerdown',function(e){
@@ -534,6 +626,7 @@
   var UV=[['Head',0,0,32,16],['Body',16,16,24,16],['R leg',0,16,16,16],['R arm',40,16,16,16],['L leg',16,48,16,16],['L arm',32,48,16,16]],FR=[[8,8,8,8],[20,20,8,12],[44,20,4,12],[4,20,4,12],[20,52,4,12],[36,52,4,12]];
   function ovl(){
     var d=E.doc;octx.clearRect(0,0,eo.width,eo.height);if(!d)return;var z=E.zoom,r=viewRect(d);
+    if(E.tool==='depth'&&supportsLayerDepth(d))depthOverlay(d,r,z);
     if(d.selection){var s=d.selection;octx.lineWidth=2;octx.strokeStyle='#172610';octx.strokeRect((s.x-r.x)*z+1,(s.y-r.y)*z+1,s.w*z-2,s.h*z-2);octx.setLineDash([5,4]);octx.strokeStyle='#fff';octx.strokeRect((s.x-r.x)*z+1,(s.y-r.y)*z+1,s.w*z-2,s.h*z-2);octx.setLineDash([])}
     if(E.p.type==='skin'&&E.uv){
       octx.lineWidth=2;octx.strokeStyle='rgba(79,138,28,.95)';octx.fillStyle='rgba(20,30,10,.85)';octx.font='700 12px sans-serif';
@@ -902,7 +995,6 @@
     root.innerHTML=values.length?values.map(function(color){var hex='#'+hex2(color[0])+hex2(color[1])+hex2(color[2]),alpha=color[3]/255;return '<button class="texture-color" type="button" data-texture-color="'+hex+'" data-alpha="'+color[3]+'" aria-label="Use '+hex.toUpperCase()+' at '+Math.round(alpha*100)+'% opacity" title="'+hex.toUpperCase()+' · '+Math.round(alpha*100)+'%"><span style="background:rgba('+color.slice(0,3).join(',')+','+alpha+')"></span></button>'}).join(''):'<span class="mu" style="font-size:11px">No colors yet.</span>';
     var more=$('#texturePaletteMore');more.hidden=d.palette.length<=PALETTE_PAGE;more.textContent='More colors · '+(page+1)+' / '+Math.ceil(d.palette.length/PALETTE_PAGE);
   }
-  var depthScale=1000,depthStep=1/depthScale,depthInputs='[data-layer-depth],[data-layer-depth-value]';
   function layerSelection(d){
     return d?.layerSelection||(d?new Set([d.activeLayerId]):new Set());
   }
@@ -947,27 +1039,11 @@
         '<button class="layer-icon" type="button" data-layer-down="'+id+'" aria-label="Move '+esc(layer.name)+' down"'+(index===0?' disabled':'')+'>↓</button>'+
         '<button class="layer-icon" type="button" data-layer-delete="'+id+'" aria-label="Delete '+esc(layer.name)+'"'+(d.layers.length===1?' disabled':'')+'>×</button></div>'+
         '<input class="layer-name" data-layer-name="'+id+'" maxlength="40" aria-label="Layer name" value="'+esc(layer.name)+'">'+
-        '<label class="layer-opacity">Opacity <input type="range" min="0" max="100" value="'+Math.round(layer.opacity*100)+'" data-layer-opacity="'+id+'" aria-label="'+esc(layer.name)+' opacity"><output>'+Math.round(layer.opacity*100)+'%</output></label>'+
-        (supportsLayerDepth(d)?'<div class="layer-opacity layer-depth"><label for="layer-depth-'+id+'">3D depth</label>'+
-          '<input id="layer-depth-'+id+'" type="range" min="0" max="4" step="'+depthStep+'" value="'+(layer.depth||0)+'" data-layer-depth="'+id+'" aria-label="'+esc(layer.name)+' 3D depth">'+
-          '<label class="layer-depth-number"><input class="pack-input" type="number" inputmode="decimal" min="0" max="4" step="'+depthStep+'" value="'+(layer.depth||0)+'" data-layer-depth-value="'+id+'" aria-label="'+esc(layer.name)+' exact 3D depth in pixels"><span aria-hidden="true">px</span></label></div>'+
-          '<label class="layer-mirror"><input type="checkbox" data-layer-mirror="'+id+'"'+(layer.mirrorDepth?' checked':'')+' aria-label="'+esc(layer.name)+' mirror raised depth"> Mirror raised depth</label>':'')+'</div>';
+        '<label class="layer-opacity">Opacity <input type="range" min="0" max="100" value="'+Math.round(layer.opacity*100)+'" data-layer-opacity="'+id+'" aria-label="'+esc(layer.name)+' opacity"><output>'+Math.round(layer.opacity*100)+'%</output></label>'+'</div>';
     }).join('');
     $('#layerAdd').disabled=d.layers.length>=24;
     $('#layerDuplicate').disabled=d.layers.length>=24;
     $('#layerMerge').disabled=d.layers.filter(layer=>layer.visible).length<2;
-  }
-  function updateLayerDepth(d,target){
-    var id=target.dataset.layerDepth||target.dataset.layerDepthValue;
-    var layer=d.layers.find(function(item){return item.id===id});if(!layer)return false;
-    var current=layer.depth||0,value=target.valueAsNumber;
-    var next=Number.isFinite(value)?Math.max(0,Math.min(4,Math.round(value*depthScale)/depthScale)):current;
-    if(next!==current){
-      if(!target.dataset.undoCaptured){pushUndo(d,true);target.dataset.undoCaptured='true'}
-      layer.depth=next;
-    }
-    $$(depthInputs,target.closest('.layer-depth')).forEach(function(input){input.value=next});
-    return !!target.dataset.undoCaptured;
   }
   function finishLayerChange(d){redraw();commit(d)}
   function setActiveLayer(d,id,selection=null){d.activeLayerId=id;d.layerSelection=selection}
@@ -984,8 +1060,11 @@
     if(saved){saved.activeLayerId=id;CB.save()}
   }
 
+  function hasDepth(layer){
+    return layer.depth>0||layer.depthMap.some(Boolean)||layer.recessMap.some(Boolean)||layer.depthFrames?.some(map=>map?.some(Boolean));
+  }
   function keepsLayerIdentity(layer){
-    return !layer.visible||layer.depth>0||layer.depthMap.some(Boolean)||layer.recessMap.some(Boolean);
+    return !layer.visible||hasDepth(layer);
   }
   function pruneLayerGroups(d){
     var counts=new Map();
@@ -1042,7 +1121,7 @@
       if(d.layers.length>=24){CB.toast('A texture can have up to 24 layers.');return}
       pushUndo(d);var source=action==='duplicate'?layer:null;
       var created=makeLayer(source?source.name.slice(0,35)+' copy':'Layer '+(d.layers.length+1),source?clone(source.data):new ImageData(d.w,d.h));
-      if(source){created.visible=source.visible;created.opacity=source.opacity;created.depth=source.depth||0;created.mirrorDepth=!!source.mirrorDepth;created.depthMap.set(source.depthMap);created.recessMap.set(source.recessMap);}else if(supportsLayerDepth(d))created.depth=1;
+      if(source){created.visible=source.visible;created.opacity=source.opacity;created.depth=source.depth||0;created.mirrorDepth=!!source.mirrorDepth;created.depthMap.set(source.depthMap);created.recessMap.set(source.recessMap);created.depthFrames=TA.copy(source.depthFrames);}
       d.layers.splice(Math.max(0,index)+1,0,created);setActiveLayer(d,created.id);finishLayerChange(d);return;
     }
     if(action==='merge'){mergeLayers(d,d.layers.filter(layer=>layer.visible));return}
@@ -1078,6 +1157,14 @@
   }
 
   function sync(refreshLayers){
+    var d=E.doc,depthSupported=supportsLayerDepth(d);
+    if(d&&!depthSupported&&E.tool==='depth')E.tool='pencil';
+    var depthTool=$('#edTools [data-t="depth"]');if(depthTool)depthTool.hidden=!depthSupported;
+    $('#depthBrushOptions').hidden=!depthSupported||E.tool!=='depth';
+    $('#paintColors').hidden=E.tool==='depth';
+    $('#depthMirror').checked=!!d&&activeLayer(d).mirrorDepth;
+    $('#depthLayerName').textContent=d?activeLayer(d).name:'';
+    $('#depthBrushRange').value=E.depthAmount;$('#depthBrushAmount').value=E.depthAmount;syncDepthBrushControls();
     textureColors();
     if(refreshLayers!==false)renderLayers();
     $('#brushCustom').value=E.size;
@@ -1086,7 +1173,7 @@
     $$('.sg',$('#edSize')).forEach(function(b){b.setAttribute('aria-pressed',+b.dataset.v===E.size)});
     $('#edCat').value=E.cat.split('/')[0];
     $$('.tg[data-e]',ed).forEach(function(b){b.setAttribute('aria-checked',String(!!E[b.dataset.e]))});
-    var d=E.doc;renderTextureGuide(d);$('#edUndo').disabled=!d||!d.undo.length;$('#edRedo').disabled=!d||!d.redo.length;
+    renderTextureGuide(d);$('#edUndo').disabled=!d||!d.undo.length;$('#edRedo').disabled=!d||!d.redo.length;
     var visible=!!d&&E.cur!=='preview';$('#canvasBar').hidden=!visible;$('#canvasFooter').hidden=!visible;$('#edTools').hidden=!visible;
     $('#edEdit').inert=!visible;$('#edLayers').inert=!d;$('#pvAuto').disabled=$('#pvReset').disabled=!d;
     if(d){$('#canvasTextureName').textContent=d.e.n||d.id.split('/').pop();$('#canvasDocumentMeta').textContent=d.layout?(d.frameView?'Editing frame '+(d.frame+1)+' of '+d.layout.steps.length:'Full animation sheet'):'';}
@@ -1097,11 +1184,28 @@
     $('#edUndo').style.opacity=$('#edUndo').disabled?.4:1;$('#edRedo').style.opacity=$('#edRedo').disabled?.4:1;
     $('#edAlpha').value=E.alpha;
     renderEditorPanel();animationControls.refresh();
+    if(visible&&E.tool==='depth'){hud(hover);ovl()}
   }
   function chooseRasterTool(tool){
+    if(tool==='depth'&&!supportsLayerDepth(E.doc))return;
+    if(drag)end();
     releaseSpaceHand();E.hand=false;E.tool=tool;
-    if(tool!=='select'&&E.doc)E.doc.selection=null;
-    sync();ovl();
+    if(tool!=='select'&&tool!=='depth'&&E.doc)E.doc.selection=null;
+    if(tool==='depth'){
+      selectEditorPanel('edit');$('#brushOptions').open=true;
+      $('#edEdit').scrollTop=0;
+    }
+    sync();hud(hover);ovl();
+  }
+  function setDepthBrushAmount(value,source){
+    if(!Number.isFinite(value))value=E.depthAmount;
+    E.depthAmount=Math.max(0,Math.min(4,Math.round(value*depthScale)/depthScale));
+    $('#depthBrushRange').value=E.depthAmount;
+    if(source!=='number')$('#depthBrushAmount').value=E.depthAmount;
+  }
+  function syncDepthBrushControls(){
+    $$('#depthBrushModes [data-depth-mode]').forEach(function(button){button.setAttribute('aria-pressed',String(button.dataset.depthMode===E.depthMode))});
+    var disabled=E.depthMode==='erase';$('#depthBrushRange').disabled=disabled;$('#depthBrushAmount').disabled=disabled;
   }
   ed.addEventListener('click',function(e){
     var t=e.target,b;
@@ -1140,6 +1244,7 @@
       return;
     }
     if(t.closest('#edC')&&!t.closest('#canvasBar')&&(ed.classList.contains('l-open')||ed.classList.contains('r-open')))setSidebar(null);
+    if(b=t.closest('#depthBrushModes [data-depth-mode]')){E.depthMode=b.dataset.depthMode;syncDepthBrushControls();return}
     if(b=t.closest('#edTools .tb')){chooseRasterTool(b.dataset.t);return}
     if(t.closest('#canvasPan')){E.hand=!E.hand;sync();ovl();return}
     if(t.closest('#canvasGrid')){var grid=canvasGridSetting();E[grid]=!E[grid];updateCanvasGrid();return}
@@ -1162,8 +1267,10 @@
     if(t.closest('#edRedo')){redo();return}
   });
   ed.addEventListener('input',function(e){
-    var target=e.target,d=E.doc;if(!d)return;
-    if(target.matches('[data-layer-depth]')){updateLayerDepth(d,target);return}
+    var target=e.target,d=E.doc;
+    if(target.id==='depthBrushRange'){setDepthBrushAmount(target.valueAsNumber);return}
+    if(target.id==='depthBrushAmount'){setDepthBrushAmount(target.valueAsNumber,'number');return}
+    if(!d)return;
     if(!target.matches('[data-layer-opacity]'))return;
     var layer=d.layers.find(function(item){return item.id===target.dataset.layerOpacity});if(!layer)return;
     if(!target.dataset.undoCaptured){pushUndo(d,true);target.dataset.undoCaptured='true'}
@@ -1172,23 +1279,21 @@
     redraw();
   });
   ed.addEventListener('change',function(e){
-    var target=e.target,d=E.doc;if(!d)return;
+    var target=e.target,d=E.doc;
+    if(target.id==='depthBrushRange'||target.id==='depthBrushAmount'){setDepthBrushAmount(target.valueAsNumber);return}
+    if(!d)return;
     if(target.matches('[data-layer-name]')){
       var layer=d.layers.find(function(item){return item.id===target.dataset.layerName}),name=target.value.trim().slice(0,40);
       if(layer&&name&&layer.name!==name){pushUndo(d,true);layer.name=name;commit(d)}
       else if(layer)target.value=layer.name;
-    }else if(target.matches(depthInputs)){
-      if(updateLayerDepth(d,target)){delete target.dataset.undoCaptured;commit(d,false)}
     }else if(target.matches('[data-layer-opacity]')){
       delete target.dataset.undoCaptured;commit(d);
-    }else if(target.matches('[data-layer-mirror]')){
-      var mirrorLayer=d.layers.find(function(item){return item.id===target.dataset.layerMirror});if(!mirrorLayer)return;
+    }else if(target.id==='depthMirror'){
+      var mirrorLayer=activeLayer(d);
       pushUndo(d,true);mirrorLayer.mirrorDepth=!!target.checked;redraw();commit(d);
     }
   });
-  $('#textureLayers').addEventListener('keydown',function(e){
-    if(e.key==='Enter'&&e.target.matches('[data-layer-depth-value]')){e.preventDefault();e.target.blur()}
-  });
+  $('#depthBrushAmount').addEventListener('keydown',function(e){if(e.key==='Enter')this.blur()});
   $('#edCat').innerHTML=MT.options();
   $('#edCat').addEventListener('change',function(){E.cat=this.value;E.page=0;renderLeft();persist()});
   $('#edZoom').addEventListener('input',function(){setZoom(+this.value,false)});
@@ -1353,10 +1458,10 @@
     if(drag)end();picker.close(false);releaseSpaceHand();endPan();
     var version=d.version,project=E.p,frame=d.layout?TA.frameRect(d.layout,d.frame):null;
     try{
-      var shared=d.layout?d.layout.steps.filter(function(step){return step.index===d.layout.steps[Math.min(d.frame,d.layout.steps.length-1)].index;}).length:1;
+      var shared=d.layout?d.layout.steps.filter(function(step){return step.index===d.layout.steps[d.frame].index;}).length:1;
       var sizeLock='';
       if(d.layers.length>1)sizeLock='All layers share the current texture size.';
-      else if(d.layers.some(function(layer){return layer.depth||layer.depthMap.some(Boolean)||layer.recessMap.some(Boolean);}))sizeLock='Keep the current size to preserve the 3D depth.';
+      else if(d.layers.some(hasDepth))sizeLock='Keep the current size to preserve the 3D depth.';
       var result=await ImageImporter.open({name:d.e.n||d.id,path:d.e.src,w:d.w,h:d.h,skin:E.p.type==='skin',animated:!!d.layout,frame:frame,frameNumber:d.frame,shared:shared,tintColor:MT.tintColor(d.e),viewTint:d.viewTint,sizeLock:sizeLock},file);
       if(!result)return;
       if(token!==activeToken||E.doc!==d||E.p!==project||d.version!==version){CB.toast('The open texture changed. Import the image again into the current texture.');return;}

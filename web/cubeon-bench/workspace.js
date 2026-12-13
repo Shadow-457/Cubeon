@@ -61,6 +61,7 @@
       if(!stack||typeof stack!=='object'||!Array.isArray(stack.layers)||!stack.layers.length||stack.layers.length>24)throw new Error('The backup contains an invalid layer stack.');
       stack.layers.forEach(function(layer){
         if(!layer||typeof layer.id!=='string'||(!/^l[a-z0-9]{1,32}$/.test(layer.id)&&layer.id!=='base')||ids.has(layer.id)||typeof layer.name!=='string'||!layer.name.trim()||layer.name.length>40||typeof layer.visible!=='boolean'||!Number.isFinite(layer.opacity)||layer.opacity<0||layer.opacity>1||layer.depth!==undefined&&(!Number.isFinite(layer.depth)||layer.depth<0||layer.depth>4)||layer.depthMap!==undefined&&(!Array.isArray(layer.depthMap)||layer.depthMap.length!==256||layer.depthMap.some(function(value){return !Number.isInteger(value)||value<0||value>16}))||layer.recessMap!==undefined&&(!Array.isArray(layer.recessMap)||layer.recessMap.length!==256||layer.recessMap.some(function(value){return !Number.isInteger(value)||value<0||value>16})))throw new Error('The backup contains invalid layer settings.');
+        if(!window.MinecraftTextures.validDepthFrames(layer.depthFrames,Math.floor(composite.width*composite.height/256)))throw new Error('The backup contains invalid frame depths.');
         ids.add(layer.id);
         var image=TextureCodec.decode(layer.pixels,p);
         if(image.width!==composite.width||image.height!==composite.height)throw new Error('The backup contains layers with mismatched dimensions.');

@@ -82,6 +82,10 @@ def seed_saved_map(page, project_id, texture_id, map_name, index, value=1, layer
       }
       const layer=stack.layers[args.layerIndex];
       if(!layer)throw new Error('Saved texture layer not found.');
+      if(args.mapName==='depthMap'){
+        // Simulate the pre-brush uniform raised layer and its quarter-pixel cut.
+        delete layer.depthFrames;layer.depth=1;
+      }
       layer[args.mapName]=layer[args.mapName]||new Array(256).fill(0);
       layer[args.mapName][args.index]=args.value;
       CB.save();
@@ -92,6 +96,8 @@ def seed_saved_map(page, project_id, texture_id, map_name, index, value=1, layer
 
 
 def choose_color(page, value):
+    if page.locator('[data-t="depth"]').get_attribute("aria-pressed") == "true":
+        choose_tool(page, "pencil")
     if page.locator('#editTab').get_attribute('aria-selected') != 'true':
         page.locator('#editTab').click()
     page.locator('#edCol').click()
@@ -104,6 +110,18 @@ def choose_tool(page, name):
     if not button.is_visible():
         page.locator('#morePaintTools summary').click()
     button.click()
+
+
+def paint_depth(page, point, amount=1, mode='raise', end=None):
+    before = pixel(page, *point)
+    choose_tool(page, 'depth')
+    page.locator(f'[data-depth-mode="{mode}"]').click()
+    if mode != 'erase':
+        page.locator('#depthBrushAmount').fill(str(amount))
+        page.locator('#depthBrushAmount').press('Enter')
+        assert float(page.locator('#depthBrushRange').input_value()) == amount
+    draw(page, point, end)
+    assert pixel(page, *point) == before
 
 
 def run(browser, url, artifacts):
@@ -219,7 +237,7 @@ def run(browser, url, artifacts):
     assert page.locator('#ec').bounding_box()['width'] >= 400
     assert page.locator('#editTab').get_attribute('aria-selected') == 'true'
     assert page.locator('#animationTab').is_visible() and page.locator('#animCreate').is_hidden()
-    assert page.locator('#edTools .tb:visible').count() == 9
+    assert page.locator('#edTools .tb:visible').count() == 10
     assert page.locator('#edTools [data-t="depthDown"]').count() == 0
     assert page.locator('#brushCustom').is_hidden()
     assert page.locator('#canvasPan').is_visible() and page.locator('#canvasGrid').is_visible()
@@ -373,6 +391,7 @@ def run(browser, url, artifacts):
     choose_color(page, '#11AAEE')
     choose_tool(page, 'pencil')
     draw(page, [0, 0])
+    paint_depth(page, [0, 0])
     composite_pixel = pixel(page)
     assert composite_pixel == [17, 170, 238, 255]
     page.locator('[data-layer-opacity]').first.evaluate('''el=>{
@@ -413,11 +432,12 @@ def run(browser, url, artifacts):
     texture(page, 'block/grass_block_top')
     page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
-    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    assert page.locator('[data-layer-depth]').count() == 0
     choose_color(page, '#F04488')
     page.locator('#edSize [data-v="1"]').click()
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
+    paint_depth(page, [1, 1])
     grass_pixel = pixel(page, 1, 1)
     assert grass_pixel == [240, 68, 136, 255], grass_pixel
     page.locator('#previewTab').click()
@@ -452,11 +472,12 @@ def run(browser, url, artifacts):
     page.wait_for_function('document.querySelector("#edPath").textContent==="textures/block/grass_block_side.png"')
     page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
-    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    assert page.locator('[data-layer-depth]').count() == 0
     choose_color(page, '#F04488')
     page.locator('#edSize [data-v="1"]').click()
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
+    paint_depth(page, [1, 1])
     page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-texture]")')
     side_preview_faces = page.locator('.pv-face[data-relief-pixel]').evaluate_all(
@@ -506,10 +527,11 @@ def run(browser, url, artifacts):
     texture(page, 'block/cactus_side')
     page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
-    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    assert page.locator('[data-layer-depth]').count() == 0
     choose_color(page, '#F04488')
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
+    paint_depth(page, [1, 1])
     page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
     cactus_export = page.evaluate('''async id=>{
@@ -545,10 +567,11 @@ def run(browser, url, artifacts):
     assert page.locator('#edTools [data-t="depthDown"]').count() == 0
     page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
-    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    assert page.locator('[data-layer-depth]').count() == 0
     choose_color(page, '#F04488')
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
+    paint_depth(page, [1, 1])
     page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#edPv .pv-face[data-relief-pixel]")')
     pearl_export = page.evaluate('''async id=>{
@@ -729,17 +752,18 @@ def run(browser, url, artifacts):
     assert pixel(page) == [204, 34, 119, 255]
     texture(page, 'item/wooden_hoe')
     assert page.locator('#ec').evaluate('cv=>cv.width') == 16
-    assert page.locator('[data-layer-depth]').count() > 0
+    assert page.locator('[data-t="depth"]').is_visible()
     choose_color(page, '#33EE77')
     choose_tool(page, 'pencil')
     draw(page, [0, 0])
     assert pixel(page) == [51, 238, 119, 255]
     page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
-    assert page.locator('[data-layer-depth]').first.input_value() == '1'
+    assert page.locator('[data-layer-depth]').count() == 0
     choose_color(page, '#F04488')
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
+    paint_depth(page, [1, 1])
     page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#pvW .pv-face-front[data-relief-pixel]")')
     assert page.locator('#pvW .pv-face-back[data-relief-pixel]').count() > 0
@@ -771,13 +795,14 @@ def run(browser, url, artifacts):
     }''')
     assert editor_radii == ['0px'] * 4, editor_radii
     texture(page, 'block/oak_door_bottom')
-    assert page.locator('[data-layer-depth]').count() > 0
+    assert page.locator('[data-t="depth"]').is_visible()
     assert page.evaluate('id=>!MinecraftTextures.reliefModel(MinecraftTextures.resolve(id))', 'block/oak_door_bottom')
     page.locator('#layersTab').click()
     page.locator('#layerAdd').click()
     choose_color(page, '#F04488')
     choose_tool(page, 'pencil')
     draw(page, [1, 1])
+    paint_depth(page, [1, 1])
     page.locator('#previewTab').click()
     page.wait_for_function('document.querySelector("#pvW .pv-face[data-relief-pixel]")')
     print('PASS: static item depth exports on both sides; special block textures show depth in the 3D preview', flush=True)
@@ -1085,20 +1110,21 @@ def run_animation_frames(browser, url, artifacts):
     page.locator('#animToggle').click()
     assert page.locator('#animCreate').is_visible()
     page.locator('#layersTab').click()
-    depth_value = page.locator('[data-layer-depth-value]').first
-    depth_value.fill('1')
-    depth_value.press('Tab')
-    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 1
+    assert page.locator('#layersTab').inner_text() == 'Layers'
+    paint_depth(page, [0, 0], 1.375)
+    def depths():
+        return page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depthFrames', project_id)
+    assert depths()[0][0] == 1.375
     page.locator('#animationTab').click()
     page.locator('#animCreate').click()
     assert page.locator('#animBody').is_visible()
     assert page.evaluate('id=>CB.find(id).animations["block/stone"].frames.length', project_id) == 2
-    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 1
+    assert depths()[0][0] == 1.375
     page.locator('#edUndo').click()
     assert not page.evaluate('id=>!!CB.find(id).animations["block/stone"]?.frames', project_id)
-    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 1
+    assert depths()[0][0] == 1.375
     page.locator('#edUndo').click()
-    assert page.evaluate('id=>CB.find(id).textureLayers["block/stone"].layers[0].depth', project_id) == 0
+    assert depths() is None
     page.locator('#edUndo').click()
     assert page.locator('#animFrames [data-frame="2"] small').inner_text() == '0.35 s'
     print('PASS: animation preserves layer depth and undo restores both states', flush=True)
@@ -1351,7 +1377,86 @@ def run_layered_animation(browser, url, artifacts):
      assert im.getpixel((3,19))==(238,51,68,255)
     page.reload();page.wait_for_function('window.Ed&&window.CB')
     page.evaluate('async()=>{await CB.ready;await Ed.open(CB.find("layer-animation-test"))}')
-    page.locator('#layersTab').click();assert page.locator('[data-layer-depth-value]').count()==2
+    page.locator('#layersTab').click();assert page.locator('[data-layer-row]').count()==2
+    page.locator('#animationTab').click()
+    page.locator('#animFrames [data-frame="1"]').click()
+    page.locator('#ec').focus()
+    page.keyboard.press('v')
+    assert page.locator('#depthMirror').is_checked()
+    assert page.locator('#depthBrushOptions').is_visible()
+    def maps():
+        return page.evaluate('CB.find("layer-animation-test").textureLayers["block/stone"].layers[1].depthFrames')
+
+    paint_depth(page, [3, 3], 2.125, end=[5, 3])
+    assert maps()[0] is None and maps()[1][50:55] == [1, 2.125, 2.125, 2.125, 1]
+    page.locator('#edUndo').click()
+    assert maps() is None
+    page.locator('#edRedo').click()
+    paint_depth(page, [3, 3], mode='erase')
+    assert maps()[1][51] == 0
+    page.locator('#edUndo').click()
+    paint_depth(page, [4, 4], .75, 'recess')
+    page.screenshot(path=str(artifacts / 'depth-brush.png'))
+    page.locator('#ec').focus()
+    page.keyboard.press('Control+Shift+c')
+    page.keyboard.press('Control+Shift+v')
+    assert maps()[3] == maps()[1]
+    page.keyboard.press('Control+z')
+    assert len(maps()) == 2
+    page.keyboard.press('Control+d')
+    assert maps()[3] == maps()[1]
+    page.keyboard.press('Control+z')
+    page.locator('#previewTab').click()
+    page.wait_for_selector('[data-relief-pixel]')
+    with page.expect_download() as down:
+        page.locator('#edExport').click()
+    path=artifacts / 'depth-frames.zip'
+    down.value.save_as(path)
+    with zipfile.ZipFile(path) as archive:
+        model=json.loads(archive.read('assets/minecraft/models/block/stone.json'))
+        assert any(e['to'][1]==18.125 for e in model['elements'])
+        assert any(e['to'][1]==15.25 for e in model['elements'])
+        sheets=[n for n in archive.namelist() if '/cubeon_relief/' in n and n.endswith('.png')]
+        assert len(sheets)==2, sheets
+        def alpha(name, x, y):
+            with Image.open(io.BytesIO(archive.read(name))) as img:
+                return [img.convert('RGBA').getpixel((x,y+16*i))[3] for i in range(3)]
+        assert sorted(alpha(n,3,3) for n in sheets)==[[0,255,0],[255,0,255]]
+        assert alpha('assets/minecraft/textures/block/cubeon_recess/stone.png',4,4)==[255,0,255]
+        for name in sheets:
+            assert len(json.loads(archive.read(name+'.mcmeta'))['animation']['frames']) == 3
+    page.reload()
+    page.wait_for_function('window.Ed&&window.CB')
+    page.evaluate('async()=>{await CB.ready;await Ed.open(CB.find("layer-animation-test"))}')
+    assert maps()[1][51]==2.125 and maps()[1][68]==-.75
+    # HD item, full sheet, independent mirror and later-frame recess.
+    page.evaluate("""async()=>{
+      Ed.close()
+      const p={id:'pdepthitem',name:'Item animation',type:'pack',size:32,texture:'item/ender_pearl',edits:{}}
+      CB.D.projects.push(p);await Ed.open(p)
+    }""")
+    page.locator('#animationTab').click()
+    page.locator('#animCreate').click()
+    page.locator('.animation-options summary').click()
+    page.locator('[data-anim-view="sheet"]').click()
+    paint_depth(page, [16, 16], 1.125)
+    page.locator('#depthMirror').check()
+    paint_depth(page, [16, 48], 2.5, 'recess')
+    page.locator('#previewTab').click()
+    page.wait_for_selector('[data-relief-pixel]')
+    with page.expect_download() as down:
+        page.locator('#edExport').click()
+    path=artifacts / 'depth-item.zip'
+    down.value.save_as(path)
+    with zipfile.ZipFile(path) as archive:
+        model=json.loads(archive.read('assets/minecraft/models/item/ender_pearl.json'))
+        assert any(e['to'][2]==9.625 for e in model['elements'])
+        assert any(e['to'][2]==6 for e in model['elements'])
+        assert any(e['from'][2]==4.625 for e in model['elements'])
+        with Image.open(io.BytesIO(archive.read('assets/minecraft/textures/item/cubeon_recess/ender_pearl.png'))) as img:
+            assert img.size==(32,64)
+            assert img.convert('RGBA').getpixel((16,16))[3]>0
+            assert img.convert('RGBA').getpixel((16,48))[3]==0
     assert not errors,errors
     print('PASS layered animation create, paint, duplicate, depth, mirror, preview, ZIP metadata and pixels, and reload')
     page.close()

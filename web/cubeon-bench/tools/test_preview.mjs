@@ -142,7 +142,11 @@ const animatedPreview = Object.assign(Object.create(Preview.prototype), {
   getDoc: textureDoc, stop() {}, syncAuto() {}, transform() {}, token: 0, auto: false,
   start() { Preview.prototype.start.call(this); },
 });
+const animatedDepth = new Float32Array(256);
+animatedDepth[14*16+14] = 1.375;
+animatedDoc.layers[0].depthFrames = [null, animatedDepth];
 await animatedPreview.build(animatedDoc, false, true);
+assert.equal(animatedPreview.materials[0].depths, null);
 const initialEdges = animatedPreview.world.children.filter(face => face.className === 'pv-face pv-face-left pv-item-edge');
 assert.equal(initialEdges.length, 1, 'the first frame creates its left silhouette wall');
 assert.ok(initialEdges[0].style.cssText.includes('translate3d(-74.375px,'));
@@ -150,6 +154,8 @@ const firstTick = sandbox.frames.shift();
 firstTick.callback(0);
 const secondTick = sandbox.frames.shift();
 secondTick.callback(50);
+assert.equal(animatedPreview.materials[0].depths[14*16+14], 1.375);
+assert.ok(animatedPreview.world.children.some(face=>face.dataset.reliefPixel));
 const nextEdges = animatedPreview.world.children.filter(face => face.className === 'pv-face pv-face-left pv-item-edge');
 assert.equal(nextEdges.length, 1, 'the next frame replaces the prior silhouette wall');
 assert.ok(nextEdges[0].style.cssText.includes('translate3d(63.75px,'), 'animated 3D edges follow the current frame');

@@ -95,7 +95,7 @@
       var used = Array.from(new Set(meta.frames.map(function (f) { return typeof f === 'number' ? f : f.index; }))), remap = new Map();
       frames = used.map(function (index, i) { remap.set(index, i); return crop(doc.data, physicalRect(info, index)); });
       meta.frames = meta.frames.map(function (f) { return indexed(f, remap.get(typeof f === 'number' ? f : f.index)); });
-      return {data: pack(frames), animation: meta, frame: Math.min(selected, meta.frames.length - 1), frameView: true};
+      return {sources: used, data: pack(frames), animation: meta, frame: Math.min(selected, meta.frames.length - 1), frameView: true};
     }
     if (action === 'move') {
       target = selected + value; if (target < 0 || target >= meta.frames.length) return null;
@@ -142,7 +142,7 @@
     return result;
   }
   function transformDepthMap(map, kind) {
-    var result = new Uint8Array(256);
+    var result = new map.constructor(256);
     transformPixels(map, result, 16, 16, kind, 1);
     return result;
   }

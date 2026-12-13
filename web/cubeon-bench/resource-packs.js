@@ -174,14 +174,14 @@
     });
     return mask;
   }
-  async function recessTexture(files, entry, heights, namespace) {
+  async function recessTexture(files, entry, heights, namespace, frames) {
     var image = await textureImage(files, entry);
     var metadataPath=pathFor(entry)+'.mcmeta',metadata=files[metadataPath]&&json(files[metadataPath],metadataPath);
     var animation=metadata&&metadata.animation,TA=window.TextureAnimation;
     if(animation){
       var info=TA.layout({w:image.width,h:image.height,animation:animation});
       for(var index=0;index<info.count;index++){
-        var rect=TA.physicalRect(info,index),frame=TA.crop(image,rect);MT.maskRelief(frame,heights);
+        var rect=TA.physicalRect(info,index),frame=TA.crop(image,rect);MT.maskRelief(frame,frames?.[index]||heights);
         for(var y=0;y<rect.h;y++)image.data.set(frame.data.subarray(y*rect.w*4,(y+1)*rect.w*4),((rect.y+y)*image.width+rect.x)*4);
       }
     }else MT.maskRelief(image, heights);
@@ -199,6 +199,59 @@
       for (var alpha = 3; alpha < image.data.length; alpha += 4) image.data[alpha] = Math.round(image.data[alpha] * layer.opacity);
     }
     return image;
+  }
+  // Minecraft models are fixed. Group frames with identical geometry and
+  // reveal each group only during its own steps via the animated PNG alpha.
+  function animatedDepth(layers, layout, animation, image) {
+    var TA=window.TextureAnimation, frames=[], lowest=new Float32Array(256);
+    var front=new Map(), back=new Map();
+    function collect(groups, depths, index) {
+      if(!depths.some(Boolean))return;
+      var key=depths.join(',');
+      if(!groups.has(key))groups.set(key,{depths,indices:[]});
+      groups.get(key).indices.push(index);
+    }
+    for(var index of new Set(layout.steps.map(step=>step.index))){
+      var rect=TA.physicalRect(layout,index);
+      var current=layers.map(layer=>({...layer,data:TA.crop(layer.data,rect),reliefDepths:MT.layerDepths(layer,index)}));
+      var depths=frames[index]=MT.reliefHeights(current);
+      depths.forEach((value,i)=>{lowest[i]=Math.min(lowest[i],value)});
+      collect(front,depths,index);
+      collect(back,MT.reliefHeights(MT.mirroredReliefLayers(current)),index);
+    }
+    function variants(groups) {
+      return Array.from(groups.values(),function(group,i){
+        // Construct one sheet at a time, even for long animations.
+        return {id:'depth_'+i, visible:true, opacity:1, animation, reliefDepths:group.depths,
+          frameSheet:function(){
+            var sheet=new ImageData(image.width,image.height);
+            group.indices.forEach(function(index){
+              var rect=TA.physicalRect(layout,index);
+              for(var y=rect.y;y<rect.y+rect.h;y++){
+                var offset=(y*image.width+rect.x)*4;
+                sheet.data.set(image.data.subarray(offset,offset+rect.w*4),offset);
+              }
+            });
+            return sheet;
+          }};
+      });
+    }
+    return {layers:variants(front),mirrored:variants(back),frames,lowest};
+  }
+  async function reliefGroups(files, project, model, layers, namespace, folder, prefix) {
+    if(!layers[0].frameSheet)return [await raisedGeometry(files,project,model,layers,namespace,folder,prefix)];
+    var groups=[];
+    for(var layer of layers){
+      var sheet=layer.frameSheet();
+      var variant={...layer,sheet,data:animationMask(sheet,layer.animation)};
+      var geometry=await raisedGeometry(files,project,model,[variant],namespace,folder,prefix+layer.id+'_');
+      geometry.depths=layer.reliefDepths;
+      geometry.recesses=MT.reliefRectangles(variant.data,1,new Float32Array(256),geometry.depths,'negative');
+      geometry.alias=prefix+layer.id+'_0';
+      geometry.biomeTint=MT.reliefUsesBiomeTint(variant.data,geometry.depths);
+      groups.push(geometry);
+    }
+    return groups;
   }
   async function raisedGeometry(files, project, model, layers, namespace, folder, prefix) {
     var heights = new Float32Array(256), byPixel = Array.from({length: 256}, function () { return []; });
@@ -290,7 +343,7 @@
     display.firstperson_lefthand = transform([0, -turn, -25], held, mace ? .9 : .68);
     return display;
   }
-  async function addItemLayerRelief(files, project, entry, id, stack, layers, signedHeights, signed) {
+  async function addItemLayerRelief(files, project, entry, id, variants, layers, signedHeights, signed) {
     if (!MT.reliefItem(entry)) {
       throw new Error('Raised or recessed item layers need a static square item texture at 16×16 or higher.');
     }
@@ -318,11 +371,11 @@
     modelJson.elements = modelJson.elements || [];
     var baseImage = await textureImage(files, entry), lowest = Math.min(0, ...signedHeights);
     var bounds = MT.itemReliefBounds(signedHeights), back = bounds[0], front = bounds[1];
-    var mirrored = MT.mirroredReliefLayers(layers);
+    var mirrored = variants?.mirrored || MT.mirroredReliefLayers(layers);
     if (lowest < 0) {
-      modelJson.textures.layer0 = await recessTexture(files, entry, signedHeights, namespace);
+      modelJson.textures.layer0 = await recessTexture(files, entry, signedHeights, namespace, variants?.frames);
     }
-    if (signed) {
+    if (signed && !variants) {
       var animation=layers.find(layer=>layer.animation)?.animation;
       layers = [{id: 'signed', data:animationMask(baseImage,animation),sheet:baseImage,animation:animation, visible: true, opacity: 1, reliefDepths: signedHeights}];
     }
@@ -355,7 +408,7 @@
           for(var i=0;i<256;i++)if(grid.data[i*4+3]>baseMask.data[i*4+3])baseMask.data.set(grid.data.subarray(i*4,i*4+4),i*4);
         });
       }
-      for (var i = 0; i < 256; i++) if (signedHeights[i] < 0) baseMask.data[i * 4 + 3] = 0;
+      for (var i = 0; i < 256; i++) if (!variants && signedHeights[i] < 0) baseMask.data[i * 4 + 3] = 0;
       MT.reliefRectangles(baseMask, 1, new Float32Array(256), null).forEach(function (rect) {
         itemElement(rect, back, front, itemFaces(rect, 'layer0'));
       });
@@ -366,55 +419,68 @@
       var prefix = side.mirrored ? 'cubeon_relief_mirror_' : 'cubeon_relief_';
 
       var folder = 'item/cubeon_relief/' + root + suffix;
-      var geometry = await raisedGeometry(files, project, modelJson, side.layers, namespace,
-        folder, prefix);
-      checkGeometry(modelJson.elements.length + geometry.rectangles.length);
-      geometry.rectangles.forEach(function (item) {
-        var rect = item.rect, faces = itemFaces(rect, item.alias);
-        reliefEdges.forEach(function (edge) {
-          if (edgeCovered(geometry, rect, edge)) delete faces[edgeNames[edge]];
-        });
-        if (side.mirrored) {
-          itemElement(rect, back - rect.base - rect.depth, back - rect.base, faces);
-        } else {
-          itemElement(rect, front + rect.base, front + rect.base + rect.depth, faces);
-        }
-      });
-
-    }
-    if (lowest < 0) {
-      MT.reliefRectangles(animationMask(baseImage,layers[0]?.animation), 1, new Float32Array(256), signedHeights, 'negative').forEach(function (rect) {
-        var faces = itemFaces(rect, 'cubeon_relief_0');
-        reliefEdges.forEach(function (edge) {
-          if (everyNeighbor(rect, edge, function (index) { return signedHeights[index] <= rect.depth + .0001; })) {
-            delete faces[edgeNames[edge]];
+      for(var geometry of await reliefGroups(files, project, modelJson, side.layers, namespace, folder, prefix)){
+        checkGeometry(modelJson.elements.length + geometry.rectangles.length);
+        geometry.rectangles.forEach(function (item) {
+          var rect = item.rect, faces = itemFaces(rect, item.alias);
+          reliefEdges.forEach(function (edge) {
+            if (edgeCovered(geometry, rect, edge)) delete faces[edgeNames[edge]];
+          });
+          if (side.mirrored) {
+            itemElement(rect, back - rect.base - rect.depth, back - rect.base, faces);
+          } else {
+            itemElement(rect, front + rect.base, front + rect.base + rect.depth, faces);
           }
+        });
+
+        if(geometry.recesses)itemRecesses(geometry.recesses,geometry.alias,geometry.depths);
+      }
+    }
+    function itemRecesses(rects,alias,depths){
+      rects.forEach(function (rect) {
+        var faces = itemFaces(rect, alias);
+        reliefEdges.forEach(function (edge) {
+          if (everyNeighbor(rect, edge, index=>depths[index]<=rect.depth+.0001)) delete faces[edgeNames[edge]];
         });
         itemElement(rect, back, front + rect.depth, faces);
       });
+    }
+    if (lowest < 0 && !variants) {
+      itemRecesses(MT.reliefRectangles(animationMask(baseImage,layers[0]?.animation),1,
+        new Float32Array(256),signedHeights,'negative'),'cubeon_relief_0',signedHeights);
     }
     checkGeometry(modelJson.elements.length);
     files[modelPath] = encode(modelJson);
   }
   async function addLayerRelief(files, project, entries, catalog, id, stack) {
-    var layers = stack.layers.filter(function (layer) { return layer.visible && layer.opacity > 0 && (layer.depth > 0 || layer.recessMap && layer.recessMap.some(function (value) { return value > 0; })); });
+    var layers = stack.layers.filter(layer => layer.visible && layer.opacity > 0 &&
+      (layer.depth || layer.recessMap?.some(Boolean) || layer.depthFrames?.some(map=>map?.some(Boolean))));
     if (!layers.length) return;
     layers = layers.map(layer => ({...layer, data: codec.decode(layer.pixels, project)}));
-    var signedHeights = MT.reliefHeights(layers), signed = MT.hasNegativeRelief(layers);
-    var hasRecess = signedHeights.some(depth => depth < 0);
     var entry = entries.get(id) || MT.resolve(id);
     var TA=window.TextureAnimation,first=layers[0].data;
     var effective=TA.effectiveEntry(entry,TA.hasOverride(project,id)?project.animations[id]:undefined,first.width,first.height);
     var animation=TA.layout(effective);
-    if(animation){
+    if(animation)entry=Object.assign({},entry,{w:animation.w,h:animation.h,animation:null});
+    var variants, signedHeights, signed;
+    if(animation && layers.some(layer=>layer.depthFrames)){
+      variants=animatedDepth(layers,animation,effective.animation,codec.decode(project.edits[id],project));
+      layers=variants.layers;
+      if(!layers.length&&!variants.mirrored.length)return;
+      signedHeights=variants.lowest;
+    }else{
       layers=layers.map(function(layer){
-        return Object.assign({},layer,{sheet:layer.data,data:animationMask(layer.data,effective.animation),animation:effective.animation});
+        var depths=MT.layerDepths(layer);
+        if(!animation)return {...layer,reliefDepths:depths};
+        return {...layer,sheet:layer.data,data:animationMask(layer.data,effective.animation),
+          animation:effective.animation,reliefDepths:depths};
       });
-      entry=Object.assign({},entry,{w:animation.w,h:animation.h,animation:null});
-      signedHeights=MT.reliefHeights(layers);signed=MT.hasNegativeRelief(layers);
-      hasRecess=signedHeights.some(depth=>depth<0);
+      signedHeights=MT.reliefHeights(layers);
+      signed=MT.hasNegativeRelief(layers);
+      if(!signed&&!signedHeights.some(Boolean))return;
     }
-    if (entry && MT.reliefItem(entry)) return addItemLayerRelief(files, project, entry, id, stack, layers, signedHeights, signed);
+    var hasRecess=signedHeights.some(depth=>depth<0);
+    if (entry && MT.reliefItem(entry)) return addItemLayerRelief(files, project, entry, id, variants, layers, signedHeights, signed);
     if (!entry || entry.cat !== 'block') throw new Error('Raised or recessed layers can only be exported for block textures.');
     var model = MT.reliefModel(entry, catalog);
     if (!model) throw new Error('Raised or recessed layers need a supported static block face texture.');
@@ -472,11 +538,11 @@
     }
     modelJson.textures = modelJson.textures || {};
     var faceSlug = textureId.replace(/^block\//, '').replace(/[^a-z0-9_]+/g, '_');
-    var signedImage = signed ? await textureImage(files, entry) : null;
-    var mirrored = MT.mirroredReliefLayers(layers);
+    var signedImage = signed && !variants ? await textureImage(files, entry) : null;
+    var mirrored = variants?.mirrored || MT.mirroredReliefLayers(layers);
     if (hasRecess) {
       var baseAlias = 'cubeon_recess_base_' + faceSlug;
-      modelJson.textures[baseAlias] = await recessTexture(files, entry, signedHeights, namespace);
+      modelJson.textures[baseAlias] = await recessTexture(files, entry, signedHeights, namespace, variants?.frames);
       maskModelTexture(modelJson, entry, baseAlias, namespace);
       var overlayIds = Array.from(new Set(surfaces.map(function (surface) { return model.faces[surface].overlay; }).filter(Boolean)));
       for (var overlayIndex = 0; overlayIndex < overlayIds.length; overlayIndex++) {
@@ -488,7 +554,7 @@
         maskModelTexture(modelJson, overlayEntry, alias, namespace);
       }
     }
-    if (signed) layers = [{id: 'signed', data:animationMask(signedImage,effective.animation),sheet:signedImage,animation:effective.animation, visible: true, opacity: 1, reliefDepths: signedHeights}];
+    if (signed && !variants) layers = [{id: 'signed', data:animationMask(signedImage,effective.animation),sheet:signedImage,animation:effective.animation, visible: true, opacity: 1, reliefDepths: signedHeights}];
     var directions = {top: 'up', bottom: 'down', front: 'south', back: 'north', left: 'west', right: 'east'};
     var opposite = {up: 'down', down: 'up', south: 'north', north: 'south', east: 'west', west: 'east'};
     function blockElement(surface, rect, near, far, faces) {
@@ -508,47 +574,49 @@
       if (!side.layers.length || !side.faces.length) continue;
 
       var directory = folder + (side.mirror ? '/mirror' : ''), aliases = prefix + (side.mirror ? 'mirror_' : '');
-      var geometry = await raisedGeometry(files, project, modelJson, side.layers, namespace,
-        directory, aliases);
-      var rim = hasRecess ? 0 : MT.blockReliefRim(model, side.faces, geometry.heights, geometry.opaque);
-      checkGeometry(modelJson.elements.length + geometry.rectangles.length * side.faces.length);
-      geometry.rectangles.forEach(function (item) {
-        side.faces.forEach(function (surface) {
-          var rect = MT.clipFaceRect(model.faces[surface], item.rect);
-          if (!rect) return;
-          var far = rect.base + rect.depth, direction = directions[surface], faces = {}, splitWalls = [];
-          faces[direction] = blockFace(surface, item.alias, faceUV(rect), item.biomeTint);
-          reliefEdges.forEach(function (edge) {
-            var spec = MT.blockReliefEdges[surface][edge], wallDirection = directions[spec[0]];
-            MT.blockReliefWalls(model.faces[surface], rect, edge, geometry.heights, rim).forEach(function (wall) {
-              var face = blockFace(surface, item.alias, raisedWallUV(wall.rect, edge, far - wall.near), item.biomeTint);
-              if (spec[1]) face.rotation = spec[1];
-              if (surface === 'top' && lightFromAbove) {
-                // Ground-level neighbors are opaque. An exposed top rim needs the sky-side light sample.
-                modelJson.ambientocclusion = false;
-                face.cullface = direction;
-              }
-              if (wall.rect === rect && wall.near === rect.base) faces[wallDirection] = face;
-              else splitWalls.push({plane: MT.reliefWallPlane(wall.rect, edge), near: wall.near,
-                faces: {[wallDirection]: face}});
+      for(var geometry of await reliefGroups(files, project, modelJson, side.layers, namespace, directory, aliases)){
+        var rim = hasRecess ? 0 : MT.blockReliefRim(model, side.faces, geometry.heights, geometry.opaque);
+        checkGeometry(modelJson.elements.length + geometry.rectangles.length * side.faces.length);
+        geometry.rectangles.forEach(function (item) {
+          side.faces.forEach(function (surface) {
+            var rect = MT.clipFaceRect(model.faces[surface], item.rect);
+            if (!rect) return;
+            var far = rect.base + rect.depth, direction = directions[surface], faces = {}, splitWalls = [];
+            faces[direction] = blockFace(surface, item.alias, faceUV(rect), item.biomeTint);
+            reliefEdges.forEach(function (edge) {
+              var spec = MT.blockReliefEdges[surface][edge], wallDirection = directions[spec[0]];
+              MT.blockReliefWalls(model.faces[surface], rect, edge, geometry.heights, rim).forEach(function (wall) {
+                var face = blockFace(surface, item.alias, raisedWallUV(wall.rect, edge, far - wall.near), item.biomeTint);
+                if (spec[1]) face.rotation = spec[1];
+                if (surface === 'top' && lightFromAbove) {
+                  // Ground-level neighbors are opaque. An exposed top rim needs the sky-side light sample.
+                  modelJson.ambientocclusion = false;
+                  face.cullface = direction;
+                }
+                if (wall.rect === rect && wall.near === rect.base) faces[wallDirection] = face;
+                else splitWalls.push({plane: MT.reliefWallPlane(wall.rect, edge), near: wall.near,
+                  faces: {[wallDirection]: face}});
+              });
+            });
+            blockElement(surface, rect, rect.base, far, faces);
+            splitWalls.forEach(function (wall) {
+              blockElement(surface, wall.plane, wall.near, far, wall.faces);
+            });
+            MT.blockReliefRimPieces(rect, rim).forEach(function (piece) {
+              blockElement(surface, piece.bounds, rim, rim, {[direction]: blockFace(
+                surface, item.alias, faceUV(piece.pixels), item.biomeTint)});
             });
           });
-          blockElement(surface, rect, rect.base, far, faces);
-          splitWalls.forEach(function (wall) {
-            blockElement(surface, wall.plane, wall.near, far, wall.faces);
-          });
-          MT.blockReliefRimPieces(rect, rim).forEach(function (piece) {
-            blockElement(surface, piece.bounds, rim, rim, {[direction]: blockFace(
-              surface, item.alias, faceUV(piece.pixels), item.biomeTint)});
-          });
         });
-      });
 
+        if(geometry.recesses)blockRecesses(geometry.recesses,geometry.alias,geometry.depths,geometry.biomeTint);
+      }
     }
-    if (hasRecess) {
-      var recessed = MT.reliefRectangles(animationMask(signedImage,effective.animation), 1, new Float32Array(256), signedHeights, 'negative');
-      var firstReliefAlias = prefix + '0';
-      var biomeTint = MT.reliefUsesBiomeTint(signedImage, signedHeights);
+    if (hasRecess && !variants) {
+      blockRecesses(MT.reliefRectangles(animationMask(signedImage,effective.animation),1,
+        new Float32Array(256),signedHeights,'negative'),prefix+'0',signedHeights,MT.reliefUsesBiomeTint(signedImage,signedHeights));
+    }
+    function blockRecesses(recessed,firstReliefAlias,depths,biomeTint){
       recessed.forEach(function (source) {
         surfaces.forEach(function (surface) {
           var rect = MT.clipFaceRect(model.faces[surface], source);
@@ -557,7 +625,7 @@
           floor[directions[surface]] = blockFace(surface, firstReliefAlias, faceUV(rect), biomeTint);
           blockElement(surface, rect, rect.depth, rect.depth, floor);
           reliefEdges.forEach(function (edge) {
-            if (everyNeighbor(rect, edge, function (index) { return signedHeights[index] <= rect.depth + .0001; })) return;
+            if (everyNeighbor(rect, edge, function (index) { return depths[index] <= rect.depth + .0001; })) return;
             var wall = {}, direction = directions[MT.blockReliefEdges[surface][edge][0]];
             wall[opposite[direction]] = blockFace(surface, firstReliefAlias, edgeUV(rect, edge), biomeTint);
             blockElement(surface, MT.reliefWallPlane(rect, edge), rect.depth, 0, wall);

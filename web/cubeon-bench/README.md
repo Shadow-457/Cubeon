@@ -56,9 +56,9 @@ transparency, and animation sheets. New packs support Original, 2×, 4×, and 8�
 Imports retain their resolution. Block previews use companion faces, items show
 pixel edges, and skins use Minecraft's 64×64 layout. Rose bushes and other crossed
 textures preview on two diagonal planes. Crops such as wheat and aquatic plants
-such as seagrass use four inset planes. Layer depth follows those surfaces in the
-editor. Static block textures and square item textures at 16×16 and above support
-layer depth. Geometry export covers mapped cuboid models and static square items.
+such as seagrass use four inset planes. Painted depth follows those surfaces in the
+editor. The depth brush works on block textures and square items with frames
+at least 16×16. Geometry export covers mapped cuboid models and square items.
 Imported JSON models are preserved in exports and previews use the built-in geometry.
 
 **Mirror raised depth** adds a layer's raised pixels to the opposite side in
@@ -74,10 +74,16 @@ Choose **Glow** in the canvas tool dock or press **J**. Drag with the selected
 color to paint a bright center and fading halo. Brush size controls the spread,
 and opacity controls the strength. Each stroke edits the active layer and
 exports with the texture pixels.
-On supported 3D textures, use the layer's **3D depth** slider or type an exact
-value beside it. Both controls adjust the depth in steps of 0.001 Minecraft model
-unit. Pixel relief and pack model geometry use the 16×16 model grid. Exported
-textures keep their resolution.
+
+Choose the **3D depth brush** (cube icon) or press **V**. In **Edit**, choose
+**Raise** or **Recess**, then set **Amount** from 0 to 4 px in 0.001 px steps.
+Drag over existing pixels on the active layer. Each stroke sets the chosen
+height and preserves the artwork. Use **Erase** or hold **Shift** to flatten
+an area. Green highlights raised cells and orange highlights recesses.
+Hover to read the exact depth. Change the footprint under **Brush settings**.
+
+New layers start flat. Depth uses Minecraft’s 16×16 model grid, even for
+high-resolution artwork. Use **3D preview** to check the result.
 Previously saved per-pixel cuts and recesses appear in the preview and in exports
 for supported models. Click a block face in Preview to edit its mapped
 texture; relief and recess walls appear on every matching block face.
@@ -101,7 +107,7 @@ and natural Minecraft colors. This changes the display; saved/exported pixels
 retain their original values.
 
 **Edit** holds color and brush settings, **Animation** holds frame controls,
-and **Layers** holds layer order, visibility, opacity and 3D depth. On narrow
+and **Layers** holds layer order, visibility and opacity. On narrow
 screens, open **Editor tools** in the header to reach these tabs.
 
 Shift-click layer names to select several layers. **Merge selected** combines
@@ -133,13 +139,14 @@ selection closes the drawer so you can paint.
 blending, moving/removing frames, the full sheet view, and disabling animation.
 Saved frame/sheet view preferences are respected. Creating, duplicating, pasting
 and removing frames updates every layer together. Frame copies include each
-layer's pixels. Layer depth, visibility, opacity and grouping remain editable
-throughout animation, and Undo restores frames and layers together.
+layer's pixels and depth. Paint depth independently on each frame, including
+in full sheet view. Repeated steps that reference the same physical frame
+share its pixels and depth. Undo restores frames and layers together.
 
 The 3D preview samples the animated layers and rebuilds raised surfaces for
-each frame. Resource packs retain animated layer PNGs with matching frame
-metadata. Exported Minecraft geometry covers the combined frame silhouette,
-while animated transparency reveals each frame's painted surface.
+each frame. Minecraft uses fixed model geometry. Bench groups matching painted
+surfaces and uses animated transparency to reveal them at the right time.
+Many distinct shapes can reach the existing 380-element model limit.
 
 Activity counts distinct project textures whose pixels or animation metadata
 changed on each local calendar day. Repeated edits count once per texture that
@@ -233,6 +240,7 @@ to use pixel commands. Text fields keep their normal typing and clipboard keys.
 | Pick color / line / rectangle / ellipse | 5 / 6 / 7 / 8 or I / L / R / O |
 | Lighten / darken / color picker | U / D / C |
 | Glow brush | J |
+| Depth brush / temporarily erase depth | V / hold Shift |
 | Mirror left–right / top–bottom | Shift X / Shift Y |
 | Add layer | Shift N |
 | Temporary color pick / filled shape | Alt + click / hold Shift while drawing |

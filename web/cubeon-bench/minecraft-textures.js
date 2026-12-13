@@ -561,8 +561,16 @@
     var lowest = depths ? Math.min(0, ...depths) : 0;
     return [Math.min(7.5, 8.25 + lowest), 8.5];
   }
-  function layerDepths(layer) {
+  // Physical frames can be referenced by several playback steps. Untouched
+  // frames continue to use the original uniform depth, cuts and recesses.
+  function validDepthFrames(frames, maxCount) {
+    return frames === undefined || (Array.isArray(frames) && frames.length <= maxCount &&
+      frames.every(map => map === null || (Array.isArray(map) && map.length === 256 &&
+        map.every(value => Number.isFinite(value) && Math.abs(value) <= 4))));
+  }
+  function layerDepths(layer, index = 0) {
     if(layer.reliefDepths)return layer.reliefDepths;
+    if(layer.depthFrames?.[index])return layer.depthFrames[index];
     var depths=new Float32Array(256),cuts=layer.depthMap,recesses=layer.recessMap;
     for(var i=0;i<256;i++)depths[i]=Math.max(0,(layer.depth||0)-((cuts&&cuts[i]||0)/4))-((recesses&&recesses[i]||0)/4);
     return depths;
@@ -583,7 +591,7 @@
   }
   function mirroredReliefLayers(layers) {
     return layers.filter(function (layer) {
-      return layer.visible && layer.opacity > 0 && layer.mirrorDepth && layer.depth > 0;
+      return layer.visible && layer.opacity > 0 && layer.mirrorDepth && layerDepths(layer).some(function (depth) { return depth > 0; });
     }).map(function (layer) {
       var raised = layerDepths(layer).map(function (depth) { return Math.max(0, depth); });
       return Object.assign({}, layer, {reliefDepths: raised});
@@ -666,7 +674,7 @@
   window.MinecraftTextures = Object.assign(vanilla, {catalog: catalog, load: load, bytes: bytes, release: release,
     blockReliefEdges: blockReliefEdges, blockReliefWalls: blockReliefWalls, reliefWallPlane: reliefWallPlane,
     reliefUsesBiomeTint: reliefUsesBiomeTint, reliefPixelRect: reliefPixelRect, reliefGrid: reliefGrid,
-    reliefSize: reliefSize, maskRelief: maskRelief, hasNegativeRelief: hasNegativeRelief,
+    validDepthFrames: validDepthFrames, reliefSize: reliefSize, maskRelief: maskRelief, hasNegativeRelief: hasNegativeRelief,
 
     blockReliefRim: blockReliefRim, blockReliefRimPieces: blockReliefRimPieces,
     frame: frame, draw: draw, matches: matches, search: search, within: within, blockModel: blockModel, blockPreviewKind: blockPreviewKind, clipFaceRect: clipFaceRect, blockFaceBounds: blockFaceBounds,reliefModel:reliefModel,reliefItem:reliefItem,itemReliefBounds:itemReliefBounds,layerDepths:layerDepths,reliefRectangles:reliefRectangles,reliefHeights:reliefHeights,mirroredReliefLayers:mirroredReliefLayers,blockReliefFaces:blockReliefFaces,tintColor:tintColor,tintImage:tintImage});
