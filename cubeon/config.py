@@ -153,7 +153,8 @@ DEFAULT_CONFIG = {
     "last_version": None,
     "last_tab": "play",
     "last_settings_section": "account",
-    "close_to_tray": True,
+    "close_to_tray": False,
+    "close_to_tray_chosen": False,
     "java_path": None,  # None = auto-detect
     # Launcher language (cubeon/i18n.py). None means "detect from the OS on
     # first run, then remember what was detected" - main.py persists the
@@ -412,6 +413,12 @@ def load_config() -> dict:
 
         if status == "ok":
             cfg = {**DEFAULT_CONFIG, **data}
+            # Closing Cubeon should quit by default. Earlier releases enabled
+            # tray hiding by default, so migrate that inherited value unless
+            # the user explicitly chose the tray setting in Settings.
+            if data.get("close_to_tray_chosen") is not True:
+                cfg["close_to_tray"] = False
+                cfg["close_to_tray_chosen"] = False
             if cfg.get("active_aura_item") == FIRE_AURA_ID:
                 cfg["active_aura_item"] = None
             # Key migration: max_fps_enabled -> fps_boost_enabled (2026-10-15,

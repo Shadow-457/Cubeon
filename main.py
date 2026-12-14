@@ -52,7 +52,22 @@ import launcher_core as core
 # ended" moment. main() registers its callable in the dict; the retry
 # loop reads and clears it per attempt. Lives at module scope so main()
 # can register it from any entry point (script OR test harness import).
-_session_end = {"handler": None}
+_session_end = {"handler": None, "save": None}
+_session_end_save_lock = threading.Lock()
+
+
+def _flush_session_state() -> None:
+    """Persist launcher state before any watchdogged shutdown cleanup."""
+    with _session_end_save_lock:
+        save = _session_end.get("save")
+        _session_end["save"] = None
+    if save is None:
+        return
+    try:
+        save()
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "could not save launcher state during shutdown", exc_info=True)
 _client_closing = threading.Event()
 # A committed updater helper owns installation/relaunch after this process
 # exits. It must outrank GPU recovery's interpreter replacements.
@@ -610,6 +625,7 @@ def _window_gone_finish(reason: str) -> None:
             pass
     print(f"cubeon: window gone ({reason}) and ft.run() never returned - "
           "exiting so nothing is left running in the background")
+    _flush_session_state()
     # Bounded: whatever cleanup is still pending gets a daemon thread and 2s,
     # so a wedged teardown can never become the new hang.
     _cleanup = _session_end.get("handler")
@@ -8789,6 +8805,10 @@ async def main(page: ft.Page):
             pass
 
     def _save_launcher_state():
+        nonlocal _geometry_timer
+        if _geometry_timer is not None:
+            _geometry_timer.cancel()
+            _geometry_timer = None
         _remember_instance_selection(version_dropdown.value)
         _save_geometry_now()
         if not _geometry_ready:
@@ -8935,6 +8955,9 @@ async def main(page: ft.Page):
     # on this build - see the long note there). A session end means the
     # process is on its way out, so everything process-scoped is stopped here.
     def _do_session_end_cleanup():
+        # Save before stopping services that can block; the session loop also
+        # performs this save synchronously as soon as ft.run() returns.
+        _save_launcher_state()
         if _auto_updates is not None:
             _auto_updates.stop()
         if _tray is not None:
@@ -8942,7 +8965,6 @@ async def main(page: ft.Page):
         if friends_service is not None:
             friends_service.set_notice_handler(None)
         cubeon_toast.uninstall(page)
-        _save_launcher_state()
         _rpc.clear()
         _rpc.close()
         # The session's page is gone; the process-scoped controller watcher
@@ -8958,12 +8980,14 @@ async def main(page: ft.Page):
     # must exist when main() runs under any entry point, including the
     # test harness which imports main as a module).
     _session_end["handler"] = _do_session_end_cleanup
+    with _session_end_save_lock:
+        _session_end["save"] = _save_launcher_state
     if isinstance(page, ft.Page) and tray_supported():
         _tray = TrayController(
             page, os.path.join(resolve_assets_dir(), "icon_32.png"),
             on_hide=_park_window, on_quit=_window_closer.request,
         )
-        _tray.set_enabled(cfg.get("close_to_tray", True))
+        _tray.set_enabled(cfg.get("close_to_tray", False))
 
     # "Restart to apply" (Settings > Seasonal) arms a request event; the
     # session loop checks it the moment ft.run returns and re-execs into a
@@ -9820,6 +9844,9 @@ if __name__ == "__main__":
                 # _ct.join below used to raise out of the signal handler and
                 # escape as a cubeon.fatal CRITICAL).
                 _reclaim_session_signals()
+                # Persist state synchronously before process cleanup can
+                # block or reach its watchdog timeout.
+                _flush_session_state()
 
                 # First thing, before any cleanup: get rid of any leftover
                 # ghost window (see _kill_flet_client). The flet 0.86 client is

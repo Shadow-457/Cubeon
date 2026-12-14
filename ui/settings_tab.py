@@ -809,18 +809,25 @@ def build_settings_tab(page, cfg, *, section_label, pixel_divider,
             "Restart to apply",
             custom_chrome_cb))
     if on_tray_change is not None:
-        tray_switch = ft.Switch(value=bool(cfg.get("close_to_tray", True)),
+        tray_switch = ft.Switch(value=bool(cfg.get("close_to_tray", False)),
                                 active_color=ACCENT, scale=0.85, data="settings-close-to-tray")
 
         def _tray_changed(_event):
             ft.context.disable_auto_update()
             with thread_safe_ui.TREE_LOCK:
-                previous = bool(cfg.get("close_to_tray", True))
+                previous = bool(cfg.get("close_to_tray", False))
                 enabled = bool(tray_switch.value)
+                chosen_existed = "close_to_tray_chosen" in cfg
+                previous_chosen = cfg.get("close_to_tray_chosen")
+                cfg["close_to_tray_chosen"] = True
                 if _save_preference(cfg, "close_to_tray", enabled, set_status=set_status,
                                     error="Couldn't save the system tray setting"):
                     on_tray_change(enabled)
                 else:
+                    if chosen_existed:
+                        cfg["close_to_tray_chosen"] = previous_chosen
+                    else:
+                        cfg.pop("close_to_tray_chosen", None)
                     tray_switch.value = previous
                 thread_safe_ui.refresh(tray_switch)
 
