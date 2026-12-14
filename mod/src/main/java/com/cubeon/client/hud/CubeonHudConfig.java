@@ -73,7 +73,9 @@ public final class CubeonHudConfig {
 	public boolean menuAnimations = true;
 	public float menuScale = 1.2F;
 	/** Layered curved Giant feathers; false selects the inexpensive flat mesh. */
-	public boolean wingDepth = true;
+	public boolean wingDepth = false;
+	/** One-time migration: older configs defaulted to the expensive mesh. */
+	private int wingDepthConfigVersion = 0;
 	/** Saved opt-in for future peer cosmetics; current renderers remain local-only. */
 	public boolean showOtherCosmetics = false;
 	/** Fixed-exposure camera blur, opt-in; independent of frame rate. */
@@ -183,11 +185,16 @@ public final class CubeonHudConfig {
 			CubeonHudClient.LOGGER.warn("Could not read cubeon-client-hud.json, using defaults.", e);
 		}
 
+		if (instance.wingDepthConfigVersion < 1) {
+			instance.wingDepth = false;
+			instance.wingDepthConfigVersion = 1;
+		}
 		instance.clampAll();
 	}
 
 	public static void save() {
 		try {
+			instance.wingDepthConfigVersion = 1;
 			instance.clampAll();
 			Files.writeString(FILE, GSON.toJson(instance) + System.lineSeparator(), StandardCharsets.UTF_8);
 		} catch (Exception e) {
