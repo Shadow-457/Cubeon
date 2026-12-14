@@ -185,8 +185,11 @@ with tempfile.TemporaryDirectory() as _cape_dir:
     _hidden = CharacterModel.from_config(
         {"username": "tester", "hide_cubeon_cape": True},
         default_cape_path=_default_cape)
-    check("the shared cape is in the preview by default",
-          len(_shown.faces) == len(_bare.faces) + 6)
+    shown_cape = [face for face in _shown.faces if face.joint == "cape"]
+    check("the shared cape is segmented for cloth motion by default",
+          len(shown_cape) > 6
+          and {face.cape_segment for face in shown_cape if face.cape_segment is not None}
+          == {0, 1, 2, 3})
     check("Cape None removes the shared cape from the preview",
           len(_hidden.faces) == len(_bare.faces))
 
@@ -257,8 +260,8 @@ idle_frames = [{face.index: face.points for face in cape_model.project(145, 10, 
                for phase in (0, math.pi / 2)]
 changed_joints = {cape_model.faces[index].joint for index in idle_frames[0].keys() & idle_frames[1].keys()
                   if idle_frames[0][index] != idle_frames[1][index]}
-check("idle moves each shoulder and the cape while the rest of the player stays planted",
-      changed_joints == {"left_arm", "right_arm", "cape"})
+check("idle moves the head, shoulders, and cape while the rest of the player stays planted",
+      changed_joints == {"head", "left_arm", "right_arm", "cape"})
 check("the cape swatch reuses the equipped model's rear texture", cape_model.cape_art in
       [face.texture for face in cape_model.faces if face.joint == "cape" and face.normal[2] == -1])
 

@@ -15,6 +15,7 @@ class Face:
     texture: Image.Image
     detail: bool = False
     joint: str | None = None
+    cape_segment: int | None = None
 
 
 class RenderCancelled(Exception):
@@ -78,19 +79,56 @@ def _box(sheet, origin, dimensions, bounds, inflate=0, mirrored=False, cape=Fals
     return faces
 
 
-def _joint_rotation(pivot, pitch, roll=0):
-    return pivot, math.sin(pitch), math.cos(pitch), math.sin(roll), math.cos(roll)
+def _joint_rotation(pivot, pitch, roll=0, yaw=0):
+    return (pivot, math.sin(pitch), math.cos(pitch), math.sin(yaw), math.cos(yaw),
+            math.sin(roll), math.cos(roll))
 
 
 def _rotate_joint(vertex, joint, *, direction=False):
-    (px, py, pz), sin_x, cos_x, sin_z, cos_z = joint
+    (px, py, pz), sin_x, cos_x, sin_y, cos_y, sin_z, cos_z = joint
     if direction:
         px = py = pz = 0
     x, y, z = vertex[0] - px, vertex[1] - py, vertex[2] - pz
     pitched_y = y * cos_x - z * sin_x
-    return (px + x * cos_z - pitched_y * sin_z,
-            py + x * sin_z + pitched_y * cos_z,
-            pz + y * sin_x + z * cos_x)
+    pitched_z = y * sin_x + z * cos_x
+    yawed_x = x * cos_y + pitched_z * sin_y
+    yawed_z = -x * sin_y + pitched_z * cos_y
+    return (px + yawed_x * cos_z - pitched_y * sin_z,
+            py + yawed_x * sin_z + pitched_y * cos_z,
+            pz + yawed_z)
+
+
+def _rotate_vector(vector, pitch, roll=0):
+    return _rotate_joint(vector, _joint_rotation((0, 0, 0), pitch, roll))
+
+
+def _bend_cape(vertex, segment, phase, cape_pitch, *, direction=False):
+    """Pose cape panels along one continuous, gently rippling cloth surface."""
+    if phase is None:
+        return _rotate_joint(vertex, _joint_rotation((0, 23, -2.5), math.radians(cape_pitch)),
+                             direction=direction)
+
+    root_pitch = math.radians(cape_pitch + math.sin(phase) * 2.5)
+    root_roll = math.radians(math.sin(phase * 0.72) * 1.8)
+    if direction:
+        # A gentle per-band normal change shades the curve without separating
+        # neighboring cloth panels at their shared edges.
+        t = (max(0, min(3, int(segment or 0))) + 0.5) / 4
+        local_pitch = root_pitch + math.radians(1.7 * math.sin(phase - t * 2.2))
+        local_roll = root_roll + math.radians(1.5 * math.sin(phase * 0.82 - t * 2.7))
+        return _rotate_vector(vertex, local_pitch, local_roll)
+
+    root = (0.0, 23.0, -2.5)
+    relative = tuple(vertex[axis] - root[axis] for axis in range(3))
+    posed = _rotate_vector(relative, root_pitch, root_roll)
+    t = max(0.0, min(1.0, (23.0 - vertex[1]) / 16.0))
+    bend = t * t
+    phase_sway = math.sin(phase - t * 1.7) - math.sin(phase)
+    phase_flutter = math.sin(phase * 0.82 + t * 2.2) - math.sin(phase * 0.82)
+    return (root[0] + posed[0] + phase_sway * 0.45 * t,
+            root[1] + posed[1],
+            root[2] + posed[2] + phase_flutter * 0.4 * t)
+
 
 
 def _voxel_layer(faces, thickness=0.5):
@@ -182,6 +220,7 @@ class CharacterModel:
         ]
         self.faces = []
         self.cape_art = None
+        self.cape_preview_art = None
         self._arm_pivot = 4 + arm_width / 2
         names = ("head", "body", "right_arm", "left_arm", "right_leg", "left_leg")
         for index, (name, (origin, dimensions, bounds, overlay)) in enumerate(zip(names, parts)):
@@ -190,17 +229,45 @@ class CharacterModel:
             if (not legacy or index == 0) and name not in hidden_layers:
                 overlay_faces = _box(sheet, overlay, dimensions, bounds, inflate=0.5)
                 base_faces.extend(_voxel_layer(overlay_faces))
-            if name in ("right_arm", "left_arm"):
+            if name == "head" or name in ("right_arm", "left_arm"):
                 for face in base_faces:
                     face.joint = name
             self.faces.extend(base_faces)
         if cape is not None:
             cape = cape.convert("RGBA").resize((64, 32), Image.Resampling.NEAREST)
             cape_faces = _box(cape, (0, 0), (10, 16, 1), (-5, 7, -3.5, 5, 23, -2.5), cape=True)
-            self.cape_art = cape_faces[1].texture
+            back_face = cape_faces[1]
+            self.cape_preview_art = back_face.texture
             for face in cape_faces:
-                face.joint = "cape"
-            self.faces.extend(cape_faces)
+                start, across, down = face.vertices
+                end = tuple(across[axis] + down[axis] - start[axis] for axis in range(3))
+                if face.texture.height < 4 or abs(start[1] - down[1]) < 1:
+                    face.joint = "cape"
+                    face.cape_segment = 3 if face.normal == (0, -1, 0) else 0
+                    self.faces.append(face)
+                    continue
+                bands = 4
+                for segment in range(bands):
+                    top_px = round(face.texture.height * segment / bands)
+                    bottom_px = round(face.texture.height * (segment + 1) / bands)
+                    if bottom_px <= top_px:
+                        continue
+                    top_fraction = top_px / face.texture.height
+                    bottom_fraction = bottom_px / face.texture.height
+
+                    def interpolate(first, second, fraction):
+                        return tuple(first[axis] + (second[axis] - first[axis]) * fraction
+                                     for axis in range(3))
+
+                    texture = face.texture.crop((0, top_px, face.texture.width, bottom_px))
+                    texture.info.update(face.texture.info)
+                    panel = Face((interpolate(start, down, top_fraction),
+                                  interpolate(across, end, top_fraction),
+                                  interpolate(start, down, bottom_fraction)),
+                                 face.normal, texture, face.detail, "cape", segment)
+                    if face is back_face and segment == 0:
+                        self.cape_art = texture
+                    self.faces.append(panel)
         for vertices, normal, texture in cosmetics_faces:
             self.faces.append(Face(vertices, normal, texture, detail=bool(texture.info.get("cubeon_preview_detail"))))
         bounds = []
@@ -271,13 +338,16 @@ class CharacterModel:
 
         joints = {}
         if idle_phase is not None:
-            # The shoulders counter-swing and the hands rise outwards slightly.
-            # The feet and torso stay planted as in the vanilla idle pose.
-            swing = math.sin(idle_phase) * .075
-            roll = (1 - math.cos(idle_phase)) * .045
+            # Keep the feet and torso planted while the arms breathe and the
+            # head makes a small, relaxed nod and tilt.
+            swing = math.sin(idle_phase) * .14
+            roll = (1 - math.cos(idle_phase)) * .07
             joints["right_arm"] = _joint_rotation((-self._arm_pivot, 22, 0), swing, -roll)
             joints["left_arm"] = _joint_rotation((self._arm_pivot, 22, 0), -swing, roll)
-            cape_pitch += math.sin(idle_phase) * 2.5
+            head_pitch = math.sin(idle_phase) * math.radians(3.0)
+            head_roll = math.sin(idle_phase + .9) * math.radians(1.6)
+            head_yaw = math.sin(idle_phase + .35) * math.radians(8.0)
+            joints["head"] = _joint_rotation((0, 24, 0), head_pitch, head_roll, head_yaw)
         if cape_pitch:
             joints["cape"] = _joint_rotation((0, 23, -2.5), math.radians(cape_pitch))
 
@@ -286,7 +356,11 @@ class CharacterModel:
             if not detail and face.detail:
                 continue
             joint = joints.get(face.joint)
-            posed_normal = _rotate_joint(face.normal, joint, direction=True) if joint else face.normal
+            if face.joint == "cape" and face.cape_segment is not None:
+                posed_normal = _bend_cape(face.normal, face.cape_segment, idle_phase,
+                                          cape_pitch, direction=True)
+            else:
+                posed_normal = _rotate_joint(face.normal, joint, direction=True) if joint else face.normal
             normal = rotate(posed_normal, centered=False)
             if normal[2] <= 0.001:
                 continue
@@ -295,7 +369,12 @@ class CharacterModel:
                     continue
             elif index not in textures:
                 continue
-            vertices = [rotate(_rotate_joint(vertex, joint) if joint else vertex) for vertex in face.vertices]
+            if face.joint == "cape" and face.cape_segment is not None:
+                posed_vertices = [_bend_cape(vertex, face.cape_segment, idle_phase,
+                                             cape_pitch) for vertex in face.vertices]
+            else:
+                posed_vertices = [_rotate_joint(vertex, joint) if joint else vertex for vertex in face.vertices]
+            vertices = [rotate(vertex) for vertex in posed_vertices]
             projected = [(size[0] / 2 + vertex[0] * scale, size[1] / 2 - vertex[1] * scale) for vertex in vertices]
             visible.append(ProjectedFace(index, projected, vertices, normal, face.texture))
         return visible

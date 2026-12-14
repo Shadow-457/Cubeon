@@ -505,6 +505,10 @@ def section_runtime():
               ("server_settings", "Server settings"))
     try:
         _d3 = app_driver.build_headless()
+        # The server sub-tabs are mounted only after opening their parent
+        # Servers destination. Discover them through the same navigation path
+        # a user takes instead of clicking controls that are not mounted yet.
+        _d3.open_tab("server")
         _missing = []
         for _key, _title in _views:
             _d3.open_tab(_key)

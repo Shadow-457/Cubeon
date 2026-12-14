@@ -22,8 +22,8 @@ STEPS = 360
 SUPERSAMPLE = 1
 HOME_YAW, PITCH = 25.0, 10.0
 MAX_FRAMES = 64
-IDLE_FRAMES = 30
-IDLE_FRAME_MS = 100
+IDLE_FRAMES = 72
+IDLE_FRAME_MS = 42
 MAX_IDLE_CLIPS = 2
 WARDROBE_CAPE_PITCH = 14
 
@@ -121,7 +121,8 @@ class AppearancePreview:
         self.note.tooltip = hover_hint("Drag to rotate, use the arrows to turn, or reset to center.")
         self.gesture = ft.GestureDetector(
             content=self.scene, data="appearance-orbit", mouse_cursor=ft.MouseCursor.GRAB,
-            drag_interval=16, on_pan_start=self._drag_start,
+            drag_interval=16,
+            on_pan_start=self._drag_start,
             on_pan_update=self._drag_update, on_pan_end=self._drag_end,
         )
         self.viewport = ft.Container(
@@ -152,8 +153,13 @@ class AppearancePreview:
         return step if pitch == PITCH else (step, pitch)
 
     def _set_yaw(self, yaw):
+        self._set_camera(yaw)
+
+    def _set_camera(self, yaw, pitch=None):
         with self._lock:
             self.yaw = yaw % 360
+            if pitch is not None:
+                self.pitch = max(-35, min(35, float(pitch)))
             key = self._camera_key()
         self._show(key)
 
@@ -223,6 +229,9 @@ class AppearancePreview:
     def _publish_cape(self, generation, art):
         if self.include_cosmetics:
             return
+        preview_art = getattr(self._model, "cape_preview_art", None)
+        if preview_art is not None:
+            art = preview_art
         data = EMPTY_FRAME if art is None or not art.getbbox() else _png(art.resize((40, 64), Image.Resampling.NEAREST))
         with thread_safe_ui.TREE_LOCK, self._lock:
             if generation != self._generation:
@@ -279,8 +288,7 @@ class AppearancePreview:
     def reset(self, event=None):
         with self._lock:
             self._drag = None
-            self.pitch = PITCH
-        self._set_yaw(HOME_YAW)
+        self._set_camera(HOME_YAW, PITCH)
 
     def _drag_start(self, event):
         ft.context.disable_auto_update()
@@ -305,8 +313,8 @@ class AppearancePreview:
             position = event.local_position
             if not (math.isfinite(position.x) and math.isfinite(position.y)):
                 return
-            self.pitch = max(-35, min(35, pitch + (position.y - y) * .4))
-        self._set_yaw(yaw + (position.x - x) * .65)
+            next_pitch = max(-35, min(35, pitch + (position.y - y) * .4))
+        self._set_camera(yaw + (position.x - x) * .65, next_pitch)
 
     def _drag_end(self, event=None):
         ft.context.disable_auto_update()
@@ -381,7 +389,8 @@ class AppearancePreview:
         return render_frame(faces, textures, size=self.render_size, cancel=cancel)
 
     def _render_idle(self, model, textures, key, cancel):
-        frames = [self._render_image(model, textures, key, cancel, math.tau * index / IDLE_FRAMES)
+        frames = [self._render_image(model, textures, key, cancel,
+                                     math.tau * index / IDLE_FRAMES)
                   for index in range(IDLE_FRAMES)]
         if cancel.is_set():
             raise RenderCancelled()

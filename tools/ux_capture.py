@@ -73,8 +73,8 @@ CAPTURE_HEIGHT = int(os.environ.get("CUBEON_UX_HEIGHT", "900"))
 # The tabs we tour, in a natural top-to-bottom order. Keys match nav_items /
 # server_group_items in main.py; we navigate by key (never by the ambiguous
 # "Settings" label).
-TAB_ORDER = ["play", "mods", "modpacks", "chat", "profile",
-             "server_console", "server_plugins", "server_settings",
+TAB_ORDER = ["play", "mods", "modpacks", "chat", "profile", "server",
+             "server_overview", "server_console", "server_plugins", "server_settings",
              "stats", "settings", "screenshots"]
 KNOWN_KEYS = set(TAB_ORDER) | {"account"}
 
@@ -678,6 +678,10 @@ STATE_PLAN = [
      "Chat with no conversation: empty-state copy and the friends rail.", None),
     ("tab_profile", "Core tabs",
      "Cosmetics: skin pane, live preview, installed cards.", None),
+    ("tab_server", "Core tabs",
+     "Server overview: lifecycle actions, live readings, and server activity.", None),
+    ("tab_server_overview", "Core tabs",
+     "Server overview subpage: lifecycle actions and live readings.", None),
     ("tab_server_console", "Core tabs",
      "Server console with no instance: honest empty state vs. fake controls.", None),
     ("tab_server_settings", "Core tabs",
@@ -686,6 +690,8 @@ STATE_PLAN = [
      "Stats: counters and card rhythm; do zero-values look broken?", None),
     ("tab_settings", "Core tabs",
      "Settings (gear): grouped options, destructive items clearly separated.", None),
+    ("tab_screenshots", "Core tabs",
+     "Screenshots gallery empty state, toolbar, and content alignment.", None),
 
     # ---- mods tab, deep
     ("mods_browse_mods", "Mods tab",

@@ -16,9 +16,9 @@ from cubeon import thread_safe_ui
 from cubeon.background_refresh import BackgroundRefresh
 from cubeon.theme import (
     hover_hint,
-    BG, BORDER, DANGER, FONT_BODY,
+    BORDER, DANGER, FONT_BODY, FONT_DISPLAY, GLASS_BLUR_SOFT,
     RADIUS, ROW_HOVER, SURFACE_HI, SURFACE_MAX, TEXT, TEXT_DIM, TEXT_FAINT,
-    keyboard_target,
+    card, keyboard_target,
 )
 
 # A cache miss can decode an entire screenshot. Cap concurrent renders
@@ -449,7 +449,7 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None, initial_scan=Fa
     )
 
     folder_button.width = folder_button.height = 34
-    header_title = ft.Text(i18n.t("Screenshots"), size=23, color=TEXT, font_family=FONT_BODY,
+    header_title = ft.Text(i18n.t("Screenshots"), size=24, color=TEXT, font_family=FONT_DISPLAY,
                            weight=ft.FontWeight.W_600, expand=True,
                            max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
     back = [ft.IconButton(
@@ -474,8 +474,9 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None, initial_scan=Fa
     preview_canvas = ft.Container(
         ft.Stack([selected_image, ft.Container(selected_empty, alignment=ft.Alignment.CENTER)],
                  fit=ft.StackFit.EXPAND),
-        bgcolor=BG, border_radius=RADIUS, expand=True,
+        expand=True,
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        **card(padding=0, blur=GLASS_BLUR_SOFT),
     )
     preview_caption = ft.Row([
         ft.Column([selected_name, selected_meta], spacing=3, expand=True,

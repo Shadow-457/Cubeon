@@ -280,6 +280,7 @@ from cubeon.theme import (  # noqa: E402  (kept with the other token setup)
     TEXT, TEXT_DIM, TEXT_FAINT, DANGER, ON_DANGER, INFO, WARNING,
     FONT_DISPLAY, FONT_BODY, FONT_MONO,
     FONT_URLS, THEME, RADIUS, RADIUS_LG,
+    SPACE_XL, SPACE_XXL,
     CARD_FILL, CARD_BORDER, ROW_HOVER, ACCENT_TINT, ACCENT_TINT_HI, ACCENT_DEEP,
     card as glass_card,
 )
@@ -7964,7 +7965,7 @@ async def main(page: ft.Page):
 
     requested_modpacks = False
     requested_settings_section = None
-    TAB_SIDE_PADDING = 32
+    TAB_SIDE_PADDING = SPACE_XXL
 
     entry_queue = TabEntryQueue(page, _prepare_tab_entry)
 
@@ -8048,15 +8049,14 @@ async def main(page: ft.Page):
                     _style_nav_button(btn, is_active)
             nav_slider.select(SERVER_TOP_KEY if key in SERVER_GROUP_KEYS else key)
             if key not in _tab_views:
-                top = 24 + SERVER_SUBNAV_HEIGHT if key in SERVER_GROUP_KEYS else 24
-                pad = ft.Padding(TAB_SIDE_PADDING, top, TAB_SIDE_PADDING, 24)
+                top = SPACE_XL + SERVER_SUBNAV_HEIGHT if key in SERVER_GROUP_KEYS else SPACE_XL
+                pad = ft.Padding(TAB_SIDE_PADDING, top, TAB_SIDE_PADDING, SPACE_XL)
                 # Keep feature artwork full-bleed, behind the content padding.
                 if key == "mods":
                     pane_child = tabs[key]
                     pane_pad = 0
-                elif key in ({"chat", "profile", "stats"} | SERVER_GROUP_KEYS):
-                    tint = chrome_backdrop.CHROME_TINT if key == "chat" else None
-                    pane_child = _content_backdrop(ft.Container(tabs[key], padding=pad, expand=True), tint=tint)
+                elif key in ({"chat", "profile", "stats", "screenshots"} | SERVER_GROUP_KEYS):
+                    pane_child = _content_backdrop(ft.Container(tabs[key], padding=pad, expand=True))
                     pane_pad = 0
                 else:
                     pane_child = tabs[key]

@@ -36,14 +36,14 @@ from cubeon.mods import find_mod_icon_projects, is_cubeon_client_mod, resolve_pr
 from cubeon.theme import (
     hover_hint,
     ACCENT_HI, ACCENT_TINT, CARD_BORDER, CARD_FILL, INFO, ON_ACCENT,
-    RADIUS, ROW_HOVER, TEXT_FAINT, animated_switch, attach_hover,
+    RADIUS, ROW_HOVER, SPACE_XL, SPACE_XXL, TEXT_FAINT, animated_switch, attach_hover,
     pixel_divider, quiet_chip,
 )
 from ui import toast
 from ui.content_checks import show_content_issues
 from ui.content_states import empty_state
 from ui.content_tiles import (
-    SEARCH_DELAY, catalogue_views, set_catalogue_active, downloads_label, layout_tiles, loading_tiles,
+    GLASS_FIELD, SEARCH_DELAY, catalogue_views, set_catalogue_active, downloads_label, layout_tiles, loading_tiles,
     tile_grid, update_view_action,
 )
 from ui.chrome import SNAP
@@ -197,7 +197,7 @@ class ModsView:
             color=self.TEXT,
             hint_style=ft.TextStyle(color=self.TEXT_DIM, size=13),
             text_style=ft.TextStyle(size=13),
-            bgcolor=ft.Colors.with_opacity(0.45, '#000000'),
+            bgcolor=GLASS_FIELD,
             border_radius=RADIUS,
             height=36,
             dense=True,
@@ -260,7 +260,7 @@ class ModsView:
             color=self.TEXT,
             hint_style=ft.TextStyle(color=self.TEXT_DIM, size=13),
             text_style=ft.TextStyle(size=13),
-            bgcolor=ft.Colors.with_opacity(0.45, '#000000'),
+            bgcolor=GLASS_FIELD,
             border_radius=RADIUS,
             height=36,
             dense=True,
@@ -3897,7 +3897,7 @@ class ModsView:
             color=self.TEXT if selected else self.TEXT_DIM,
             bgcolor=ft.Colors.with_opacity(0.10, '#ffffff') if selected else 'transparent',
             overlay_color=ft.Colors.with_opacity(0.06, '#ffffff'),
-            shape=ft.RoundedRectangleBorder(radius=8),
+            shape=ft.RoundedRectangleBorder(radius=RADIUS),
             side=ft.BorderSide(1, 'transparent'),
             padding=ft.padding.Padding.symmetric(horizontal=14, vertical=6),
         )
@@ -3969,7 +3969,7 @@ def build_mods_tab(page: ft.Page, cfg: dict, state: dict, version_dropdown: ft.D
     root = view.mods_tab
     if backdrop is not None:
         root = backdrop(ft.Container(view.mods_tab, expand=True, padding=ft.padding.Padding.only(
-            left=28, right=28, top=16, bottom=20)))
+            left=SPACE_XXL, right=SPACE_XXL, top=SPACE_XL, bottom=SPACE_XL)))
         for hook in ('select_content_type', 'pack_detail_changed', 'close_detail', 'refresh_client_preference'):
             setattr(root, hook, getattr(view.mods_tab, hook))
     return root, view.refresh_mods_list, view.open_hook, view.refresh_browse_for_new_profile

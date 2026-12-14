@@ -218,8 +218,10 @@ class CosmeticsPicker(unittest.TestCase):
             textures={'texture.png': png(8, 8)}))
         page_jobs = []
         self.page.run_thread = page_jobs.append
+        loop_patch = patch.object(thread_safe_ui, 'has_ui_loop', return_value=True)
+        loop_patch.start()
+        self.addCleanup(loop_patch.stop)
         wardrobe = self.root.wardrobe
-        wardrobe.queue.deferred = True
         store = wardrobe.panes['store']
         self.cfg['active_aura_item'] = 'aura_butterfly'
         self.tab('Aura')
@@ -439,11 +441,13 @@ class CosmeticsPicker(unittest.TestCase):
     def test_native_category_preparation_coalesces_without_catalogue_reads_on_click(self):
         jobs = []
         self.page.run_thread = lambda callback: jobs.append(callback)
-        with patch.object(thread_safe_ui, 'has_ui_loop', return_value=True):
-            self.root = skin_ui.build_skin_section(self.page, self.cfg,
-                section_label=section_label, pixel_divider=pixel_divider, **THEME,
-                mc_version='1.21.11', mc_loader='fabric',
-                file_picker=ft.FilePicker(), cape_file_picker=ft.FilePicker())
+        loop_patch = patch.object(thread_safe_ui, 'has_ui_loop', return_value=True)
+        loop_patch.start()
+        self.addCleanup(loop_patch.stop)
+        self.root = skin_ui.build_skin_section(self.page, self.cfg,
+            section_label=section_label, pixel_divider=pixel_divider, **THEME,
+            mc_version='1.21.11', mc_loader='fabric',
+            file_picker=ft.FilePicker(), cape_file_picker=ft.FilePicker())
         with patch.object(cosmetics, 'items', wraps=cosmetics.items) as catalogue:
             self.tab('Back')
             self.tab('Head')

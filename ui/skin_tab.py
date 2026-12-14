@@ -38,6 +38,7 @@ from cubeon import i18n
 from cubeon.theme import (
     hover_hint,
     RADIUS,
+    SPACE_SM, SPACE_MD, SPACE_LG, SPACE_XL,
     attach_hover,
     ACCENT_TINT, ACCENT_TINT_HI,
     text_tab,
@@ -1449,14 +1450,14 @@ class WardrobeHeader:
         self.tabs = {p.id: text_tab(p.label, selected=p.id == selected,
                                     on_click=lambda e, k=p.id: on_select(k))
                      for p in panes}
-        tab_row = ft.Row(list(self.tabs.values()), spacing=12, wrap=True,
-                         run_spacing=6, data="wardrobe-categories")
+        tab_row = ft.Row(list(self.tabs.values()), spacing=SPACE_MD, wrap=True,
+                         run_spacing=SPACE_SM, data="wardrobe-categories")
         self.slot = ft.Container(width=self.ACTION_WIDTH, height=self.HEIGHT,
                                  alignment=ft.Alignment.CENTER_RIGHT)
         self.view = ft.Container(
             ft.Row([ft.Container(content=tab_row, expand=True), self.slot],
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=ft.Padding.symmetric(horizontal=14, vertical=6),
+            padding=ft.Padding.symmetric(horizontal=SPACE_MD, vertical=SPACE_SM),
             bgcolor=GLASS, border=ft.Border.all(1, GLASS_EDGE),
             border_radius=RADIUS, data="wardrobe-header",
         )
@@ -1471,7 +1472,7 @@ class WardrobeLayout:
     """Responsive sizing. Event handlers only record measurements; a throttled
     apply() computes the target and touches only what actually changed."""
     COMPACT_BELOW = 760
-    SPACING, PANEL_PADDING = 16, 24
+    SPACING, PANEL_PADDING = SPACE_LG, SPACE_XL
     NAME_TAG_HEIGHT = 32
 
     def __init__(self, ctx: Context, holder: ft.Control, name_tag: ft.Control, measure_viewport: bool):
@@ -1670,7 +1671,7 @@ class Wardrobe:
             tooltip=hover_hint("Change player name") if on_edit_username else None,
             style=ft.ButtonStyle(
                 color=tokens.text, bgcolor=GLASS_DARK, overlay_color=GLASS_HOVER,
-                shape=ft.RoundedRectangleBorder(radius=4),
+                shape=ft.RoundedRectangleBorder(radius=RADIUS),
                 padding=ft.Padding.symmetric(horizontal=10), visual_density=ft.VisualDensity.COMPACT,
                 side=ft.BorderSide(1, GLASS_EDGE),
             ),
@@ -1681,7 +1682,7 @@ class Wardrobe:
                     font_family=tokens.font_display),
             self.header.view,
             self.layout.view,
-        ], spacing=14, opacity=0)      # revealed once everything is measured
+        ], spacing=SPACE_LG, opacity=0)      # revealed once everything is measured
         self.layout.section = self.view
         self.view.set_viewport_height = self.layout.set_viewport_height
         self.view.wardrobe = self
