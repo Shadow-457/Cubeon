@@ -20,9 +20,6 @@ _sandbox_home.isolate()
 from cubeon import rust_engine as rust, paths, launch, versions, watchdog
 from ui.versions import VersionPicker
 from app_driver import DriverPage
-import build_rust_engine
-import fetch_rust_build_inputs
-from publish_rust_beta import verify_archive
 
 
 def bundle(directory, *, manifest=None):
@@ -53,36 +50,6 @@ class RustEngineTests(unittest.TestCase):
         self.patch = patch.object(paths, "CUBEON_HOME", str(self.home / "launcher"))
         self.patch.start()
         self.addCleanup(self.patch.stop)
-
-    @unittest.skipUnless((build_rust_engine.SOURCE / 'Cargo.toml').is_file(),
-                         'Owner Rust source is local; published archives are verified separately')
-    def test_packaged_profiles_keep_hashes_notices_and_exclude_game_assets(self):
-        binaries = self.home / "binaries"
-        binaries.mkdir()
-        for name in (rust._exe("cubeon-rust"), rust._exe("cubeon-rust-prepare")):
-            (binaries / name).write_bytes(b"owned executable fixture")
-        exporters = self.home / "exporters"
-        classes = exporters / "client/dev/cubeonlab/parity"
-        classes.mkdir(parents=True)
-        (classes / "Fixture.class").write_bytes(b"original class fixture")
-        (exporters / "manifest.json").write_text("{}")
-        (exporters / "minecraft-assets.png").write_bytes(b"must not ship")
-        for profile in ("fast", "release"):
-            with self.subTest(profile=profile):
-                destination = self.home / profile / rust.platform_tag()
-                build_rust_engine.package(binaries, exporters, destination, build_profile=profile)
-                metadata = json.loads((destination / "cubeon-runtime.json").read_text())
-                self.assertEqual(metadata["build_profile"], profile)
-                self.assertEqual(metadata["upstream_commit"], "e42f66f356a06d2217c9468870bc92a8418a9282")
-                self.assertTrue((destination / "LICENSES/MIT.txt").is_file())
-                self.assertIn("GNU LESSER GENERAL PUBLIC LICENSE", (destination / "LICENSE").read_text())
-                self.assertTrue(rust._runtime_valid(destination))
-                for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-                    self.assertEqual((destination / notice).read_bytes(),
-                                     (build_rust_engine.SOURCE / notice).read_bytes())
-                self.assertFalse((destination / "exporters/minecraft-assets.png").exists())
-                item = build_rust_engine.archive_bundle(destination)
-                verify_archive(destination.parent / item["url"].rsplit("/", 1)[-1], rust.platform_tag())
 
     def test_paths_are_separate_and_reject_symlinks(self):
         native = Path(paths.game_dir_for(rust.INSTANCE_ID, create=False))
@@ -326,7 +293,7 @@ class RustEngineTests(unittest.TestCase):
         self.assertFalse(rust._download_url("https://github.com/horizon-rust/horizon/releases/download/v/test"))
         self.assertTrue(rust._download_url(rust.RELEASE_BASE + "/runtime.zip"))
         self.assertFalse(rust._download_url('https://release-assets.githubusercontent.com/file'))
-        self.assertFalse(rust._download_url('https://github.com/Shadow-457/Cubeon/releases/download/rust-26.3-beta.2/runtime.zip'))
+        self.assertFalse(rust._download_url('https://github.com/cubeon-dev/cubeon_launcher/releases/download/rust-26.3-beta.2/runtime.zip'))
         self.assertFalse(rust._download_url(rust.RELEASE_BASE.replace('beta.3', 'beta.99') + '/runtime.zip'))
         self.assertFalse(rust._download_url(rust.RELEASE_BASE.replace('workers.dev', 'workers.dev.attacker.invalid') + '/runtime.zip'))
         with patch.dict(os.environ, {"HORIZON_SESSION": "secret", "LIBGL_ALWAYS_SOFTWARE": "1"}):
@@ -623,7 +590,7 @@ class RustPickerTests(unittest.TestCase):
         self.assertEqual(modes[-1], "download")
         selected.value = "26.3"
         scope["_sync_play_button"]()
-        self.assertEqual(modes[-1], "incomplete")
+        self.assertEqual(modes[-1], "retry_install")
 
     def test_existing_picker_offers_26_3_offline_and_commits_only_at_finish(self):
         committed = []
@@ -663,76 +630,6 @@ class RustPickerTests(unittest.TestCase):
         state["selected_version"] = "26.3"
         self.assertTrue(scope["_hosting_allowed"]("26.3"))
         self.assertFalse(scope["_hosting_allowed"](rust.INSTANCE_ID))
-
-
-class RustBuildInputTests(unittest.TestCase):
-    def setUp(self):
-        import minecraft_launcher_lib as mll
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.manifest = self.root / "build/rust-inputs/versions/26.3/26.3.json"
-        self.server = b"pinned server resource fixture"
-        self.server_url = "https://piston-data.mojang.com/fixture/server.jar"
-        self.original = json.dumps({"id": "26.3", "assetIndex": {"id": "34"}, "downloads": {"server": {
-            "url": self.server_url, "sha1": hashlib.sha1(self.server).hexdigest()}}}).encode()
-        self.pinned = hashlib.sha1(self.original).hexdigest()
-        self.accepted = self.original.replace(b'"34"', b'"35"')
-        lock = self.root / "native/cubeon-rust/research-lock.json"
-        lock.parent.mkdir(parents=True)
-        lock.write_text(json.dumps({"minecraft": {"version": "26.3", "manifest_sha1": self.pinned,
-            "accepted_manifest_sha1": [hashlib.sha1(self.accepted).hexdigest()],
-            "server_sha1": hashlib.sha1(self.server).hexdigest()}}))
-        for context in (patch.object(fetch_rust_build_inputs, "ROOT", self.root),
-                        patch.object(mll.install, "install_minecraft_version", side_effect=self.install)):
-            context.start()
-            self.addCleanup(context.stop)
-
-    def install(self, version, directory, **kwargs):
-        self.assertEqual(version, "26.3")
-        self.assertEqual(Path(directory), self.root / "build/rust-inputs")
-        self.assertIn(self.manifest.read_bytes(), (self.original, self.accepted),
-                      "Libraries and assets must resolve from an accepted manifest")
-
-    def download(self, destination, url, **kwargs):
-        data = self.server if url == self.server_url else self.original
-        self.assertEqual(kwargs["expected_hash"], ("sha1", hashlib.sha1(data).hexdigest()))
-        self.assertTrue(kwargs["url_validator"](url))
-        Path(destination).write_bytes(data)
-
-    def test_fresh_and_republished_inputs_use_the_pin_before_installing(self):
-        for existing in (None, b'{"id":"26.3","rewritten":true}'):
-            with self.subTest(existing=existing):
-                if self.manifest.exists():
-                    self.manifest.unlink()
-                if existing is not None:
-                    self.manifest.parent.mkdir(parents=True, exist_ok=True)
-                    self.manifest.write_bytes(existing)
-                with patch.object(fetch_rust_build_inputs.net, "download_to", side_effect=self.download) as download:
-                    fetch_rust_build_inputs.main()
-                self.assertEqual([call.args[1] for call in download.call_args_list], [
-                    f"https://piston-meta.mojang.com/v1/packages/{self.pinned}/26.3.json", self.server_url])
-                self.assertEqual(self.manifest.read_bytes(), self.original)
-
-    def test_all_accepted_cached_inputs_skip_the_manifest_download(self):
-        self.manifest.parent.mkdir(parents=True)
-        for data in (self.original, self.accepted):
-            with self.subTest(checksum=hashlib.sha1(data).hexdigest()):
-                self.manifest.write_bytes(data)
-                with patch.object(fetch_rust_build_inputs.net, "download_to", side_effect=self.download) as download:
-                    fetch_rust_build_inputs.main()
-                self.assertEqual([call.args[1] for call in download.call_args_list], [self.server_url])
-                self.assertEqual(self.manifest.read_bytes(), data)
-
-    def test_an_installer_rewrite_cannot_bypass_the_source_pin(self):
-        import minecraft_launcher_lib as mll
-        def rewrite(*args, **kwargs):
-            self.manifest.write_bytes(b'{"id":"26.3","rewritten":true}')
-        with patch.object(fetch_rust_build_inputs.net, "download_to", side_effect=self.download) as download, \
-                patch.object(mll.install, "install_minecraft_version", side_effect=rewrite):
-            with self.assertRaisesRegex(RuntimeError, "Mojang manifest changed"):
-                fetch_rust_build_inputs.main()
-        self.assertEqual(download.call_count, 1, "Unverified inputs cannot publish a server JAR")
 
 
 if __name__ == "__main__":

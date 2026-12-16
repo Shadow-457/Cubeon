@@ -23,7 +23,7 @@ on:
 #     it Latest only if it is ahead of what is already public, so re-publishing
 #     an older build can't move /releases/latest backwards). Nothing is
 #     user-visible until then, which is the whole point: /releases/latest feeds
-#     both the in-app updater and worker/cubeon-downloads.js, so a half-uploaded
+#     both the in-app updater and the website download Worker, so a half-uploaded
 #     release would offer a download that 404s.
 #   * a human-made TAG push (v*) skips the version maths entirely: the tag IS
 #     the version, and it gets the same draft -> verify -> publish treatment.
@@ -82,13 +82,6 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Check public APIs
-        run: |
-          node worker/test-cosmetics.mjs
-          node worker/test-neon-cosmetics.cjs
-          node worker/test-online.mjs
-          node tools/test_website_store.cjs
-
       - name: Run test suite
         env:
           FULL_TEST_SUITE: ${{ github.event_name == 'workflow_dispatch' && inputs.full_tests }}
@@ -126,10 +119,6 @@ jobs:
               tools/test_game_feature_switches.py
               tools/test_modpacks.py
               tools/test_modpacks_cf_keyless.py
-              tools/test_mod_matrix.py
-              tools/test_mod_compile.py
-              tools/test_client_startup.py
-              tools/test_peer_skins.py
               tools/test_chat_ux.py
               tools/test_auto_update.py
               tools/test_release_version.py
@@ -138,16 +127,8 @@ jobs:
             test_timeout=60
           fi
           for t in "${tests[@]}"; do
-            # Gradle-based jar assembly needs network + minutes; compile
-            # checking (test_mod_compile) stays, building does not.
             case "$t" in
               tools/test_visual_*.py) echo "skip (manual) $t"; continue;;
-              tools/test_cosmetic_elytra_native.py|tools/test_cosmetic_store_native.py|tools/test_live_cape_native.py|tools/test_client_263_native.py|tools/test_gif_capes_native.py|tools/test_lod_native.py|tools/test_rust_engine_native.py|tools/test_rust_profile_native.py)
-                echo "skip (installed game + graphical desktop) $t"; continue;;
-              tools/test_camera_blur_gpu.py)
-                echo "skip (local OpenGL/EGL GPU probe) $t"; continue;;
-              tools/test_webdoctor_browser.py|tools/test_website_browser.py)
-                echo "skip (opt-in Playwright browser checks) $t"; continue;;
               # Spawns REAL flet GUI clients (wedge detector + software-GL
               # ladder); has no display on CI and fails there identically
               # (documented 2026-10-14: fails the same on a clean tree).
@@ -694,7 +675,7 @@ jobs:
       - name: Verify every asset landed
         # A release that goes public missing a binary is worse than a late
         # release: /releases/latest feeds the in-app updater AND
-        # worker/cubeon-downloads.js, so the offer would 404 for every user on
+        # the download Worker, so the offer would 404 for every user on
         # the new version. Assert instead of hoping.
         shell: bash
         env:

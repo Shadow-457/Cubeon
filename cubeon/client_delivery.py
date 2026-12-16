@@ -49,6 +49,8 @@ def cached(bracket):
         if not _release_valid(receipt, bracket):
             return None
         expected = cubeonfriends._full_v2_version(bracket, cubeonfriends._matrix().get('client_v2', {}))
+        if receipt['full_client'] != bool(expected):
+            return None
         if expected and (not receipt['full_client'] or _version(receipt['version']) < _version(expected)):
             return None
         filename = receipt['filename']
@@ -81,6 +83,10 @@ def fetch(bracket, status_cb=None, *, force=False):
         release = json.loads(cosmetics_store._bytes(endpoint, 10000))
         if not _release_valid(release, bracket):
             raise ValueError('The client service returned an invalid release.')
+        expected_full = bool(cubeonfriends._full_v2_version(
+            bracket, cubeonfriends._matrix().get('client_v2', {})))
+        if release['full_client'] != expected_full:
+            return None
         # A remote fallback must never downgrade a newer bundle shipped locally.
         local = cubeonfriends._full_v2_version(bracket, cubeonfriends._matrix().get('client_v2', {}))
         if local and (not release['full_client'] or _version(release['version']) < _version(local)):

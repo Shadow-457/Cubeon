@@ -36,7 +36,7 @@ with Friends can include voice audio by installing both `sounddevice` and
 requirements and PyInstaller.
 
 Current jar assembly needs Gradle and JDK 25 or newer. The script reads
-`mod/brackets.json` and verifies the bracket-specific contents. A Java stub
+`assets/brackets.json` and verifies the bracket-specific contents. A Java stub
 compile test is not equivalent to rebuilding these jars.
 
 The Windows build extracts Flet into the installer payload and checks for its
@@ -180,7 +180,7 @@ before changing that policy.
 
 - Bundle the Flet desktop client at build time. A frozen app must not depend
   on installing or downloading its window client on first launch.
-- Include the staged `assets/` and `mod/brackets.json`, including the required
+- Include the staged `assets/` and `assets/brackets.json`, including the required
   companion jars but not the on-demand Connect plugin.
 - Collect the Python modules and binaries used by Flet and
   `minecraft_launcher_lib`.
@@ -300,7 +300,7 @@ The Mac DMG repair workflow refreshes an existing manifest after both images
 are replaced, keeping its checksums aligned with the repaired assets.
 
 Renaming an asset requires corresponding changes to the workflow and
-`worker/cubeon-downloads.js`.
+the download Worker in `cubeon_web`.
 
 ## Verify the artifact
 

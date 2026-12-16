@@ -13,9 +13,6 @@ provide the implementation details.
 - [Contributing](development/development-workflow.md): make and verify changes.
 - [Testing](development/testing.md): smoke checks, regression suites, and UI checks.
 - [Instance migration](development/instance-storage-redesign.md): content isolation, recovery and folder layout.
-- [Native Rust beta](development/horizon-integration-plan.md): supported behavior, builds and verification limits.
-- [Website Doctor](development/website-doctor.md): Groq/Kilo setup and log-transfer contracts.
-- [Website SEO](development/website-seo.md): crawl files, canonical URLs and Search Console setup.
 - [Security reporting](../SECURITY.md): report a vulnerability privately.
 
 ## Architecture
@@ -26,20 +23,14 @@ provide the implementation details.
 - [Mod management](architecture/mod-management.md): installation and dependencies.
 - [Friends](architecture/friends.md): service ownership and chat integration.
 - [Networking](architecture/p2p.md): sessions, tunnels, and world sharing.
-- [Infrastructure](architecture/infrastructure.md): hosted services.
 - [Data flow](architecture/data-flow.md) and [diagrams](architecture/diagrams-flows.md).
 
-## Backend
+## Related repositories
 
-Protocol references describe the client/Worker boundary. Check the linked
-source and contract tests when changing a route or message format.
-
-- [Skins and capes](protocols/skins-api.md)
-- [Neon cosmetics store](development/cosmetics-store.md): sample, owner uploads and public downloads.
-- [Client delivery](development/client-delivery.md): Neon client releases, instance downloads and version badges.
-- [Invite codes](protocols/invites-api.md)
-- [Friends WebSocket](protocols/friends-api.md)
-- [Worker deployment](../worker/README.md)
+Hosted services, the website, the in-game client, and Cubeon Bench live in
+their own repositories under the [cubeon-dev](https://github.com/cubeon-dev)
+organization. The launcher still talks to those services; protocol and
+deployment documentation lives alongside the code that implements them.
 
 ## Builds and releases
 

@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Include enough detail to reproduce the problem. Remove credentials, identity data, and private server addresses from attachments.
-        Report security vulnerabilities privately using the [security policy](https://github.com/Shadow-457/Cubeon/blob/main/SECURITY.md).
+        Report security vulnerabilities privately using the [security policy](https://github.com/cubeon-dev/cubeon_launcher/blob/main/SECURITY.md).
   - type: input
     id: version
     attributes:

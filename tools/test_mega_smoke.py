@@ -41,7 +41,7 @@ sys.path.insert(0, REPO)
 
 SKIP_DIRS = {"archive", "dist", "build", ".git", "__pycache__",
              "node_modules", ".wrangler", "agents"}
-CHECK_SUBDIRS = ("cubeon", "ui", "tools", "worker", "templates")
+CHECK_SUBDIRS = ("cubeon", "ui", "tools", "templates")
 
 # section_imports() calls _sandbox_home.isolate(), which rewrites HOME in this
 # process. Child suites inherit os.environ, and a rewritten HOME hides flet in
@@ -313,7 +313,7 @@ def section_contracts():
 
     # 3f. Shipped artifacts carry no readable source. Every packaging path
     # must keep palettes bytecode-only (--collect-submodules templates) and
-    # bundle ONLY mod/brackets.json - copying templates/ as data (7 scripts
+    # bundle assets/brackets.json - copying templates/ as data (7 scripts
     # used to) put readable .py in the exe/AppImage/deb, and one macOS script
     # copied the whole Java mod tree. collect_all() defaults to
     # include_py_files=True (collect_data_files defaults to False), so the
@@ -579,14 +579,14 @@ def section_runtime():
 
 # ----------------------------------------------------------- 6. sub-suites ----
 SUITES = [
-    "test_friends_service.py", "test_friends.py", "test_mod_bridge.py", "test_chat_stack.py", "test_in_game_chat.py", "test_mod_file_count.py",
+    "test_friends_service.py", "test_friends.py", "test_in_game_chat.py",
     "test_chat_connection.py", "test_chat_poll_locking.py", "test_quit_game.py",
     "test_content_search_recovery.py",
     "test_new_instance_steps.py", "test_launch_memory.py",
     "test_forge189_client.py", "test_native_client.py",
     "test_game_feature_switches.py",
     "test_perf_loader_support.py",
-    "test_capes.py", "test_builtin_capes.py", "test_gif_capes.py", "test_ingame_skins.py", "test_peer_skins.py", "test_ui_smoke.py", "test_winwindow.py",
+    "test_capes.py", "test_builtin_capes.py", "test_gif_capes.py", "test_ingame_skins.py", "test_ui_smoke.py", "test_winwindow.py",
     "test_winchrome.py",
     "test_startup.py",
     "test_source_runtime.py", "test_startup_recovery.py",
@@ -602,7 +602,7 @@ SUITES = [
     "test_mod_prelaunch_dependencies.py", "test_mod_resolver.py", "test_content_checks.py", "test_fuzzy_search.py", "test_mod_install_graph.py", "test_doctor_reporting.py",
     "test_instances.py", "test_instance_storage.py", "test_version_art_cache.py", "test_version_ui.py",
     "test_install_cancel.py",
-    "test_wedge_watchdog.py", "test_web_download_count.py",
+    "test_wedge_watchdog.py",
     "test_faces.py", "test_chat_optimistic.py", "test_chat_ux.py", "test_chat_avatar_stability.py", "test_toast.py", "test_render_compat.py",
     "test_osnotify.py",
     "test_i18n.py", "test_launcher_preferences.py", "test_color_studio.py", "test_doctor_background.py",
@@ -624,9 +624,8 @@ SUITES = [
     "test_winproc.py", "test_authme_config.py", "test_cosmetics_picker.py",
     "test_version_path_safety.py", "test_mod_install_cancel.py",
     "test_scrolling.py",
-    "test_full_bright.py", "test_hud_debug_visibility.py",
     "test_appearance_preview.py", "test_loader_content_rules.py",
-    "test_cosmetics.py", "test_cosmetic_renderers.py", "test_cosmetic_elytra.py", "test_cosmetic_animation.py", "test_wing_action.py", "test_zoom.py", "test_freelook.py", "test_camera_blur.py", "test_camera_blur_lifecycle.py", "test_enemy_health.py", "test_emotes.py", "test_emote_models.py", "test_emote_wheel.py", "test_client_ui.py", "test_client_startup.py", "test_skin_models.py", "test_local_api_emotes.py", "test_window_close.py",
+    "test_cosmetics.py", "test_emotes.py", "test_skin_models.py", "test_local_api_emotes.py", "test_window_close.py",
     "test_mod_ui_stability.py",
     "test_ui_image_memory.py",
     "test_screenshot_gallery.py",

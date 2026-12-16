@@ -326,7 +326,7 @@ in game by the Cubeon Client mod.
 **How it works:**
 1. `tools/gen_cosmetics.py` is the only art source. It paints each item's
    atlas and writes both `assets/cosmetics/` (launcher preview) and the
-   identical bundle under `mod/src/main/resources/assets/cubeon-client/`.
+   identical bundle under the bundled client assets.
 2. `preview_faces(item)` returns the same quads the Java renderer
    (`CosmeticGeometry.java`) emits; `tools/test_cosmetics.py` compiles the Java
    side and compares every quad and texture tile.

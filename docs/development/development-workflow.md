@@ -43,16 +43,17 @@ in the change description or completion note.
 - Shared downloads must not mix the active content of different instances.
 - Persistent state uses the existing atomic-write helpers.
 - Client and Worker changes must preserve their protocol contract.
-- Mod version routing is defined in `mod/brackets.json`.
+- Mod version routing is defined in `assets/brackets.json`.
 
 Owners with the private source can assemble the Fabric bundle with
 `python tools/build_mod_jars.py --client-v2`. The command builds the full
 client for the bracket declared in the matrix and uses the native compatibility
-sources in `mod/` for the other releases. The launcher reads the versioned
+sources in `cubeon_client` for the other releases. The launcher reads the versioned
 JARs from `assets/jars/client-v2/` as offline fallbacks. The full ports declared
 in `client_v2.full_ports` use the private source too. Fabric instance preparation
 downloads published releases from Neon through the public client Worker.
-See [Client delivery](client-delivery.md) for publishing and validation.
+Client delivery publishing and validation live in the `cubeon_client` and
+`cubeon_web` repositories.
 
 See [Architecture](../architecture/overview.md) for the relevant modules.
 
@@ -66,7 +67,7 @@ python tools/test_mega_smoke.py
 ```
 
 For a broader regression run, use `python tools/test_mega_smoke.py --suites`.
-For Worker changes, run `node worker/test-worker.mjs` and the affected
+For hosted-service changes, run the affected Worker tests in `cubeon_web` and the
 client contract tests. For mod changes, run the Java compile and version
 matrix checks listed in [Testing](testing.md).
 

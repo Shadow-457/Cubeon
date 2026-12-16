@@ -85,8 +85,12 @@ class WebDoctorTests(unittest.TestCase):
     def test_javascript_core(self):
         node = shutil.which('node')
         if not node: self.skipTest('Node is required for website checks')
-        subprocess.run([node, str(ROOT / 'tools/test_webdoctor_core.cjs')], check=True, cwd=ROOT, timeout=30)
-        subprocess.run([node, str(ROOT / 'tools/test_webdoctor_endpoint.cjs')], check=True, cwd=ROOT, timeout=30)
+        core = ROOT / 'tools/test_webdoctor_core.cjs'
+        endpoint = ROOT / 'tools/test_webdoctor_endpoint.cjs'
+        if not (core.is_file() and endpoint.is_file()):
+            self.skipTest('Website Doctor JS tests live in cubeon_web')
+        subprocess.run([node, str(core)], check=True, cwd=ROOT, timeout=30)
+        subprocess.run([node, str(endpoint)], check=True, cwd=ROOT, timeout=30)
 
 if __name__ == '__main__':
     unittest.main()

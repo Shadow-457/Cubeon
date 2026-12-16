@@ -405,8 +405,8 @@ class ReleaseTests(unittest.TestCase):
             update.parse_release(data, "linux", "1.4.9")
 
     def test_redirect_validation_and_tls(self):
-        for url in ("http://github.com/Shadow-457/Cubeon/releases/download/v1.4.11/x", "https://github.com.evil/x",
-                    "https://user@github.com/Shadow-457/Cubeon/releases/download/x", "https://github.com:444/x",
+        for url in ("http://github.com/cubeon-dev/cubeon_launcher/releases/download/v1.4.11/x", "https://github.com.evil/x",
+                    "https://user@github.com/cubeon-dev/cubeon_launcher/releases/download/x", "https://github.com:444/x",
                     "https://github.com/Other/Repo/releases/download/x", "https://objects.githubusercontent.com/x#fragment",
                     "https://objects.githubusercontent.com\\@evil/x", "https://objects.githubusercontent.com/\nx"):
             with self.subTest(url=url):

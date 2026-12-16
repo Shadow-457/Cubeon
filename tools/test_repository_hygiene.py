@@ -81,7 +81,7 @@ def main():
             plugin not in tracked and plugin in ignored,
         "companion mod jars remain bundled": any(path.startswith("assets/jars/cubeon-client-") for path in tracked),
         "bundled client jars contain the cosmetic catalogue": not stale_jars,
-        "the Gradle wrapper remains available": "mod/gradle/wrapper/gradle-wrapper.jar" in tracked,
+        "the packaging bracket matrix remains available": "assets/brackets.json" in tracked,
         "local agent references are not distributed": not agent_files,
         "local agent references remain ignored": set(agent_samples) <= ignored,
         "the optional local module index stays concise": len(index.splitlines()) <= 300,
@@ -91,7 +91,7 @@ def main():
                 "docs/user-guide.md", "docs/architecture/overview.md",
                 "docs/development/testing.md", "docs/release/windows-smoke-test.md",
                 "docs/reports/2026-09-17-bug-report.md")),
-        "README uses the actual website screenshot": 'src="web/assets/cubeon-play.webp"' in readme,
+        "README uses the actual website screenshot": 'src="https://www.ylet.online/assets/cubeon-play.webp"' in readme,
         "README badges are flat-square with a live release version":
             "style=flat-square" in readme and "img.shields.io/github/v/release/" in readme,
         "new captures do not repopulate the agent docs":

@@ -130,45 +130,49 @@ check("secrets are long enough to be unguessable",
       all(len(s) >= 40 for s in secrets_seen), f"min={min(len(s) for s in secrets_seen)}")
 check("secrets survive an HTTP header unencoded",
       all(re.fullmatch(r"[A-Za-z0-9_-]+", s) for s in secrets_seen))
-# The Worker's own bearer regex has to accept what this produces, or every
-# publish 401s in production while every local test passes. Compare by
-# compiling the Worker's actual character class - checking membership in the
-# raw class *string* would silently pass anything, since 'q' is not literally
-# in "A-Za-z0-9._~+/=-".
-worker_src = open(os.path.join(PROJECT, "worker", "cubeon-invites.js"),
-                  encoding="utf-8").read()
-bearer_re = re.search(r"\^Bearer \((\[[^\]]+\]\{\d+,\d+\})\)\$", worker_src)
-check("Worker's bearer pattern was found in source", bearer_re is not None)
-if bearer_re:
-    worker_bearer = re.compile("^" + bearer_re.group(1) + "$")
-    check("Worker accepts the secrets this module generates",
-          all(worker_bearer.match(s) for s in secrets_seen),
-          f"worker accepts {bearer_re.group(1)}; "
-          f"first rejected: "
-          f"{next((s for s in secrets_seen if not worker_bearer.match(s)), '-')!r}")
-    # token_urlsafe emits base64url, so these two characters appear routinely
-    # and are exactly what a hand-written class tends to forget.
-    check("...including the '-' and '_' that base64url produces",
-          worker_bearer.match("a" * 20 + "-_") is not None)
+import os as _os
+if _os.path.exists(os.path.join(PROJECT, "worker", "cubeon-invites.js")):
+    # The Worker's own bearer regex has to accept what this produces, or every
+    # publish 401s in production while every local test passes. Compare by
+    # compiling the Worker's actual character class - checking membership in the
+    # raw class *string* would silently pass anything, since 'q' is not literally
+    # in "A-Za-z0-9._~+/=-".
+    worker_src = open(os.path.join(PROJECT, "worker", "cubeon-invites.js"),
+                      encoding="utf-8").read()
+    bearer_re = re.search(r"\^Bearer \((\[[^\]]+\]\{\d+,\d+\})\)\$", worker_src)
+    check("Worker's bearer pattern was found in source", bearer_re is not None)
+    if bearer_re:
+        worker_bearer = re.compile("^" + bearer_re.group(1) + "$")
+        check("Worker accepts the secrets this module generates",
+              all(worker_bearer.match(s) for s in secrets_seen),
+              f"worker accepts {bearer_re.group(1)}; "
+              f"first rejected: "
+              f"{next((s for s in secrets_seen if not worker_bearer.match(s)), '-')!r}")
+        # token_urlsafe emits base64url, so these two characters appear routinely
+        # and are exactly what a hand-written class tends to forget.
+        check("...including the '-' and '_' that base64url produces",
+              worker_bearer.match("a" * 20 + "-_") is not None)
 
-print("\n4. the launcher's alphabet matches the Worker's regex")
-# The one cross-language coupling in the whole feature.
-worker_alpha = re.search(r"CODE_RE = /\^CUBE-\[([A-Z0-9]+)\]", worker_src)
-check("Worker CODE_RE was found in source", worker_alpha is not None)
-if worker_alpha:
-    check("alphabets are identical",
-          worker_alpha.group(1) == invites.ALPHABET,
-          f"worker={worker_alpha.group(1)}\n       python={invites.ALPHABET}")
-check("Worker group length matches",
-      f"{{{invites.GROUP_LEN}}}" in worker_src)
-check("Worker prefix matches", f"/^{invites.PREFIX}-" in worker_src)
+    print("\n4. the launcher's alphabet matches the Worker's regex")
+    # The one cross-language coupling in the whole feature.
+    worker_alpha = re.search(r"CODE_RE = /\^CUBE-\[([A-Z0-9]+)\]", worker_src)
+    check("Worker CODE_RE was found in source", worker_alpha is not None)
+    if worker_alpha:
+        check("alphabets are identical",
+              worker_alpha.group(1) == invites.ALPHABET,
+              f"worker={worker_alpha.group(1)}\n       python={invites.ALPHABET}")
+    check("Worker group length matches",
+          f"{{{invites.GROUP_LEN}}}" in worker_src)
+    check("Worker prefix matches", f"/^{invites.PREFIX}-" in worker_src)
 
-# And end-to-end: real generated codes must satisfy the Worker's actual regex.
-if worker_alpha:
-    js_equivalent = re.compile(
-        f"^CUBE-[{worker_alpha.group(1)}]{{4}}-[{worker_alpha.group(1)}]{{4}}$")
-    check("every generated code passes the Worker's regex",
-          all(js_equivalent.match(c) for c in codes))
+    # And end-to-end: real generated codes must satisfy the Worker's actual regex.
+    if worker_alpha:
+        js_equivalent = re.compile(
+            f"^CUBE-[{worker_alpha.group(1)}]{{4}}-[{worker_alpha.group(1)}]{{4}}$")
+        check("every generated code passes the Worker's regex",
+              all(js_equivalent.match(c) for c in codes))
+else:
+    print("\nWorker source checks skipped (worker lives in cubeon_web)")
 
 # ------------------------------------------------------------ local record ---
 print("\n5. local record")

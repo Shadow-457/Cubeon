@@ -1376,7 +1376,7 @@ def _install_from_zip_body(zip_path: str, *, progress_cb=None, status_cb=None, m
                 mc_version, loader_id, profile_dir,
                 automatic=True, version_id=version_id) if client_enabled else False
             if client_enabled and loader_id not in ("fabric", "quilt"):
-                # The Friends mod is Fabric-only (see mod/brackets.json).
+                # The Friends mod is Fabric-only (see assets/brackets.json).
                 # Saying so beats a silently missing game-menu button.
                 status_cb("Friends button needs Fabric/Quilt - not available in this pack")
             elif client_enabled and not _friends_ok:

@@ -47,5 +47,5 @@ publishing exploit details. This policy does not promise a response deadline,
 a remediation deadline, or a monetary reward.
 
 For non-security bugs and feature proposals, use
-[GitHub Issues](https://github.com/Shadow-457/Cubeon/issues) and the
+[GitHub Issues](https://github.com/cubeon-dev/cubeon_launcher/issues) and the
 [contribution guide](CONTRIBUTING.md).

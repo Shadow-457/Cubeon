@@ -70,19 +70,8 @@ _metadata = runpy.run_path(str(UPDATER))
 RELEASE_ASSETS = _metadata["RELEASE_ASSETS"]
 release_asset_name = _metadata["release_asset_name"]
 
-# Files whose *display* text carries the version. The download worker resolves
-# release assets by the release version, so these
-# are cosmetic - a stale one is ugly, not broken.
-SITE_FILES = tuple(
-    (ROOT / "web" / filename, pattern, replacement)
-    for filename, pattern, replacement in (
-        ("index.html", re.compile(r"(?<![\w.])v\d+\.\d+\.\d+(?![\w.])"),
-         "v{version}"),
-        ("download.html", re.compile(
-            r"(?<![\w.])(Version )\d+\.\d+\.\d+(?![\w.])"),
-         r"\g<1>{version}"),
-    )
-)
+# Website version text lives in cubeon_web; the launcher only stamps APP_VERSION.
+SITE_FILES: tuple[tuple[Path, re.Pattern[str], str], ...] = ()
 
 # Explicit maintainer promotion; keep this history so a rebuild retains its channel.
 STABLE_PROMOTIONS = frozenset({

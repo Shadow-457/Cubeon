@@ -66,6 +66,8 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
 
     active_version = {"value": None}
     pending_actions = {}
+    server_failures = {}
+    expected_server_stops = set()
     settings_version = None
     settings_values = {}
 
@@ -1127,6 +1129,9 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             elif running:
                 status_dot.bgcolor = ACCENT
                 status_text.value, status_text.color = "Running", ACCENT
+            elif version_id in server_failures:
+                status_dot.bgcolor = DANGER
+                status_text.value, status_text.color = server_failures[version_id], DANGER
             else:
                 status_dot.bgcolor = TEXT_DIM
                 status_text.value, status_text.color = "Stopped", TEXT_DIM
@@ -1226,14 +1231,21 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         if orphan and not busy:
             overview.status.value = "Running from an earlier session"
         elif has_version and not running and not busy:
-            overview.status.value = "Not installed" if not installed else "Stopped"
+            failure = server_failures.get(version_id)
+            status_text.value = failure or ("Stopped" if installed else "Not installed")
+            status_text.color = DANGER if failure else TEXT_DIM
+            overview.status.value = status_text.value
+            overview.status.color = status_text.color
 
     def _start_worker(version_id, on_started=None):
         try:
             with storage.update_operation():
                 _start_worker_body(version_id, on_started)
         except RuntimeError as error:
-            append_console(f"[server start deferred: {error}]")
+            with thread_safe_ui.TREE_LOCK:
+                server_failures[version_id] = "Start deferred · see Console"
+                if active_version["value"] == version_id:
+                    append_console(f"[server start deferred: {error}]")
             if on_started:
                 on_started()
 
@@ -1243,7 +1255,10 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         Starting IS sharing now: the Minekube Connect plugin and config are
         ensured right here, so there's no separate enable button to forget."""
         if state.get("java_runtime_busy"):
-            append_console("[server start deferred: Java check in progress]")
+            with thread_safe_ui.TREE_LOCK:
+                server_failures[version_id] = "Start deferred · see Console"
+                if active_version["value"] == version_id:
+                    append_console("[server start deferred: Java check in progress]")
             if on_started:
                 on_started()
             return
@@ -1252,6 +1267,7 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
                 on_started()
             return
         with thread_safe_ui.TREE_LOCK:
+            server_failures.pop(version_id, None)
             if active_version["value"] == version_id:
                 console_log.controls.clear()
                 console_line_count.value = "0 lines"
@@ -1263,6 +1279,17 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
 
         def on_exit(code):
             with thread_safe_ui.TREE_LOCK:
+                # This marker belongs to exactly one process exit. During a
+                # restart, the old process consumes it before the replacement
+                # starts, so a fast crash of the new process still surfaces.
+                expected_stop = version_id in expected_server_stops
+                expected_server_stops.discard(version_id)
+                if expected_stop:
+                    server_failures.pop(version_id, None)
+                elif code in (None, 0, "0"):
+                    server_failures[version_id] = "Server exited · see Console"
+                else:
+                    server_failures[version_id] = f"Exited with code {code} · see Console"
                 if active_version["value"] == version_id:
                     append_console(f"[server exited, code {code}]")
                     set_running_ui(core.is_server_running(version_id))
@@ -1282,6 +1309,8 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
                 if active_version["value"] == version_id:
                     set_running_ui(core.is_server_running(version_id))
         except Exception as ex:
+            with thread_safe_ui.TREE_LOCK:
+                server_failures[version_id] = "Start failed · see Console"
             if active_version["value"] == version_id:
                 append_console(f"[failed to start: {ex}]")
                 set_running_ui(False)
@@ -1294,11 +1323,13 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             if on_started:
                 on_started()
 
-    def run_server_action(version_id, label, running, action):
+    def run_server_action(version_id, label, running, action, *, expected_exit=False):
         with thread_safe_ui.TREE_LOCK:
             if version_id != active_version["value"] or version_id in pending_actions:
                 return
             pending_actions[version_id] = label
+            if expected_exit:
+                expected_server_stops.add(version_id)
             server_refresh.invalidate()
             set_running_ui(running)
 
@@ -1313,6 +1344,8 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
         def finish(still_running):
             with thread_safe_ui.TREE_LOCK:
                 pending_actions.pop(version_id, None)
+                if expected_exit and still_running:
+                    expected_server_stops.discard(version_id)
                 if active_version["value"] == version_id:
                     server_refresh.invalidate()
                     set_running_ui(still_running)
@@ -1356,7 +1389,8 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             on_stop_orphan_click(e)
         else:
             run_server_action(version_id, "Stopping server…", True,
-                              lambda status: core.stop_server(version_id, status_cb=status))
+                              lambda status: core.stop_server(version_id, status_cb=status),
+                              expected_exit=True)
 
     def on_start_stop_click(e=None):
         version_id = active_version["value"]
@@ -1382,7 +1416,8 @@ def build_server_tab(page: ft.Page, cfg: dict, state: dict, *,
             status("Restarting server…")
             _start_worker(version_id)
 
-        run_server_action(version_id, "Restarting server…", True, restart)
+        run_server_action(version_id, "Restarting server…", True, restart,
+                          expected_exit=True)
 
     start_stop_button = ft.Container(
         content=ft.Text("Start server", color=BG, weight=ft.FontWeight.W_700, size=14),

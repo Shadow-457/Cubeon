@@ -254,6 +254,9 @@ def _alice_keypair():
 
 def test_contract():
     section("the mod/launcher contract (mod/Bridge.java vs cubeon/local_api.py)")
+    if not os.path.isfile(os.path.join(MOD_SRC, "Bridge.java")):
+        print("  skip (mod sources live in cubeon_client)")
+        return
     bridge = open(os.path.join(MOD_SRC, "Bridge.java"), encoding="utf-8").read()
     api = open(os.path.join(ROOT, "cubeon", "local_api.py"), encoding="utf-8").read()
 

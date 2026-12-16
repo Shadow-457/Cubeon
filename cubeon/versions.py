@@ -1304,6 +1304,15 @@ def _make_resilient_download_file():
         clean = os.path.basename(path)
         part_path = str(path) + ".part"
         last_err = None
+
+        def report_retry(attempt, reason):
+            if attempt + 1 < _DOWNLOAD_ATTEMPTS:
+                message = (f"Retrying {clean} ({attempt + 2}/{_DOWNLOAD_ATTEMPTS}): "
+                           f"{reason}")
+            else:
+                message = f"Download failed for {clean}: {reason}"
+            callback.get("setStatus", lambda *_: None)(message)
+
         for attempt in range(_DOWNLOAD_ATTEMPTS):
             if _stopped():
                 raise _DownloadCancelled()
@@ -1324,6 +1333,7 @@ def _make_resilient_download_file():
                                 headers=req_headers)
             except Exception as ex:
                 last_err = ex
+                report_retry(attempt, f"connection issue ({ex.__class__.__name__})")
                 _wait(attempt)
                 continue
             try:
@@ -1331,6 +1341,7 @@ def _make_resilient_download_file():
                 if 500 <= status < 600 or status == 429:
                     last_err = _MllDownloadError(
                         f"{clean} is temporarily unavailable (HTTP {status})")
+                    report_retry(attempt, f"server returned HTTP {status}")
                     _wait(attempt, resp.headers.get("Retry-After"))
                     continue
                 if status == 416 and offset:
@@ -1345,6 +1356,7 @@ def _make_resilient_download_file():
                         pass
                     last_err = _MllDownloadError(
                         f"{clean} restarted from scratch (stale partial file)")
+                    report_retry(attempt, "partial download was stale; restarting")
                     _wait(attempt)
                     continue
                 if status not in (200, 206):
@@ -1391,6 +1403,7 @@ def _make_resilient_download_file():
                 raise
             except Exception as ex:
                 last_err = ex
+                report_retry(attempt, f"download interrupted ({ex.__class__.__name__})")
                 _wait(attempt)
                 continue
             finally:
@@ -1408,6 +1421,7 @@ def _make_resilient_download_file():
                     except OSError:
                         pass
                     last_err = InvalidChecksum(url, path, sha1, checksum)
+                    report_retry(attempt, "checksum mismatch; downloading again")
                     _wait(attempt)
                     continue
             if _stopped():

@@ -29,7 +29,7 @@ from .updater import APP_VERSION, release_asset_name
 from . import update_blocks
 
 log = logging.getLogger(__name__)
-REPOSITORY = "Shadow-457/Cubeon"
+REPOSITORY = "cubeon-dev/cubeon_launcher"
 LATEST_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 ASSETS = {"windows": "Cubeon-Windows-x64-Setup.exe", "linux": "Cubeon-x86_64.AppImage"}
 MAX_METADATA = 1024 * 1024

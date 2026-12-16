@@ -94,6 +94,10 @@ HTTP_TIMEOUT = (5, 30)
 # A truncated/corrupt plugin jar is worse than a missing one: Paper fails
 # to enable it at boot and the user has no idea why there's no address.
 MIN_PLUGIN_BYTES = 100_000
+# Connect 0.15.15 fixes the packet-constructor lookup used by recent Paper
+# builds. Older healthy jars are upgraded automatically; custom jars without
+# readable plugin.yml versions remain accepted for user-managed installations.
+MIN_PLUGIN_VERSION = (0, 15, 15)
 _PLUGIN_INSTALL_LOCK = threading.Lock()
 
 
@@ -269,8 +273,32 @@ def _plugin_jar_valid(path: str) -> bool:
         return False
 
 
+def _plugin_jar_version(path: str) -> tuple[int, int, int] | None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            meta = archive.read("plugin.yml").decode("utf-8")
+        match = re.search(r"^\s*version\s*:\s*([^\s#]+)", meta,
+                          re.MULTILINE | re.IGNORECASE)
+        if not match:
+            return None
+        value = match.group(1).strip("'\"")
+        numeric = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$", value)
+        if not numeric:
+            return None
+        return tuple(int(part) for part in numeric.groups())
+    except (OSError, zipfile.BadZipFile, zlib.error, KeyError, UnicodeError,
+            RuntimeError, EOFError):
+        return None
+
+
+def _plugin_jar_compatible(path: str) -> bool:
+    version = _plugin_jar_version(path)
+    return version is None or version >= MIN_PLUGIN_VERSION
+
+
 def is_plugin_installed(version_id: str) -> bool:
-    return _plugin_jar_valid(plugin_jar_path(version_id))
+    path = plugin_jar_path(version_id)
+    return _plugin_jar_valid(path) and _plugin_jar_compatible(path)
 
 
 def find_local_plugin(search_dirs: list[str] | None = None) -> str | None:
@@ -283,7 +311,7 @@ def find_local_plugin(search_dirs: list[str] | None = None) -> str | None:
     with nothing pointing back here."""
     if search_dirs is None:
         cached = plugin_cache_path()
-        if _plugin_jar_valid(cached):
+        if _plugin_jar_valid(cached) and _plugin_jar_compatible(cached):
             return cached
         app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         search_dirs = [os.path.join(app_dir, "assets", "jars"), app_dir,
@@ -310,7 +338,7 @@ def find_local_plugin(search_dirs: list[str] | None = None) -> str | None:
             if "connect" not in low:
                 continue
             path = os.path.join(directory, name)
-            if _plugin_jar_valid(path):
+            if _plugin_jar_valid(path) and _plugin_jar_compatible(path):
                 try:
                     candidates.append((os.path.getmtime(path), path))
                 except OSError:
@@ -390,6 +418,9 @@ def _install_plugin(version_id: str, *, progress_cb=None, status_cb=None,
                             progress_cb=progress_cb)
         if not _plugin_jar_valid(tmp):
             raise MinekubeError("The Connect plugin is incomplete or invalid. Try again.")
+        if not _plugin_jar_compatible(tmp):
+            raise MinekubeError(
+                "The downloaded Connect plugin is older than the compatible release. Try again.")
         os.replace(tmp, dest)
         if local != plugin_cache_path():
             _cache_plugin(dest)

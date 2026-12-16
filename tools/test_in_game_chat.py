@@ -11,7 +11,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from test_mod_bridge import find_jdk
+from jdk_support import find_jdk
 import _sandbox_home
 _sandbox_home.isolate()
 
@@ -145,6 +145,9 @@ public class FriendsChatTest {
 '''
 
 def main():
+    if not (ROOT / 'mod/src/main/java/com/cubeon/client/Bridge.java').is_file():
+        print('SKIP: mod sources live in cubeon_client')
+        return 0
     javac, java = find_jdk()
     if not javac:
         print('SKIP: JDK required'); return 0
@@ -193,19 +196,22 @@ def main():
         with service._chat_lock:
             service._chat['alice']['msgs'].pop()
         sent.clear()
-        with tempfile.TemporaryDirectory() as temp:
-            folder = Path(temp); harness=folder/'FriendsChatTest.java'; harness.write_text(HARNESS)
-            files=[ROOT/'mod/src/main/java/com/cubeon/client'/f for f in ('Bridge.java','Json.java','ui/ClientUi.java','ui/ClientTheme.java','ui/MenuUi.java','ui/FriendsPanel.java','ui/ClientToasts.java')]
-            subprocess.run([javac,'--release','17','-d',temp,*map(str,files),str(harness)],check=True)
-            captures=ROOT/'archive/ui-captures/in-game-friends'
-            if os.environ.get('CUBEON_UI_CAPTURE') == '1': captures.mkdir(parents=True,exist_ok=True)
-            font=ROOT/'mod/src/main/resources/assets/cubeon-client/font/inter-ui.ttf'
-            if not font.exists(): font=next((ROOT/'mod/src/main/resources/assets/cubeon-client/font').glob('*.ttf'))
-            subprocess.run([java,f'-Duser.home={Path(api._TOKEN_FILE).parent.parent}',
-                            *(['-Dcubeon.ui.capture=true'] if os.environ.get('CUBEON_UI_CAPTURE') == '1' else []),
-                            f'-Dcubeon.ui.assets={ROOT}/mod/src/main/resources/assets/cubeon-client',
-                            '-cp',temp,'com.cubeon.client.FriendsChatTest',str(font),
-                            str(ROOT/'mod/src/main/resources/assets/cubeon-client/lang/en_us.json'),str(captures)],check=True,timeout=60)
+        if not (ROOT / 'mod/src/main/java/com/cubeon/client/Bridge.java').is_file():
+            print('SKIP: Java mod chat segment (mod sources live in cubeon_client)')
+        else:
+            with tempfile.TemporaryDirectory() as temp:
+                folder = Path(temp); harness=folder/'FriendsChatTest.java'; harness.write_text(HARNESS)
+                files=[ROOT/'mod/src/main/java/com/cubeon/client'/f for f in ('Bridge.java','Json.java','ui/ClientUi.java','ui/ClientTheme.java','ui/MenuUi.java','ui/FriendsPanel.java','ui/ClientToasts.java')]
+                subprocess.run([javac,'--release','17','-d',temp,*map(str,files),str(harness)],check=True)
+                captures=ROOT/'archive/ui-captures/in-game-friends'
+                if os.environ.get('CUBEON_UI_CAPTURE') == '1': captures.mkdir(parents=True,exist_ok=True)
+                font=ROOT/'mod/src/main/resources/assets/cubeon-client/font/inter-ui.ttf'
+                if not font.exists(): font=next((ROOT/'mod/src/main/resources/assets/cubeon-client/font').glob('*.ttf'))
+                subprocess.run([java,f'-Duser.home={Path(api._TOKEN_FILE).parent.parent}',
+                                *(['-Dcubeon.ui.capture=true'] if os.environ.get('CUBEON_UI_CAPTURE') == '1' else []),
+                                f'-Dcubeon.ui.assets={ROOT}/mod/src/main/resources/assets/cubeon-client',
+                                '-cp',temp,'com.cubeon.client.FriendsChatTest',str(font),
+                                str(ROOT/'mod/src/main/resources/assets/cubeon-client/lang/en_us.json'),str(captures)],check=True,timeout=60)
         messages=service.chat_payload('Alice',-1,viewing=False)['messages']
         import threading, types
         import flet as ft

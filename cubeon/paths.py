@@ -18,7 +18,7 @@ APP_NAME = "Cubeon"
 # The project's home, used as the contact hint in our User-Agent (see
 # user_agent below). Hardcoded rather than derived from the git remote so the
 # shipped binary doesn't depend on a .git directory being present.
-PROJECT_URL = "https://github.com/Shadow-457/Cubeon"
+PROJECT_URL = "https://github.com/cubeon-dev/cubeon_launcher"
 
 
 def app_version() -> str:
@@ -52,7 +52,7 @@ def user_agent(project: str = "launcher") -> str:
     literal in eight places, which had already drifted: three said
     "Cubeon/cubeon/1.0" (no contact), three said "Cubeon-launcher/1.0
     (https://github.com/cubeon)" pointing at a github.com/cubeon that does not
-    exist (the real repo is Shadow-457/Cubeon), and every one of them hardcoded
+    exist (the real repo is cubeon-dev/cubeon_launcher), and every one of them hardcoded
     a stale "1.0" instead of the actual version. One function, one shape.
 
     `project` names the calling subsystem, e.g. "modrinth" or "cosmetics

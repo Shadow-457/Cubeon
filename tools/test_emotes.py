@@ -56,6 +56,8 @@ class RelayTests(unittest.TestCase):
     def test_catalogue_matches_mod_and_worker(self):
         from cubeon.emotes import DURATIONS
         import re
+        if not (ROOT/'mod/src/main/java/com/cubeon/client/emotes/EmoteState.java').is_file() or not (ROOT/'worker/cubeon-friends.js').is_file():
+            self.skipTest('Mod and Worker sources live in cubeon_client and cubeon_web')
         java=(ROOT/'mod/src/main/java/com/cubeon/client/emotes/EmoteState.java').read_text()
         names=re.findall(r'"([a-z]+)"', re.search(r'NAMES = \{(.*?)\};',java,re.S).group(1))
         values=re.search(r'DURATIONS = \{(.*?)\};',java,re.S).group(1)
@@ -138,7 +140,7 @@ public class EmoteTest {
 }
 '''
 
-@unittest.skipUnless(shutil.which('javac') and shutil.which('java'),'JDK required')
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java') and (Path(__file__).resolve().parents[1]/'mod/src/main/java/com/cubeon/client/Bridge.java').is_file(),'JDK and mod sources required')
 class JavaTests(unittest.TestCase):
     def test_production_poses(self):
         with tempfile.TemporaryDirectory() as temp:

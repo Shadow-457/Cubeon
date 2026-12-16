@@ -1336,17 +1336,17 @@ async def main(page: ft.Page):
     core.ensure_auth_key()
 
     # --- Remove installs that never finished downloading (opt-out) ---------
-    # A half-downloaded version cannot launch, and would otherwise sit in the
-    # Play list forever wearing "(incomplete)". install_version() deletes its
-    # own partial files when an install FAILS, so what is left is what a hard
-    # kill (crash, power cut, full disk) stranded. Runs BEFORE the scan below
-    # so the user never sees it, and only touches the narrow states that mean
-    # "the bytes never arrived" - see cubeon/versions.py for the exclusions
-    # and the mtime grace period that protects a download in flight. Turn it
-    # off in Settings > Game versions (auto_delete_incomplete).
+    # Remove stale incomplete folders before the first version scan, except
+    # for the last selected instance: if the app closed during its download,
+    # keep that one visible so Play can offer RETRY INSTALL. install_version()
+    # already removes its own partial files on ordinary failures; this sweep
+    # catches only the narrow hard-kill states in cubeon/versions.py and keeps
+    # its mtime grace period for downloads still in flight. Turn cleanup off
+    # in Settings > Game versions (auto_delete_incomplete).
     if bool(cfg.get("auto_delete_incomplete", True)) and not instance_storage.pending_versions():
         try:
-            _cleaned_up = core.cleanup_unfinished_installs()
+            _cleaned_up = core.cleanup_unfinished_installs(
+                skip=(cfg.get("last_version"),))
             if _cleaned_up:
                 logging.getLogger(__name__).info(
                     "startup: removed %d unfinished install(s): %s",
@@ -2803,6 +2803,9 @@ async def main(page: ft.Page):
     from ui.fps_boost import build_boost_options
     fps_boost_options = build_boost_options(
         cfg, core.save_config, lambda message: set_status(message), accent=ACCENT, text_color=TEXT_DIM)
+    # build_boost_options returns Sync game settings followed by its optional
+    # performance-mod menu. The latter only applies to modded profiles.
+    fps_boost_mod_menu = fps_boost_options.controls[1]
 
     # Switcher between Vanilla and each supported mod loader. The selected
     # segment is marked by a subtle green wash behind it plus green, semibold
@@ -3689,7 +3692,7 @@ async def main(page: ft.Page):
     _PLAY_CLICK_COOLDOWN = 0.35  # seconds
 
     def _main_action_click(e=None):
-        """Use the current Play, Cancel or Quit action."""
+        """Use the current Install, Play, Cancel or Quit action."""
         if instance_storage.blocked() or state.get("java_runtime_busy"):
             return
         if state.get("ending_session"):
@@ -3703,6 +3706,9 @@ async def main(page: ft.Page):
             return
         if state.get("running_version"):
             _quit_running_game()
+            return
+        if not version_dropdown.value:
+            picker.open()
             return
         _start_selected_game()
 
@@ -3834,6 +3840,8 @@ async def main(page: ft.Page):
         """
         Changes the play button's appearance based on the current state.
         Modes:
+          - 'install': no instance selected; open the instance picker (cyan)
+          - 'retry_install': incomplete install; retry its download (cyan)
           - 'play': ready to launch (green)
           - 'download': version not installed, offer download (cyan)
           - 'busy': install in flight - the button IS Cancel (red, active)
@@ -3881,7 +3889,7 @@ async def main(page: ft.Page):
             mode = "busy"
         elif state.get("running_version"):
             mode = "running"
-        elif mode in ("play", "download", "install_loader"):
+        elif mode in ("install", "retry_install", "play", "download", "install_loader"):
             if _pack_installing_selected():
                 mode = "installing"
             elif _fixing_selected():
@@ -3892,10 +3900,20 @@ async def main(page: ft.Page):
             if cancel_event is not None and cancel_event.is_set():
                 mode = "cancelling"
 
-        if mode == "play":
+        if mode == "install":
+            paint(INFO, ON_ACCENT)
+            play_button_icon.icon = ft.Icons.ADD_ROUNDED
+            play_button_text.value = "INSTALL"
+            play_button.disabled = False
+        elif mode == "play":
             paint(ACCENT, ON_ACCENT)
             play_button_icon.icon = ft.Icons.PLAY_ARROW_ROUNDED
             play_button_text.value = i18n.t("PLAY")
+            play_button.disabled = False
+        elif mode == "retry_install":
+            paint(INFO, ON_ACCENT)
+            play_button_icon.icon = ft.Icons.DOWNLOAD_ROUNDED
+            play_button_text.value = "RETRY INSTALL"
             play_button.disabled = False
         elif mode == "download":
             paint(INFO, ON_ACCENT)  # diamond cyan = download, not play (on-palette)
@@ -4031,7 +4049,7 @@ async def main(page: ft.Page):
             return
         meta = (state.get("installed_meta") or {}).get(vid) if vid else None
         if meta and meta.get("incomplete"):
-            set_button_mode("download" if rust_engine.is_instance(vid) else "incomplete")
+            set_button_mode("download" if rust_engine.is_instance(vid) else "retry_install")
         elif vid and vid in state["installed"]:
             pending = state.get("pending_loader_install") or {}
             if pending.get("version_id") == vid and pending.get("loader"):
@@ -4041,7 +4059,7 @@ async def main(page: ft.Page):
         elif vid:
             set_button_mode("download")
         else:
-            set_button_mode("play")
+            set_button_mode("install")
 
     def _refresh_pack_index():
         """Rebuild the pack-name lookups from disk.
@@ -4222,10 +4240,10 @@ async def main(page: ft.Page):
                     "selection repaint (%s) failed", _paint_label, exc_info=True)
         meta = state["installed_meta"].get(version_id)
         if meta and meta.get("incomplete"):
-            # The version exists but is missing files - show error and disable play
+            # The instance was interrupted or lost files; offer a repair install.
             version_issue_text.value = meta.get("issue", "This install is missing files.")
             version_issue_text.visible = True
-            set_button_mode("incomplete")
+            set_button_mode("download" if rust_engine.is_instance(version_id) else "retry_install")
         elif version_id and version_id in state["installed"]:
             # Installed and complete - ready to play, unless a loader install
             # is armed for this exact version (pending), in which case Play
@@ -4242,11 +4260,8 @@ async def main(page: ft.Page):
             if version_id:
                 set_button_mode("download")
             else:
-                # No instance at all ("No versions installed yet"): there is
-                # nothing to download, so keep the neutral PLAY the empty
-                # startup state mounts. on_play_click is already a no-op with
-                # no selection.
-                set_button_mode("play")
+                # No instance is selected: offer the picker entry point.
+                set_button_mode("install")
         # No automatic doctor pass here. Selecting an instance used to start a
         # full online mod check in the background, which could disable the Play
         # button ("FIXING MODS…") for up to two minutes and pop review dialogs
@@ -4731,19 +4746,18 @@ async def main(page: ft.Page):
                         "finish", duration=4000)
             return False
 
-        # The version panel's Play button calls straight into here, so the
-        # disabled "INCOMPLETE INSTALL" state on the hero is not a guard by
-        # itself. A version folder missing its client jar cannot launch; say so
-        # instead of handing a broken install to the launcher.
+        # The version panel can invoke this directly too. An incomplete
+        # install must re-enter the download path instead of launching with a
+        # missing client jar; the main action advertises RETRY INSTALL.
         _meta = (state.get("installed_meta") or {}).get(version_id)
         if _meta and _meta.get("incomplete") and not rust_engine.is_instance(version_id):
-            version_issue_text.value = _meta.get(
-                "issue", "This install is missing files.")
-            version_issue_text.visible = True
-            set_button_mode("incomplete")
-            _show_snack("This instance is incomplete - reinstall it before playing",
-                        duration=5000)
-            return False
+            # The ordinary install worker skips ids already in state["installed"].
+            # Remove this broken entry so the button retries the missing game
+            # files before launching, while leaving its metadata available for
+            # the user's selected version and progress display.
+            state["installed"].discard(version_id)
+            version_issue_text.visible = False
+            thread_safe_ui.refresh(version_issue_text)
 
         # A pack install (Modpacks tab / Settings > Import) is writing this
         # version's folder and its (mc, loader) profile right now. Its disk
@@ -6325,14 +6339,23 @@ async def main(page: ft.Page):
             hero_version_text.value = "26.3"
         hero_loader_chip_text.value = core.SUPPORTED_LOADERS.get(
             state.get("mod_loader") or "vanilla", "Vanilla")
+        hero_loader_chip.visible = bool(vid)
         if rust_engine.is_instance(vid):
             hero_loader_chip_text.value = "Rust · Beta"
         hero_client_support.set_version(
             vid, "rust" if rust_engine.is_instance(vid) else state.get("mod_loader") or "vanilla")
         from cubeon.mods import is_modpack_profile
         try:
-            fps_boost_tile.visible = not rust_engine.is_instance(vid) and not (
-                vid and is_modpack_profile(state.get("selected_mc_version"), state.get("mod_loader"), vid))
+            loader = state.get("mod_loader") or "vanilla"
+            modded_profile = loader in {"fabric", "quilt", "forge", "neoforge"}
+            fps_boost_tile.visible = bool(vid) and not rust_engine.is_instance(vid) and not (
+                is_modpack_profile(state.get("selected_mc_version"), loader, vid))
+            fps_boost_heading.value = "Performance" if modded_profile else "Graphics"
+            fps_boost_mod_menu.visible = modded_profile
+            fps_boost_tile.tooltip = theme.hover_hint(
+                "Adds compatible performance mods and applies video settings."
+                if modded_profile else
+                "Applies Cubeon's video preset to this vanilla instance. Performance mods need a modded instance.")
         except (OSError, ValueError, RuntimeError):
             # Damaged instances must still render their repair controls.
             fps_boost_tile.visible = False
@@ -6342,16 +6365,18 @@ async def main(page: ft.Page):
         # without these the new instance name stayed invisible until some
         # unrelated full repaint - the user saw it only after switching to
         # another tab and back. One control-level patch each.
-        for _painted in (hero_title, hero_version_text,
+        for _painted in (hero_title, hero_version_text, hero_loader_chip,
                          hero_loader_chip_text, hero_client_support, version_issue_text, fps_boost_tile):
             thread_safe_ui.refresh(_painted)
 
+    fps_boost_heading = ft.Text(
+        i18n.t("Performance"), size=12, color=TEXT_DIM,
+        font_family=FONT_BODY, weight=ft.FontWeight.W_500)
     fps_boost_tile = ft.Container(
         content=ft.Row(
             [
                 ft.Row([
-                    ft.Text(i18n.t("Performance"), size=12, color=TEXT_DIM,
-                            font_family=FONT_BODY, weight=ft.FontWeight.W_500),
+                    fps_boost_heading,
                     fps_boost_switch,
                 ], spacing=4, tight=True),
                 ft.Container(fps_boost_options, scale=0.92),
@@ -6362,7 +6387,7 @@ async def main(page: ft.Page):
         ),
         padding=ft.Padding.only(left=4),
         tooltip=theme.hover_hint(
-            "Adds compatible performance mods. Enable Sync game settings to reapply the video preset "
+            "Adds compatible performance mods on modded instances. Sync game settings reapplies the video preset "
             "at every launch. Off restores previous unchanged graphics settings at next launch."),
         data="play-fps-tile",
     )

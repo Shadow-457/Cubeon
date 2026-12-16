@@ -554,49 +554,54 @@ check("429 name_move_cooldown does NOT save the identity half",
 #      the attacker's uuid, which has no skin record). The cooldown is now
 #      keyed to the NAME too.
 # ---------------------------------------------------------------------------
+import os
 WORKER_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                           "worker", "cubeon-skins.js")
-with open(WORKER_SRC, encoding="utf-8") as handle:
-    worker_source = handle.read()
+if os.path.exists(WORKER_SRC):
+    with open(WORKER_SRC, encoding="utf-8") as handle:
+        worker_source = handle.read()
 
 
-def before(first, second):
-    """`first` appears in the Worker source strictly before `second`."""
-    a, b = worker_source.find(first), worker_source.find(second)
-    return a != -1 and b != -1 and a < b
+    def before(first, second):
+        """`first` appears in the Worker source strictly before `second`."""
+        a, b = worker_source.find(first), worker_source.find(second)
+        return a != -1 and b != -1 and a < b
 
 
-check("the write routes are throttled per IP",
-      "async function throttle(request, env" in worker_source
-      and "env.RATE_LIMITER" in worker_source)
-check("the throttle runs BEFORE the write handlers (else it protects nothing)",
-      before("await throttle(request, env, WRITE_RATE)", 'path === "/api/heartbeat"'))
-check("...and before the /report handler, which is the cheapest to spam",
-      before("await throttle(request, env, WRITE_RATE)", 'path === "/report"'))
-# Read the cap instead of pinning it. The intent is a range: it must clear an
-# honest first install (~4 POSTs) with room for a reinstall or a retry storm,
-# and stay low enough that the account's 1000 writes/day is not a one-minute
-# job for one IP (each POST costs 2 writes). Pinning the literal meant tuning
-# the Worker turned this test red for no reason.
-write_cap = int(re.search(r"max: (\d+)", worker_source).group(1))
-check("the write cap is generous for an honest first install (~4 POSTs) and still tight",
-      8 <= write_cap <= 30, f"max={write_cap}")
-check("a refused throttle is a clean 429, not a 500",
-      '"rate_limited"' in worker_source and "function tooMany" in worker_source)
-check("a throttling failure degrades to the fallback, never to an error",
-      ".catch(() => null)" in worker_source and "fallbackAllow(fallbackRL" in worker_source)
-check("the name-displacement guard is keyed to the NAME, not just the identity",
-      "namemove:${nameKey}" in worker_source and "nameMoveBlocked" in worker_source)
-check("...and it is consulted on the heartbeat's move path",
-      before("await nameMoveBlocked(current, uuidLower, nameKey, env)",
-             "await putIfChanged(env, nameKey, uuidLower)"))
-check("...exempting the previous holder, so a victim reclaims instantly",
-      'prevHolder === uuidLower' in worker_source)
-check("the name stamp is written on the first claim too (no free displacement window)",
-      '${current === null ? "none" : current}' in worker_source)
-check("the RATE_LIMITER opt-in is documented in the Worker's own config",
-      "RATE_LIMITER" in open(os.path.join(os.path.dirname(WORKER_SRC),
-                                          "wrangler-skins.toml"), encoding="utf-8").read())
+    check("the write routes are throttled per IP",
+          "async function throttle(request, env" in worker_source
+          and "env.RATE_LIMITER" in worker_source)
+    check("the throttle runs BEFORE the write handlers (else it protects nothing)",
+          before("await throttle(request, env, WRITE_RATE)", 'path === "/api/heartbeat"'))
+    check("...and before the /report handler, which is the cheapest to spam",
+          before("await throttle(request, env, WRITE_RATE)", 'path === "/report"'))
+    # Read the cap instead of pinning it. The intent is a range: it must clear an
+    # honest first install (~4 POSTs) with room for a reinstall or a retry storm,
+    # and stay low enough that the account's 1000 writes/day is not a one-minute
+    # job for one IP (each POST costs 2 writes). Pinning the literal meant tuning
+    # the Worker turned this test red for no reason.
+    write_cap = int(re.search(r"max: (\d+)", worker_source).group(1))
+    check("the write cap is generous for an honest first install (~4 POSTs) and still tight",
+          8 <= write_cap <= 30, f"max={write_cap}")
+    check("a refused throttle is a clean 429, not a 500",
+          '"rate_limited"' in worker_source and "function tooMany" in worker_source)
+    check("a throttling failure degrades to the fallback, never to an error",
+          ".catch(() => null)" in worker_source and "fallbackAllow(fallbackRL" in worker_source)
+    check("the name-displacement guard is keyed to the NAME, not just the identity",
+          "namemove:${nameKey}" in worker_source and "nameMoveBlocked" in worker_source)
+    check("...and it is consulted on the heartbeat's move path",
+          before("await nameMoveBlocked(current, uuidLower, nameKey, env)",
+                 "await putIfChanged(env, nameKey, uuidLower)"))
+    check("...exempting the previous holder, so a victim reclaims instantly",
+          'prevHolder === uuidLower' in worker_source)
+    check("the name stamp is written on the first claim too (no free displacement window)",
+          '${current === null ? "none" : current}' in worker_source)
+    check("the RATE_LIMITER opt-in is documented in the Worker's own config",
+          "RATE_LIMITER" in open(os.path.join(os.path.dirname(WORKER_SRC),
+                                              "wrangler-skins.toml"), encoding="utf-8").read())
+
+else:
+    print("\nWorker source checks skipped (worker lives in cubeon_web)")
 
 clear_marker()
 reset_calls()

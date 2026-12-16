@@ -17,7 +17,7 @@ import _sandbox_home
 _sandbox_home.isolate()
 from cubeon import paths, skins, capes, config, local_api, cosmetics
 from cubeon.ingame_skins import InGameSkins
-from test_mod_bridge import find_jdk
+from jdk_support import find_jdk
 
 
 HARNESS = r'''
@@ -546,6 +546,7 @@ class SkinTests(unittest.TestCase):
                 self.service.action({"action": "lookup", "username": "TestPlayer"})
         self.assertEqual(fetch.call_count, 2)
 
+    @unittest.skipUnless((ROOT / "mod/src/main/java/com/cubeon/client/Bridge.java").is_file(), "Mod sources live in cubeon_client")
     def test_java_real_authenticated_api(self):
         javac, java = find_jdk()
         if not javac:

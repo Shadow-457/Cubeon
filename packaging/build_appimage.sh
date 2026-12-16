@@ -36,7 +36,6 @@ python -m PyInstaller --noconfirm --clean --onedir --name Cubeon \
   --distpath "$BUILD_DIST" --workpath "$BUILD_WORK/work" --specpath "$BUILD_WORK" \
   --add-data "$RUNTIME_ASSETS:assets" \
   --add-data "$APP_DIR/$CLIENT_TAR:flet_desktop/app" \
-  --add-data "$PWD/mod/brackets.json:mod" \
   --add-data "$PWD/packaging/install_linux.sh:setup" \
   "${PYINSTALLER_EXCLUDES[@]}" \
   --collect-data flet \

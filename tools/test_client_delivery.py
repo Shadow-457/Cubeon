@@ -175,13 +175,15 @@ class ClientDelivery(unittest.TestCase):
         self.network.assert_not_called()
 
     def test_deferred_version_does_not_fetch(self):
-        self.assertIsNone(delivery.fetch(cubeonfriends.pick_bracket('1.20.1')))
+        remote = set(cubeonfriends._matrix().get('client_v2', {}).get('remote_versions', []))
+        deferred = next(b for b in cubeonfriends._matrix()['brackets'] if b['key'] not in remote)
+        self.assertIsNone(delivery.fetch(deferred))
         self.network.assert_not_called()
 
     def test_only_requested_versions_have_green_checks(self):
         from cubeon.theme import ACCENT, WARNING
         from ui.versions import ClientSupportBadge
-        green = {'26.4', '26.3', '1.21.11'}
+        green = {'26.4', '26.3'}
         for bracket in cubeonfriends._matrix()['brackets']:
             for loader in ('fabric', 'quilt'):
                 badge = ClientSupportBadge(bracket['key'], loader)

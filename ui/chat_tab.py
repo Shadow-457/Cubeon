@@ -105,8 +105,8 @@ _MAX_PENDING = 64
 # shown 201. Cap it at twice the store bound, trimmed in ONE slice delete (like
 # the server console's 800-line cap) - never one pop(0) per message.
 _MAX_TRANSCRIPT = 400
-_BUBBLE_MAX = 560
-_BUBBLE_PAD_X = 12
+_BUBBLE_MAX = 1200
+_BUBBLE_PAD_X = 14
 _LINK_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _GIPHY_ID_RE = re.compile(r"^[A-Za-z0-9]{1,64}$")
@@ -383,7 +383,7 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
         for control in controls:
             thread_safe_ui.refresh(control)
 
-    you_avatar = ft.Container(width=34, height=34, border_radius=RADIUS)
+    you_avatar = ft.Container(width=38, height=38, border_radius=_AVATAR_RADIUS)
 
     you_text = ft.Text("", size=13, color=TEXT,
                        weight=ft.FontWeight.W_600, max_lines=1,
@@ -423,11 +423,12 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
             _rebuild_friends(_last_roster["v"] or {})
 
     add_submit = ft.TextButton(
-        i18n.t("Add"), height=30, tooltip=hover_hint("Send a friend request to an 8-digit Cubeon ID"),
+        i18n.t("Add"), height=36, tooltip=hover_hint("Send a friend request to an 8-digit Cubeon ID"),
         on_click=lambda e: _do_add(), data="chat-add-friend",
-        style=ft.ButtonStyle(color=ACCENT_HI, bgcolor=GLASS_EDGE, shape=block(7),
-                             padding=ft.Padding.symmetric(horizontal=12),
-                             text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600)),
+        style=ft.ButtonStyle(color=ACCENT_HI, shape=block(8),
+                             overlay_color=ROW_HOVER,
+                             padding=ft.Padding.symmetric(horizontal=14),
+                             text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_600)),
     )
 
     # Client-side roster filter: narrows the Friends list by name (or ID)
@@ -436,14 +437,11 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
     find_field = ft.TextField(
         hint_text=i18n.t("Search name or ID"),
         prefix_icon=ft.Icons.SEARCH_ROUNDED,
-        border=ft.InputBorder.UNDERLINE,
-        border_color="transparent",
-        focused_border_color=ft.Colors.with_opacity(.65, ACCENT),
-        focused_border_width=1,
+        border=ft.InputBorder.NONE,
         color=TEXT,
-        hint_style=ft.TextStyle(color=TEXT_DIM),
+        hint_style=ft.TextStyle(color=TEXT_FAINT),
         text_style=ft.TextStyle(size=13),
-        height=36,
+        height=40,
         expand=True,
         content_padding=ft.padding.Padding.symmetric(horizontal=12, vertical=8),
         on_change=_filter_roster,
@@ -464,7 +462,7 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
         ], spacing=12), padding=ft.Padding(12, 10, 12, 10))
         for _ in range(3)
     ], spacing=4, data="chat-roster-loading")
-    friends_col = ft.ListView([roster_loading], expand=True, spacing=2, padding=0,
+    friends_col = ft.ListView([roster_loading], expand=True, spacing=4, padding=0,
                               build_controls_on_demand=True, cache_extent=216,
                               scroll=ft.ScrollMode.AUTO, data="chat-roster")
 
@@ -473,19 +471,21 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
             _filter["v"] = value
             _rebuild_friends(_last_roster["v"] or {})
 
-    all_filter = ft.TextButton("All", height=30, on_click=lambda e: _choose_filter("all"))
-    unread_filter = ft.TextButton("Unread", height=30, on_click=lambda e: _choose_filter("unread"))
-    filter_row = ft.Row([all_filter, unread_filter, ft.Container(friends_count, expand=True,
-                         alignment=ft.Alignment.CENTER_RIGHT, padding=ft.Padding.only(right=8))],
-                        spacing=4,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER)
+    all_filter = ft.TextButton("All", height=28, on_click=lambda e: _choose_filter("all"))
+    unread_filter = ft.TextButton("Unread", height=28, on_click=lambda e: _choose_filter("unread"))
+    filter_row = ft.Row([
+        ft.Row([all_filter, unread_filter], spacing=0, tight=True),
+        ft.Container(friends_count, expand=True,
+                     alignment=ft.Alignment.CENTER_RIGHT,
+                     padding=ft.Padding.only(right=4)),
+    ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
-    transcript_header = ft.Text("", size=16, color=TEXT,
-                                weight=ft.FontWeight.W_600, max_lines=1,
+    transcript_header = ft.Text("", size=17, color=TEXT,
+                                weight=ft.FontWeight.W_700, max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS)
     transcript_sub = ft.Text("", size=11, color=TEXT_DIM, max_lines=1,
                              overflow=ft.TextOverflow.ELLIPSIS)
-    header_avatar = ft.Container(width=36, height=36, border_radius=RADIUS,
+    header_avatar = ft.Container(width=36, height=36, border_radius=_AVATAR_RADIUS,
                                  visible=False)
     peer_id_btn = ft.IconButton(
         icon=ft.Icons.CONTENT_COPY_ROUNDED, icon_size=16, icon_color=TEXT_DIM,
@@ -548,13 +548,13 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
         ft.context.disable_auto_update()
         with thread_safe_ui.TREE_LOCK:
             state["chat_composing"] = focused
+            composer_row.border = ft.Border.all(
+                1, ft.Colors.with_opacity(.45, ACCENT) if focused else ft.Colors.TRANSPARENT)
+            thread_safe_ui.refresh(composer_row)
 
     composer = _Composer(
         hint_text=i18n.t("Message..."),
-        border=ft.InputBorder.UNDERLINE,
-        border_color=ft.Colors.TRANSPARENT,
-        focused_border_color=ft.Colors.with_opacity(.65, ACCENT),
-        focused_border_width=1,
+        border=ft.InputBorder.NONE,
         color=TEXT,
         hint_style=ft.TextStyle(color=TEXT_FAINT),
         text_size=14,
@@ -563,15 +563,15 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
         shift_enter=True,
         min_lines=1,
         max_lines=4,
-        content_padding=ft.Padding.symmetric(horizontal=4, vertical=12),
+        content_padding=ft.Padding.symmetric(horizontal=4, vertical=13),
         on_submit=lambda e: _submit_composer(),
         on_change=_on_composer_change,
         on_focus=lambda e: _composer_focus(True),
         on_blur=lambda e: _composer_focus(False),
     )
     send_btn = attach_hover(ft.Container(
-        content=ft.Icon(ft.Icons.SEND_ROUNDED, size=20, color=ACCENT),
-        border_radius=RADIUS, width=44, height=44,
+        content=ft.Icon(ft.Icons.SEND_ROUNDED, size=20, color=ACCENT_HI),
+        border_radius=10, width=40, height=40,
         alignment=ft.Alignment.CENTER, ink=False,
         tooltip=hover_hint("Send message · Enter"),
         on_click=lambda e: _do_send(),
@@ -583,7 +583,7 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
         can_send = bool(selected["name"] and (composer.value or "").strip() and connected)
         send_btn.disabled = not can_send
         send_btn.cubeon_keyboard_button.disabled = not can_send
-        send_btn.opacity = 1 if can_send else 0.4
+        send_btn.opacity = 1 if can_send else 0.35
         _refresh(send_btn, send_btn.cubeon_keyboard_button)
 
     # --- :name: emoji suggestions ----------------------------------------
@@ -670,12 +670,12 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
             _do_send()
 
     composer_row = ft.Container(
-        ft.Row([composer, send_target], spacing=4,
+        ft.Row([composer, send_target], spacing=6,
                vertical_alignment=ft.CrossAxisAlignment.END),
         bgcolor=GLASS_FIELD,
-        border=ft.Border.all(1, GLASS_EDGE),
-        border_radius=RADIUS,
-        padding=ft.Padding.only(left=8, right=3),
+        border=ft.Border.all(1, ft.Colors.TRANSPARENT),
+        border_radius=8,
+        padding=ft.Padding.only(left=14, right=4, top=2, bottom=2),
         visible=False,
         data="chat-composer-bar",
     )
@@ -687,7 +687,9 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
                         text_align=ft.TextAlign.CENTER, width=340)
     empty_state = ft.Container(
         content=ft.Column(
-            [empty_title, empty_sub],
+            [
+                empty_title, empty_sub,
+            ],
             spacing=4, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             tight=True,
         ),
@@ -908,10 +910,16 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
         if (_drafts.get(name) or "").strip():
             preview = "Draft: " + _drafts[name].replace("\n", " ")
             preview_color = WARNING
+        has_draft = bool((_drafts.get(name) or "").strip())
+        if online and not unread and not has_draft:
+            preview, preview_color = _presence(f)
+        show_preview = bool(unread) or online or has_draft
+        name_color = TEXT if (online or unread or is_sel) else TEXT_DIM
         stamp = _short_stamp(last_ts) if last_ts else ""
         stamp_color = ACCENT if unread else TEXT_DIM
         title_weight = ft.FontWeight.W_600 if is_sel or unread else ft.FontWeight.W_500
         fill = GLASS_EDGE if is_sel else None
+        edge = None
         cached = _friend_rows.get(name)
         if cached:
             row = cached["row"]
@@ -920,6 +928,8 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
             cached["title"].value = label
             cached["title"].weight = title_weight
             cached["preview"].value = preview
+            cached["preview"].visible = show_preview
+            cached["title"].color = name_color
             cached["preview"].color = preview_color
             cached["stamp"].value = stamp
             cached["stamp"].color = stamp_color
@@ -927,18 +937,20 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
             cached["badge"].visible = bool(unread)
             cached["badge"].content.value = str(unread) if unread < 100 else "99+"
             row.bgcolor = fill
+            row.border = edge
             row.tooltip = hover_hint(_recipient(name, f))
             attach_hover(row, fill, ROW_HOVER)
             return row
         avatar = _avatar(label, 36)
         # Presence: one small green dot on the avatar's corner (offline = none).
-        dot = ft.Container(width=10, height=10, border_radius=5, bgcolor=ACCENT,
+        dot = ft.Container(width=12, height=12, border_radius=6, bgcolor=ACCENT,
+                           border=ft.Border.all(2, BG),
                            right=-2, bottom=-2, visible=online)
         badge = _unread_badge(unread)
         badge.visible = bool(unread)
         trailing = ft.Column(
             [
-                ft.Text(stamp, size=11, color=stamp_color,
+                ft.Text(stamp, size=11, color=stamp_color, visible=False,
                         tooltip=hover_hint(_full_date(last_ts) if last_ts else None)),
                 badge,
             ],
@@ -952,9 +964,9 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
                              clip_behavior=ft.ClipBehavior.NONE),
                     ft.Column(
                         [
-                            ft.Text(label, size=14, color=TEXT, weight=title_weight,
+                            ft.Text(label, size=14, color=name_color, weight=title_weight,
                                     max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                            ft.Text(preview, size=12, color=preview_color,
+                            ft.Text(preview, size=12, color=preview_color, visible=show_preview,
                                     max_lines=1,
                                     overflow=ft.TextOverflow.ELLIPSIS),
                         ],
@@ -962,13 +974,14 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
                     ),
                     trailing,
                 ],
-                spacing=10,
+                spacing=12,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             bgcolor=fill,
-            border_radius=RADIUS,
+            border=edge,
+            border_radius=8,
             ink=False,
-            padding=ft.padding.Padding.symmetric(horizontal=10, vertical=8),
+            padding=ft.padding.Padding.symmetric(horizontal=10, vertical=7),
             tooltip=hover_hint(_recipient(name, f)),
             on_click=lambda e, n=name: _select(n),
         )
@@ -1095,7 +1108,7 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
         your_id_text.value = uid or "Waiting for your ID…"
         copy_id_btn.visible = bool(uid)
         you_avatar.tooltip = hover_hint(_uid_line(uid))
-        _paint_avatar(you_avatar, shown, 34, source=you_source)
+        _paint_avatar(you_avatar, shown, 38, source=you_source)
         if not connected:
             conn_banner_text.value = (connection.get("message") or
                 ("Connecting to chat. Your draft will stay here until you're connected."
@@ -1148,10 +1161,10 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
             button.style = ft.ButtonStyle(
                 color=TEXT if selected_tab else TEXT_DIM,
                 bgcolor=GLASS_EDGE if selected_tab else ft.Colors.TRANSPARENT,
-                shape=block(7),
+                shape=block(8),
                 overlay_color=ROW_HOVER,
-                padding=ft.Padding.symmetric(horizontal=12),
-                text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_500))
+                padding=ft.Padding.symmetric(horizontal=14),
+                text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600))
         if roster_loading.visible:
             _refresh(friends_count, filter_row)
             return
@@ -1280,7 +1293,7 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
 
     def _bubble_max_width():
         w = _pane_width["v"] or max(160, (getattr(page, "width", None) or 1000) - 440)
-        return max(48, min(_BUBBLE_MAX, int(w * 0.82) - 32))
+        return max(48, min(_BUBBLE_MAX, int(w) - 76))
 
     def _embed_width(max_w):
         return max(48, min(420, max_w))
@@ -1396,9 +1409,13 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
                 if not isinstance(row, ft.Row) or len(row.controls) != 1:
                     continue
                 bubble = row.controls[0]
-                if isinstance(getattr(bubble, "content", None), ft.Column):
+                inner = getattr(bubble, "content", None)
+                column = (inner.controls[-1]
+                          if isinstance(inner, ft.Row) and inner.controls else inner)
+                if isinstance(column, ft.Column):
                     row.width = max_w + 2 * _BUBBLE_PAD_X
-                    for child in bubble.content.controls[1:]:
+                    bubble.width = row.width
+                    for child in column.controls[1:]:
                         if (isinstance(child, ft.Stack) and isinstance(child.data, dict)
                                 and child.data.get("chat_link_embed")):
                             _resize_link_embed(child, max_w)
@@ -1407,13 +1424,16 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
         _stick_bottom()
 
     def _day_separator(label):
-        """A centered "Today"/date label marking where a new day begins, in
-        place of a bare stream of timestamps. Text only: no rules."""
+        """A hairline with the date centred on it, marking a new day."""
         return ft.Container(
-            content=ft.Text(label, size=11, color=TEXT_FAINT,
-                            text_align=ft.TextAlign.CENTER),
-            alignment=ft.Alignment.CENTER,
-            margin=ft.Margin(0, 16, 0, 6),
+            content=ft.Row([
+                ft.Container(height=1, bgcolor=GLASS_EDGE, expand=True),
+                ft.Text(label, size=11, color=TEXT_FAINT,
+                        weight=ft.FontWeight.W_500),
+                ft.Container(height=1, bgcolor=GLASS_EDGE, expand=True),
+            ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            padding=ft.Padding.symmetric(horizontal=_BUBBLE_PAD_X),
+            margin=ft.Margin(0, 18, 0, 6),
         )
 
     def _stick_bottom(force=False):
@@ -1468,43 +1488,52 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
 
     def _make_bubble(text, mine, ts, dim=False, failed=False, status=None,
                      with_time=True):
-        """One message bubble. `dim` is the optimistic pre-echo state; `failed`
-        marks a send that the service refused. `with_time` is the grouped-clock
-        rule: consecutive messages from one side show no clock (the full date
-        lives on hover); the first message of a group or day does."""
+        """One message line, Discord style. The first line of a run (the
+        grouped-clock rule, `with_time`) shows an avatar plus name and clock;
+        the rest of the run is indented text under it. `dim` is the optimistic
+        pre-echo state, `failed` tints a refused send red. Hover tints the
+        whole line, the full date is the tooltip, click copies."""
         max_w = _bubble_max_width()
-        rows = [ft.Text(text, size=14, selectable=True,
-                        color=TEXT_DIM if dim else TEXT)]
+        body = []
+        if with_time:
+            who = ((you_text.value or "You") if mine
+                   else _peer_identity(selected["name"] or "")[0])
+            body.append(ft.Row([
+                ft.Text(who, size=15, weight=ft.FontWeight.W_600,
+                        color=ACCENT_HI if mine else TEXT,
+                        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                ft.Text(_fmt_time(ts), size=12, color=TEXT_FAINT),
+            ], spacing=8, tight=True,
+               vertical_alignment=ft.CrossAxisAlignment.CENTER))
+            lead = ft.Container()
+            _paint_avatar(lead, who, 40,
+                          source=_get_you_picture() if mine else None)
+        else:
+            lead = ft.Container(width=40)
+        body.append(ft.Text(text, size=15, selectable=True,
+                            color=TEXT_DIM if dim else TEXT))
         embed = _make_link_embed(text, max_w)
         if embed:
-            rows.append(embed)
-        meta = _fmt_time(ts)
+            body.append(embed)
         if status:
-            rows.append(ft.Text(meta + ("  ·  " + status if meta else status),
-                                size=10, color=DANGER if failed else TEXT_FAINT,
-                                tooltip=hover_hint(_full_date(ts) if ts else None)))
-        elif meta and with_time:
-            rows.append(ft.Text(meta, size=10, color=TEXT_FAINT,
-                                tooltip=hover_hint(_full_date(ts) if ts else None)))
-        # No outlines: "mine" is the green wash, "theirs" the neutral surface.
-        # A message still in flight is the same wash, faded; a failed one is
-        # tinted red (its status line says why).
-        if failed:
-            fill = ft.Colors.with_opacity(0.14, DANGER)
-        else:
-            fill = ACCENT_TINT if mine else ft.Colors.with_opacity(.70, SURFACE_HI)
-        return ft.Container(
-            content=ft.Column(rows, spacing=3, tight=True,
-                              horizontal_alignment=(ft.CrossAxisAlignment.END if mine
-                                                    else ft.CrossAxisAlignment.START)),
-            bgcolor=fill,
+            body.append(ft.Text(status, size=11,
+                                color=DANGER if failed else TEXT_FAINT))
+        msg = ft.Container(
+            content=ft.Row(
+                [lead, ft.Column(body, spacing=1, tight=True, expand=True)],
+                spacing=14, vertical_alignment=ft.CrossAxisAlignment.START),
+            width=max_w + 2 * _BUBBLE_PAD_X,
+            bgcolor=ft.Colors.with_opacity(0.14, DANGER) if failed else None,
             opacity=0.55 if dim else 1,
-            border_radius=ft.BorderRadius(RADIUS, RADIUS, 3 if mine else RADIUS, RADIUS if mine else 3),
-            padding=ft.Padding.symmetric(horizontal=_BUBBLE_PAD_X, vertical=7),
+            border_radius=6,
+            padding=ft.Padding.symmetric(horizontal=_BUBBLE_PAD_X, vertical=2),
             ink=False,
             tooltip=hover_hint(_full_date(ts) + "  ·  click to copy" if ts else "Click to copy this message"),
             on_click=lambda e, t=text: _copy_message(t),
         )
+        if not failed:
+            attach_hover(msg, None, ROW_HOVER)
+        return msg
 
     def _bubble_row(bubble, mine, gap):
         # Wrap gives its child a finite width and lets the native text layout
@@ -1512,9 +1541,8 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
         return ft.Container(
             content=ft.Row(
                 [bubble], wrap=True, width=_bubble_max_width() + 2 * _BUBBLE_PAD_X,
-                alignment=(ft.MainAxisAlignment.END if mine
-                           else ft.MainAxisAlignment.START)),
-            alignment=ft.Alignment.CENTER_RIGHT if mine else ft.Alignment.CENTER_LEFT,
+                alignment=ft.MainAxisAlignment.START),
+            alignment=ft.Alignment.CENTER_LEFT,
             margin=ft.Margin(0, gap, 0, 0),
         )
 
@@ -1540,10 +1568,12 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
                 _last_day[name] = day
                 _last_dir[name] = None
                 transcript.controls.insert(0, _day_separator(label))
+            grouped = _last_dir.get(name) == "out"
             _last_dir[name] = "out"
             wrap = _bubble_row(
-                _make_bubble(text, True, ts, dim=True, status="Sending…"),
-                True, 2)
+                _make_bubble(text, True, ts, dim=True, status="Sending…",
+                             with_time=not grouped),
+                True, 0 if grouped else 16)
             transcript.controls.insert(0, wrap)
             q = _pending.setdefault(name, [])
             entry = {"text": text, "wrap": wrap, "ts": ts,
@@ -1665,7 +1695,7 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
             # shows the clock; run-on messages from the same side keep the
             # transcript quiet, with the full date on hover.
             with_time = new_day or prev_side != side
-            gap = 2 if prev_side == side else (6 if _last_day.get(name) else 10)
+            gap = 0 if prev_side == side else 16
             _last_dir[name] = side
             transcript.controls.insert(0, _bubble_row(
                 _make_bubble(text, mine, ts, with_time=with_time), mine, gap))
@@ -2048,18 +2078,20 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
 
     # --- layout ----------------------------------------------------------
     left = ft.Container(
-        width=320,
-        padding=ft.Padding.only(right=14, top=12, bottom=12),
+        width=300,
+        padding=ft.Padding.only(left=16, right=14, top=12, bottom=12),
+        bgcolor=ft.Colors.with_opacity(0.18, "#000000"),
         content=ft.Column(
             [
                 ft.Container(
                     ft.Text(i18n.t("Chat"), size=24, color=TEXT, font_family=FONT_DISPLAY),
-                    height=36, alignment=ft.Alignment.CENTER_LEFT,
+                    height=48, alignment=ft.Alignment.CENTER_LEFT,
                 ),
                 ft.Container(
-                    ft.Row([find_field, add_submit], spacing=0),
-                    bgcolor=GLASS_FIELD, border=ft.Border.all(1, GLASS_EDGE),
-                    border_radius=RADIUS, padding=ft.Padding.only(right=4),
+                    ft.Row([find_field, add_submit], spacing=0,
+                           vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    bgcolor=GLASS_FIELD, border_radius=8,
+                    padding=ft.Padding.only(right=4),
                 ),
                 filter_row,
                 friends_col,
@@ -2082,11 +2114,11 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     tooltip=hover_hint("Share your Cubeon ID so friends can add you"),
-                    padding=ft.padding.Padding.symmetric(horizontal=10,
+                    padding=ft.padding.Padding.symmetric(horizontal=6,
                                                          vertical=2),
                 ),
             ],
-            spacing=8,
+            spacing=10,
             expand=True,
         ),
     )
@@ -2098,13 +2130,13 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
     header_rule = ft.Container(height=1, bgcolor=GLASS_EDGE, visible=False)
     header_row = ft.Row([
         header_avatar,
-        ft.Column([transcript_header, transcript_sub], spacing=4, expand=True, tight=True),
+        ft.Column([transcript_header, transcript_sub], spacing=2, expand=True, tight=True),
         peer_id_btn, remove_btn,
     ], spacing=12, height=44, visible=False, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
     right = ft.Container(
         expand=True,
-        padding=ft.Padding.only(left=16, top=12, bottom=12),
+        padding=ft.Padding.only(left=22, right=18, top=12, bottom=12),
         on_size_change=_on_pane_size,
         size_change_interval=100,
         content=ft.Column(
@@ -2116,16 +2148,29 @@ def build_chat_tab(page: ft.Page, cfg: dict, state: dict, service, *,
                 emoji_host,
                 composer_row,
             ],
-            spacing=8,
+            spacing=10,
             expand=True,
         ),
     )
 
-    root = ft.Row(
-        [left, ft.Container(width=1, bgcolor=GLASS_EDGE, ignore_interactions=True), right],
-        spacing=0,
+    root = ft.Container(
         expand=True,
-        vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        blur=ft.Blur(28, 28),
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.TOP_LEFT,
+            end=ft.Alignment.BOTTOM_RIGHT,
+            colors=[ft.Colors.with_opacity(0.50, BG),
+                    ft.Colors.with_opacity(0.62, BG)],
+        ),
+        content=ft.Row(
+            [left,
+             ft.Container(width=1, bgcolor=ft.Colors.with_opacity(0.08, "#FFFFFF"),
+                          ignore_interactions=True),
+             right],
+            spacing=0,
+            expand=True,
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
     )
 
     # Poll only after every control exists, so a tick can never touch an

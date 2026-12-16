@@ -228,8 +228,12 @@ try:
         '<p>Version 1.3.38 &middot; installer</p>'
         '<a href="/releases/download/v1.3.38/old.zip">Archive</a>', encoding="utf-8")
     saved_site = rv.SITE_FILES
-    rv.SITE_FILES = tuple((tmp / path.relative_to(rv.ROOT), pattern, replacement)
-                          for path, pattern, replacement in orig_site)
+    rv.SITE_FILES = (
+        (tmp / "web" / "index.html",
+         re.compile(r"(?<![\w.])v\d+\.\d+\.\d+(?![\w.])"), "v{version}"),
+        (tmp / "web" / "download.html",
+         re.compile(r"(?<![\w.])Version \d+\.\d+\.\d+(?![\w.])"), "Version {version}"),
+    )
     try:
         rv.stamp("1.3.45")
         updated = download.read_text(encoding="utf-8")

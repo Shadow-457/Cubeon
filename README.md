@@ -3,7 +3,7 @@
 <p align="center">A free & trusted Minecraft Java Edition launcher.</p>
 
 <p align="center">
-  <a href="https://github.com/Shadow-457/Cubeon/releases"><img src="https://img.shields.io/github/v/release/Shadow-457/Cubeon?include_prereleases&amp;style=flat-square&amp;label=VERSION&amp;color=8a2be2&amp;labelColor=555555" alt="Latest Cubeon release" height="28"></a>
+  <a href="https://github.com/cubeon-dev/cubeon_launcher/releases"><img src="https://img.shields.io/github/v/release/cubeon-dev/cubeon_launcher?include_prereleases&amp;style=flat-square&amp;label=VERSION&amp;color=8a2be2&amp;labelColor=555555" alt="Latest Cubeon release" height="28"></a>
   <img src="https://img.shields.io/badge/MINECRAFT-Java_Edition-64a900?style=flat-square&amp;labelColor=555555" alt="Minecraft Java Edition" height="28">
   <img src="https://img.shields.io/badge/PLATFORM-Windows_%7C_Linux-909090?style=flat-square&amp;labelColor=555555" alt="Windows and Linux" height="28">
 </p>
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="web/assets/cubeon-play.webp" width="1100" alt="Cubeon's Play screen, using the screenshot published on the website.">
+  <img src="https://www.ylet.online/assets/cubeon-play.webp" width="1100" alt="Cubeon's Play screen, using the screenshot published on the website.">
 </p>
 
 **Cubeon Launcher** (also called **Cubion Minecraft Launcher**) is a free & trusted,
@@ -39,7 +39,7 @@ unavailable while the platform remains untested.
 - Manage local Minecraft servers.
 
 <p align="center">
-  <img src="web/assets/cubeon-cosmetics.webp" width="1100" alt="Cubeon shoulder companion and back cosmetics rendered on a Minecraft player.">
+  <img src="https://www.ylet.online/assets/cubeon-cosmetics.webp" width="1100" alt="Cubeon shoulder companion and back cosmetics rendered on a Minecraft player.">
 </p>
 
 Skins, shoulder companions, and back items, together in game.
@@ -65,8 +65,8 @@ troubleshooting. Python is not required for packaged builds.
 Use Python 3.11, the version used by CI, and a desktop session.
 
 ```bash
-git clone https://github.com/Shadow-457/Cubeon.git
-cd Cubeon
+git clone https://github.com/cubeon-dev/cubeon_launcher.git
+cd cubeon_launcher
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
@@ -86,27 +86,34 @@ Run these commands from the repository root, in the virtual environment:
 
 ```bash
 python tools/test_mega_smoke.py
-node worker/test-worker.mjs
 ```
 
 The smoke gate checks Python source, contracts, and headless UI behavior.
-Add `--suites` to run its registered regression suites. Node.js is only
-needed for Worker tests; Java tooling is only needed for mod work.
+Add `--suites` to run its registered regression suites. Java tooling is only
+needed for the optional in-game integration checks.
 
 - [Contribution guide](CONTRIBUTING.md)
 - [Testing](docs/development/testing.md)
 - [Architecture](docs/architecture/overview.md)
 - [Builds and releases](docs/release/build.md)
-- [Backend services](worker/README.md)
 
 ## Support and security
 
-Report reproducible bugs through [GitHub Issues](https://github.com/Shadow-457/Cubeon/issues).
+Report reproducible bugs through [GitHub Issues](https://github.com/cubeon-dev/cubeon_launcher/issues).
 Include your Cubeon version, operating system, and steps to reproduce.
 Use the [contribution guide](CONTRIBUTING.md) for feature proposals and pull requests.
 
 Security vulnerabilities should be reported privately, not in public issues.
 See the [security policy](SECURITY.md) for the reporting channel and required details.
+
+## Related repositories
+
+Cubeon is split into focused repositories under the
+[cubeon-dev](https://github.com/cubeon-dev) organization:
+[launcher](https://github.com/cubeon-dev/cubeon_launcher) (this repository),
+[client](https://github.com/cubeon-dev/cubeon_client),
+[website and backend](https://github.com/cubeon-dev/cubeon_web), and
+[Bench](https://github.com/cubeon-dev/cubeon_bench).
 
 ## License
 

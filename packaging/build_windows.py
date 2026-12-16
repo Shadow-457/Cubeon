@@ -3,11 +3,10 @@ Build the Windows installer payload. Run from the repo root:
     python packaging/build_windows.py
 Output: dist/Cubeon/ for build_windows_installer.py; distribute the setup executable.
 
-NOTE: --add-data assets is REQUIRED - assets/jars holds the Friends mod jars,
-and the launcher resolves them from there when
-packaged. Forgetting it produces a launcher with no friends mod. Only
-mod/brackets.json is bundled: Java sources and Gradle build files are release
-tooling, not runtime data. Connect is downloaded during server setup, not bundled.
+NOTE: --add-data assets is REQUIRED - assets/jars holds the Friends mod jars
+and assets/brackets.json is the version matrix, and the launcher resolves both
+from there when packaged. Forgetting it produces a launcher with no friends mod.
+Connect is downloaded during server setup, not bundled.
 
 FLET DESKTOP CLIENT (the window itself):
 --collect-submodules flet_desktop keeps the desktop integration in the frozen
@@ -98,7 +97,6 @@ def _build_payload(assets, client):
         # bootloader art as "the app icon" on Windows.
         "--icon=assets/icon.ico",
         f"--add-data={assets}{SEP}assets",
-        f"--add-data=mod/brackets.json{SEP}mod",
         f"--add-data={client}{SEP}flet_desktop/app/flet",
         *pyinstaller_exclusions(),
         # NO --add-data for templates/: palettes ship as bytecode via

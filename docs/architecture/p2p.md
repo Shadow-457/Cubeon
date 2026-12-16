@@ -8,7 +8,7 @@ The pitch is *"click host, send a link, they're in, in 30 seconds."* This is the
 | Piece | State |
 |---|---|
 | Invite codes (`CUBE-7F4K-9QMN`) - format, storage, network client | **done**, `cubeon/invites.py` |
-| Invite Worker (claim / resolve / unpublish) | **done**, not deployed, `worker/cubeon-invites.js` |
+| Invite Worker (claim / resolve / unpublish) | **done**, source lives in `cubeon_web` |
 | playit download - platform detection, asset resolution, verification | **done**, `cubeon/playit.py`, verified against the real v1.0.10 asset list |
 | Downloading **both** programs (daemon + control client) | **done**, `install()` - see "Two programs, not one" below |
 | Telling the two programs apart at runtime | **done**, `accepts_subcommands()` probe |
@@ -355,7 +355,7 @@ From playit's current account/tier docs, not from memory - these change.
    readable messages.
 3. ~~`address()`~~ - **done with an honest fallback** (Open playit.gg button).
 4. ~~Host UI~~ - **done**, `tunnel_tab.py` in the Server tab.
-5. **Deploy `worker/cubeon-invites.js`.** Until then `invites.publish_new()`
+5. **Deploy the Invite Worker from `cubeon_web`.** Until then `invites.publish_new()`
    fails and the UI shows the raw playit address instead of a `CUBE-` code -
    which works, just uglier.
 6. **The Join half.** No UI yet for a friend to type a `CUBE-xxxx-xxxx` code.

@@ -50,7 +50,6 @@ python -m PyInstaller --noconfirm --onedir --windowed \
   --osx-bundle-identifier online.ylet.cubeon \
   --add-data "$RUNTIME_ASSETS:assets" \
   --add-data "$APP_DIR/$CLIENT_TAR:flet_desktop/app" \
-  --add-data "mod/brackets.json:mod" \
   "${PYINSTALLER_EXCLUDES[@]}" \
   --collect-data flet \
   --collect-submodules flet \
@@ -59,8 +58,8 @@ python -m PyInstaller --noconfirm --onedir --windowed \
   --collect-submodules cubeon.lang \
   --collect-submodules templates \
   main.py
-# Only brackets.json from mod/ (rest is Java source) + templates as
-# bytecode: shipped artifacts must carry no readable source files.
+# brackets.json ships inside assets/; templates ship as bytecode so
+# shipped artifacts carry no readable source files.
 
 python - <<'PYINFO'
 import plistlib

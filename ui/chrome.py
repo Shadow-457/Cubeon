@@ -305,7 +305,7 @@ class RevealViewport:
         self.canvas = cv.Canvas([], expand=True)
         self.cutout = ft.Container(
             self.canvas, left=0, top=0, width=1, height=1, ignore_interactions=True,
-            scale=ft.Scale(0), animate_scale=SNAP,
+            scale=ft.Scale(scale_x=0, scale_y=0), animate_scale=SNAP,
         )
 
     @staticmethod
@@ -334,14 +334,14 @@ class RevealViewport:
         self.cutout.width = self.cutout.height = 2 * radius
         self.canvas.shapes = [cv.Circle(radius, radius, radius, paint=self.CLEAR)]
         self.cutout.animate_scale = self.ANIMATION
-        self.cutout.scale = ft.Scale(1, transform_hit_tests=False)
+        self.cutout.scale = ft.Scale(scale_x=1, scale_y=1, transform_hit_tests=False)
 
     def park(self):
         self.clip.animate = SNAP
         self.clip.width = self.clip.height = 0
         self.canvas.shapes = []
         self.cutout.animate_scale = SNAP
-        self.cutout.scale = ft.Scale(0)
+        self.cutout.scale = ft.Scale(scale_x=0, scale_y=0)
         self.cutout.left = self.cutout.top = 0
         self.cutout.width = self.cutout.height = 1
 

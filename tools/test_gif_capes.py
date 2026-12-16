@@ -17,7 +17,7 @@ _sandbox_home.isolate()
 from PIL import Image
 from cubeon import capes, paths
 from cubeon.ingame_capes import InGameCapes
-from test_mod_bridge import find_jdk
+from jdk_support import find_jdk
 
 
 JAVA = r'''
@@ -345,6 +345,8 @@ class GifCapes(unittest.TestCase):
         self.assertEqual([p.name for p in self.library.iterdir()], ["capes.json"])
 
     def test_java_frame_timing_and_background_state(self):
+        if not (ROOT / "mod/src/main/java/com/cubeon/client/Json.java").is_file():
+            self.skipTest("Mod sources live in cubeon_client")
         javac, java = find_jdk()
         self.assertTrue(javac, "A JDK is required for GIF cape verification")
         entry = self.imported()

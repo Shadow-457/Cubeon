@@ -52,10 +52,10 @@ Run the relevant regression script first, then:
 python tools/test_mega_smoke.py
 ```
 
-Use `--suites` for the registered extended regression run. Worker changes
-also need `node worker/test-worker.mjs`; mod changes need the relevant Java
-and version-matrix checks. See [Testing](docs/development/testing.md) for
-prerequisites and test isolation.
+Use `--suites` for the registered extended regression run. Changes to the
+in-game client or hosted services belong in their separate repositories under
+the [cubeon-dev](https://github.com/cubeon-dev) organization. See
+[Testing](docs/development/testing.md) for prerequisites and test isolation.
 
 List the commands and results in the pull request. Record failures and
 skips explicitly. For UI changes, attach an actual screenshot or recording

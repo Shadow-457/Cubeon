@@ -97,7 +97,7 @@ class LoaderBoost(unittest.TestCase):
         self.assertIn('badoptimizations', perf._present('1.20.1', 'fabric', 'fabric'))
 
     def test_vulkanmod_provisioning_across_client_versions(self):
-        brackets = json.loads(Path(__file__).resolve().parents[1].joinpath('mod/brackets.json').read_text())['brackets']
+        brackets = json.loads(Path(__file__).resolve().parents[1].joinpath('assets/brackets.json').read_text())['brackets']
         excluded = {'sodium', 'immediatelyfast', 'exordium', 'sodium-extra', 'cull-fewer-leaves'}
         for bracket in brackets:
             version = bracket['key']

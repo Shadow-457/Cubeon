@@ -22,7 +22,6 @@ Run an individual check directly, for example:
 python tools/test_ui_smoke.py
 python tools/test_mod_ui_stability.py
 python tools/test_chat_avatar_stability.py
-node worker/test-worker.mjs
 ```
 
 See [Testing](../docs/development/testing.md) for test selection, isolation,
@@ -51,8 +50,6 @@ Review them before sharing.
 
 ## Build and release tools
 
-- `build_mod_jars.py` assembles the brackets in `mod/brackets.json`. It needs
-  Gradle, a suitable JDK, and network access for uncached dependencies.
 - `release_version.py next` previews the next release version.
 - `release_version.py stamp <version>` changes the version in the source and,
   for a stable release, the website. It is not a read-only check.

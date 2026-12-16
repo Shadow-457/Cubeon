@@ -1,10 +1,10 @@
 """
-Ships the "Cubeon Client" Fabric mod (see mod/ in the repo) into the active
+Ships the "Cubeon Client" Fabric mod (source lives in the cubeon_client repo) into the active
 Fabric profile before launch, so the Cubeon button shows up in Minecraft's
 menus without the player ever installing anything. (Shipped as "Cubeon Friends"
 until the rename; see LEGACY_JAR_GLOBS.)
 
-The mod is built once per Minecraft bracket at dev time (see mod/brackets.json
+The mod is built once per Minecraft bracket at dev time (see assets/brackets.json
 and tools/build_mod_jars.py). Fabric fetches enabled releases through the public
 Neon delivery service, with verified cached and bundled builds for offline use.
 At launch we put
@@ -23,7 +23,7 @@ remaps nothing at runtime, so no single jar can hold both.
 
 The other is the HUD. Merging the Cubeon Client HUD in brought per-era rendering code that
 tracks Minecraft's own GUI classes closely - closer than the Cubeon button ever
-did. Each JAR is scoped to its tested release series. mod/brackets.json is the
+did. Each JAR is scoped to its tested release series. assets/brackets.json is the
 table shared by the launcher and Gradle build.
 
 Fabric API is required for the HUD and the launcher installs it alongside this
@@ -81,7 +81,7 @@ LEGACY_JAR_GLOBS = ("cubeon-friends-*.jar",)
 CLIENT_JAR_PREFIXES = ("cubeon-client-", "cubeon-friends-")
 _MC_VERSION_RE = re.compile(r"(?<![A-Za-z0-9.])\d+(?:\.\d+)*(?![A-Za-z0-9]*[A-Za-z])")
 _matrix_cache: dict | None = None
-BRACKETS_FILE = _resource_path("mod", "brackets.json")
+BRACKETS_FILE = _resource_path("assets", "brackets.json")
 
 
 def _matrix() -> dict:

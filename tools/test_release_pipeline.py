@@ -599,14 +599,15 @@ try:
     check("stamped the tree to match the tag",
           'APP_VERSION = "1.5.0"' in (sim.work / "cubeon" / "updater.py").read_text())
 
-    section("6b. a STABLE (X.Y.0) does stamp the website")
+    section("6b. a STABLE release leaves website files to the web repository")
     sim.git("tag", "v1.6.0")
     sim.git("push", "-q", "origin", "refs/tags/v1.6.0")
     rc = sim.run_step(RELEASE_STEP, "refs/tags/v1.6.0")
     check("the step succeeds", rc == 0, sim.log.read_text()[-400:])
     check("released 1.6.0", sim.released("") == "1.6.0", sim.log.read_text()[-400:])
-    check("the site's display text moved to the stable",
-          (sim.work / "web" / "index.html").read_text().count("v1.6.0") == 2,
+    check("the launcher stamp does not touch website files",
+          (sim.work / "web" / "index.html").read_text().count("v1.1.2") == 2
+          and "v1.6.0" not in (sim.work / "web" / "index.html").read_text(),
           (sim.work / "web" / "index.html").read_text())
 
     section("7. publish refuses an incomplete release")

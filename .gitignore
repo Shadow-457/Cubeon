@@ -1,14 +1,12 @@
 # --- never commit: huge or machine-local ---
 archive/
 .claude/
-mod/build/
-mod.bak-*/
 dist/
 build/
+/target/
 logs/
 *.log
 *.class
-*.AppImage
 *.zip
 __pycache__/
 *.pyc
@@ -29,34 +27,8 @@ instructions.txt
 .antigravity
 # Local agent references and completion notes are retained on disk.
 /agents/
-# Private Cubeon Client v2 sources, local game runs, and packaged artwork.
-/cubeon-client-v2/
-/assets/jars/client-v2/
-# Owner artwork and model recipes are published to Neon, never bundled in Git.
+# Owner artwork and model recipes live with the website repository.
 /cosmetics/
-# Keep existing CI/build scripts tracked; new local tooling stays out of Git.
-/tools/*
-!/tools/build_csl_264.py
-!/tools/gen_emoji.py
-!/tools/test_onboarding.py
-!/tools/test_client_startup.py
-!/tools/test_client_delivery.py
-!/tools/check_macos_game_startup.py
-!/tools/test_macos_package.py
-!/tools/test_lod.py
-!/tools/test_lod_native.py
-!/tools/test_local_api_disconnect.py
-!/tools/test_peer_skins.py
-!/tools/test_partner_servers.py
-!/tools/test_mod_catalogue.py
-!/tools/test_modpack_search.py
-!/tools/test_rust_mods.py
-!/tools/test_color_studio.py
-!/tools/test_cosmetics_store.py
-!/tools/test_cosmetic_packages.py
-!/tools/test_cosmetic_preview.py
-!/tools/test_cosmetic_store_native.py
-!/tools/gen_store_collection.py
 # Minekube Connect is downloaded and cached on demand, outside source releases.
 /assets/jars/connect-spigot.jar
 
@@ -66,7 +38,6 @@ instructions.txt
 !.env.example
 .vercel/
 *.token
-Cubeon.spec
 
 # --- IDE/editors ---
 .idea/
@@ -80,27 +51,12 @@ ehthumbs.db
 Desktop.ini
 
 # The user's own 1920x1080 source image at the repo root. Kept on disk, never
-# committed (it is not an app asset - see the OG/social-card note in agents/),
-# and ignored so it can't ride along in a `git add -A`.
+# committed (it is not an app asset), and ignored so it can't ride along in a
+# `git add -A`.
 Ylem.jpg
 
-# Gradle build cache (mod/)
-mod/.gradle/
-
 # --- CurseForge API key (build-time secret, never committed) ----------------
-# The ONE key every Cubeon build ships is written to cubeon/_cf_key.py by
-# .github/workflows/build.yml from the CURSEFORGE_API_KEY secret. This repo is
-# public, so the generated module must never be committed: a committed key is a
-# revoked key. Dev machines may also create it locally; it is gitignored here.
 cubeon/_cf_key.py
 
 # --- Discord bot (local management layer & credentials) ---
 discord-bot/
-
-!tools/prepare_store_gallery.py
-!tools/prepare_bench_site.py
-!tools/test_website_store.cjs
-
-# Native engine is maintained locally and published as verified Neon artifacts.
-# Corresponding LGPL source is distributed separately with each Rust release.
-/native/cubeon-rust/

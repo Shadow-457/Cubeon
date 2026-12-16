@@ -508,91 +508,95 @@ check("a failed decline keeps the roster intact",
       cancel_client.roster["requests_out"] == ["Dee"])
 
 
-# --------------------------------------------------------------------------
-print("\nprotocol parity with worker/cubeon-friends.js")
-# --------------------------------------------------------------------------
-with open(WORKER_SRC, "r", encoding="utf-8") as f:
-    worker_src = f.read()
+if os.path.exists(WORKER_SRC):
+    # --------------------------------------------------------------------------
+    print("\nprotocol parity with worker/cubeon-friends.js")
+    # --------------------------------------------------------------------------
+    with open(WORKER_SRC, "r", encoding="utf-8") as f:
+        worker_src = f.read()
 
-# Every message type the client can send or receive must exist as a string
-# literal in the Worker, or that message silently does nothing in production.
-type_consts = [v for k, v in vars(friends).items()
-               if k.startswith("T_") and isinstance(v, str)]
-missing = [t for t in type_consts if f'"{t}"' not in worker_src]
-check("every message type appears in the Worker", not missing,
-      f"missing from worker: {missing}")
+    # Every message type the client can send or receive must exist as a string
+    # literal in the Worker, or that message silently does nothing in production.
+    type_consts = [v for k, v in vars(friends).items()
+                   if k.startswith("T_") and isinstance(v, str)]
+    missing = [t for t in type_consts if f'"{t}"' not in worker_src]
+    check("every message type appears in the Worker", not missing,
+          f"missing from worker: {missing}")
 
-# The name regex must match on both sides. The Worker's is written out longhand;
-# compare the character class + length bounds textually.
-check("worker mirrors the name character class + length",
-      "[A-Za-z0-9_]{3,16}" in worker_src,
-      "NAME_RE in the worker does not match cubeon/friends.py _NAME_RE")
+    # The name regex must match on both sides. The Worker's is written out longhand;
+    # compare the character class + length bounds textually.
+    check("worker mirrors the name character class + length",
+          "[A-Za-z0-9_]{3,16}" in worker_src,
+          "NAME_RE in the worker does not match cubeon/friends.py _NAME_RE")
 
-# Reserved names must match, or a name the client refuses could be claimed via a
-# raw request, or vice-versa.
-py_reserved = friends._RESERVED
-worker_reserved_missing = [n for n in py_reserved if f'"{n}"' not in worker_src]
-check("worker mirrors the reserved names", not worker_reserved_missing,
-      f"missing from worker RESERVED: {worker_reserved_missing}")
+    # Reserved names must match, or a name the client refuses could be claimed via a
+    # raw request, or vice-versa.
+    py_reserved = friends._RESERVED
+    worker_reserved_missing = [n for n in py_reserved if f'"{n}"' not in worker_src]
+    check("worker mirrors the reserved names", not worker_reserved_missing,
+          f"missing from worker RESERVED: {worker_reserved_missing}")
 
-# The 8-digit ID format and its two wire paths (REST /uid/<n>, and `add {uid}`)
-# must exist server-side too, or adding a friend by ID dies in production only.
-check("worker mirrors the 8-digit uid format",
-      "[0-9]{8}" in worker_src and "/uid/" in worker_src,
-      "UID_RE / the /uid/ route is missing from the worker")
-check("worker resolves an add-by-uid frame",
-      "nameByUid" in worker_src and "msg.uid" in worker_src,
-      "the worker's onAdd must accept {uid} as well as {name}")
+    # The 8-digit ID format and its two wire paths (REST /uid/<n>, and `add {uid}`)
+    # must exist server-side too, or adding a friend by ID dies in production only.
+    check("worker mirrors the 8-digit uid format",
+          "[0-9]{8}" in worker_src and "/uid/" in worker_src,
+          "UID_RE / the /uid/ route is missing from the worker")
+    check("worker resolves an add-by-uid frame",
+          "nameByUid" in worker_src and "msg.uid" in worker_src,
+          "the worker's onAdd must accept {uid} as well as {name}")
 
-# Username metadata parity: the T_METADATA frame must be handled server-side,
-# persisted as a nullable column with no uniqueness constraint, replayed on
-# hello, and fan-out to friends AND pending-request counterparts.
-check("worker handles the T_METADATA frame",
-      "METADATA" in worker_src and "onMetadata" in worker_src,
-      "worker must handle the metadata frame")
-check("worker persists minecraft_username as a nullable no-unique column",
-      "minecraft_username TEXT" in worker_src,
-      "worker must carry a nullable minecraft_username column")
-check("worker skips unchanged metadata writes",
-      "row.minecraft_username === username" in worker_src,
-      "worker must compare before writing metadata")
-check("worker notifies friends and pending counterparts of metadata changes",
-      "broadcastMetadata" in worker_src and "FROM requests WHERE requester=? OR target=?" in worker_src,
-      "metadata fan-out must include pending-request counterparts")
-check("worker validates metadata with the username charset",
-      "function minecraftUsername" in worker_src,
-      "worker must validate minecraft_username")
-check("worker enriches identity-bearing events with uid + username",
-      "identityOf" in worker_src and "enrichIdentity" in worker_src,
-      "worker must attach uid/minecraft_username to identity events")
-check("worker keeps existing routing handles immutable",
-      "UPDATE names SET minecraft_username=?" in worker_src,
-      "metadata update must write only the username column")
+    # Username metadata parity: the T_METADATA frame must be handled server-side,
+    # persisted as a nullable column with no uniqueness constraint, replayed on
+    # hello, and fan-out to friends AND pending-request counterparts.
+    check("worker handles the T_METADATA frame",
+          "METADATA" in worker_src and "onMetadata" in worker_src,
+          "worker must handle the metadata frame")
+    check("worker persists minecraft_username as a nullable no-unique column",
+          "minecraft_username TEXT" in worker_src,
+          "worker must carry a nullable minecraft_username column")
+    check("worker skips unchanged metadata writes",
+          "row.minecraft_username === username" in worker_src,
+          "worker must compare before writing metadata")
+    check("worker notifies friends and pending counterparts of metadata changes",
+          "broadcastMetadata" in worker_src and "FROM requests WHERE requester=? OR target=?" in worker_src,
+          "metadata fan-out must include pending-request counterparts")
+    check("worker validates metadata with the username charset",
+          "function minecraftUsername" in worker_src,
+          "worker must validate minecraft_username")
+    check("worker enriches identity-bearing events with uid + username",
+          "identityOf" in worker_src and "enrichIdentity" in worker_src,
+          "worker must attach uid/minecraft_username to identity events")
+    check("worker keeps existing routing handles immutable",
+          "UPDATE names SET minecraft_username=?" in worker_src,
+          "metadata update must write only the username column")
 
-# A refused DM must TELL the sender why (the UI renders optimistically and
-# only confirms delivery on the echo - a silent drop looks like being ignored).
-dm_error_codes = ["dm_bad_recipient", "dm_empty", "dm_not_friends"]
-dm_missing = [c for c in dm_error_codes if c not in worker_src]
-check("worker's onDm refuses with an error frame, not silence",
-      all(c in worker_src for c in dm_error_codes) and "T.ERROR" in worker_src,
-      f"missing DM refusal codes in worker: {dm_missing}")
+    # A refused DM must TELL the sender why (the UI renders optimistically and
+    # only confirms delivery on the echo - a silent drop looks like being ignored).
+    dm_error_codes = ["dm_bad_recipient", "dm_empty", "dm_not_friends"]
+    dm_missing = [c for c in dm_error_codes if c not in worker_src]
+    check("worker's onDm refuses with an error frame, not silence",
+          all(c in worker_src for c in dm_error_codes) and "T.ERROR" in worker_src,
+          f"missing DM refusal codes in worker: {dm_missing}")
 
-# One DECLINE frame serves BOTH directions now: the receiver declining an
-# incoming request, and the requester CANCELING their outgoing one (the Chat
-# tab's Cancel button). The DELETE must cover both orderings or the cancel
-# silently removes nothing on the server and the pending row comes back.
-check("worker's decline removes the request in both directions",
-      "(requester=? AND target=?) OR (requester=? AND target=?)"
-      in worker_src,
-      "onDecline must DELETE (other,me) OR (me,other) - a one-directional "
-      "DELETE makes cancelling an outgoing request impossible")
-check("client exposes a cancel path for outgoing requests",
-      "Cancel" in open(os.path.join(PROJECT, "ui", "chat_tab.py"),
-                       encoding="utf-8").read()
-      and "service.decline" in open(os.path.join(PROJECT, "ui", "chat_tab.py"),
-                                    encoding="utf-8").read(),
-      "the outgoing row needs a Cancel affordance wired to service.decline")
+    # One DECLINE frame serves BOTH directions now: the receiver declining an
+    # incoming request, and the requester CANCELING their outgoing one (the Chat
+    # tab's Cancel button). The DELETE must cover both orderings or the cancel
+    # silently removes nothing on the server and the pending row comes back.
+    check("worker's decline removes the request in both directions",
+          "(requester=? AND target=?) OR (requester=? AND target=?)"
+          in worker_src,
+          "onDecline must DELETE (other,me) OR (me,other) - a one-directional "
+          "DELETE makes cancelling an outgoing request impossible")
+    check("client exposes a cancel path for outgoing requests",
+          "Cancel" in open(os.path.join(PROJECT, "ui", "chat_tab.py"),
+                           encoding="utf-8").read()
+          and "service.decline" in open(os.path.join(PROJECT, "ui", "chat_tab.py"),
+                                        encoding="utf-8").read(),
+          "the outgoing row needs a Cancel affordance wired to service.decline")
 
+
+else:
+    print("\nskip protocol parity (worker lives in cubeon_web)")
 
 # --------------------------------------------------------------------------
 shutil.rmtree(_scratch, ignore_errors=True)

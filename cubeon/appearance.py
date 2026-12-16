@@ -268,8 +268,15 @@ class CharacterModel:
                     if face is back_face and segment == 0:
                         self.cape_art = texture
                     self.faces.append(panel)
-        for vertices, normal, texture in cosmetics_faces:
-            self.faces.append(Face(vertices, normal, texture, detail=bool(texture.info.get("cubeon_preview_detail"))))
+        for cosmetic_face in cosmetics_faces:
+            if len(cosmetic_face) == 4:
+                vertices, normal, texture, joint = cosmetic_face
+            else:
+                vertices, normal, texture = cosmetic_face
+                joint = None
+            self.faces.append(Face(vertices, normal, texture,
+                                   detail=bool(texture.info.get("cubeon_preview_detail")),
+                                   joint=joint))
         bounds = []
         for face in self.faces:
             if "cubeon_preview_bounds" in face.texture.info:
@@ -308,8 +315,20 @@ class CharacterModel:
             item = cosmetics.get(cfg.get(f"active_{slot}_item"), cosmetics_dir)
             if item is not None:
                 wearables.append(item)
-                worn.extend(cosmetics.preview_faces(item, cosmetics_dir, simplify=True))
-                worn.extend(cosmetics.preview_faces(item, cosmetics_dir, simplify=True, emissive=True))
+                # These faces are authored in player model space, but the
+                # turntable now animates the base head and arms. Bind wearable
+                # faces to the same joint so headwear and shoulder pieces do
+                # not stay behind while their attachment moves.
+                joint = {
+                    "head": "head", "face": "head",
+                    # Negative X is the preview model's right-arm pivot;
+                    # shoulder/hand catalogue anchors sit on that side.
+                    "shoulder": "right_arm", "hand": "right_arm",
+                }.get(item.get("slot"))
+                worn.extend((*face, joint) for face in
+                            cosmetics.preview_faces(item, cosmetics_dir, simplify=True))
+                worn.extend((*face, joint) for face in
+                            cosmetics.preview_faces(item, cosmetics_dir, simplify=True, emissive=True))
         sheet = cosmetics.apply_skin_coverage(sheet, wearables, slim=slim)
         return cls(sheet, slim=slim, cape=cape, cosmetics_faces=worn)
 

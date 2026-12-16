@@ -28,8 +28,7 @@ configurations. Vanilla launches do not require that integration.
 | `ui/` | Flet tab builders and dialogs |
 | `cubeon/` | Launching, storage, downloads, services, and shared UI support |
 | `launcher_core.py` | Compatibility facade for the underlying Python modules |
-| `mod/` | Fabric client integration and Minecraft version brackets |
-| `worker/` | Skins, invites, friends, downloads, and waitlist services |
+| `assets/brackets.json` | Minecraft and client-version compatibility matrix |
 | `packaging/` | Platform build and installer scripts |
 | `tools/` | Regression checks, development harnesses, and release tools |
 
@@ -173,7 +172,7 @@ signaling support does not imply that audio is installed.
 
 Friends can be disabled in a packaged build. `cubeon/features.py` resolves
 the build marker and configuration override. See [Friends](friends.md),
-[Networking](p2p.md), and the [protocol reference](../protocols/friends-api.md).
+[Networking](p2p.md), and the protocol reference in `cubeon_web`.
 
 ## Backend services
 
@@ -185,6 +184,7 @@ the build marker and configuration override. See [Friends](friends.md),
 | `cubeon-downloads.js` | Public download access to release assets |
 | `cubeon-waitlist.js` | Website waitlist |
 
-Worker source and Wrangler configuration live in `worker/`. Configuration
+Hosted service source and Wrangler configuration live in the `cubeon_web`
+repository. Configuration
 in the repository is not proof of a currently healthy deployment. Follow
-the [Worker guide](../../worker/README.md) for deployment and verification.
+that repository's Worker guide for deployment and verification.

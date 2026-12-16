@@ -258,7 +258,7 @@ Minecraft (mod/)                 launcher (this process)
 
 **Key behaviors:**
 - Connects at startup, so presence is live before the game even launches
-- One jar per Minecraft bracket (`mod/brackets.json`), installed into the active
+- One jar per Minecraft bracket (`assets/brackets.json`), installed into the active
   Fabric profile at launch by `cubeon/cubeonfriends.py`
 - Every notification the tab used to toast is an event in the feed the mod drains
 
