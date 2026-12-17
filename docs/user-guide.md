@@ -825,7 +825,7 @@ the selected instance uses Fabric and that **Cubeon Client** and
 If Cubeon Client is missing, use **Mods → Browse** to install it into the
 selected instance. Restart Minecraft after changing these settings.
 
-[Report an issue](https://github.com/cubeon-dev/cubeon_launcher/issues) with your
+[Report an issue](https://github.com/cubeon-mc/cubeon_launcher/issues) with your
 operating system, Cubeon version, steps to reproduce, and relevant log
 lines. Remove tokens, identity details, usernames, and private server
 addresses before attaching logs.

@@ -28,7 +28,7 @@ Run from the repository root. Keep dependencies in a virtual environment;
 ### Linux and macOS
 
 ```bash
-git clone https://github.com/cubeon-dev/cubeon_launcher.git
+git clone https://github.com/cubeon-mc/cubeon_launcher.git
 cd Cubeon
 python3 -m venv .venv
 source .venv/bin/activate
@@ -40,7 +40,7 @@ python main.py
 ### Windows PowerShell
 
 ```powershell
-git clone https://github.com/cubeon-dev/cubeon_launcher.git
+git clone https://github.com/cubeon-mc/cubeon_launcher.git
 cd Cubeon
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1

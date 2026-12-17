@@ -157,9 +157,9 @@ class SettingsPolish(unittest.TestCase):
         panes=scope(self.root.select_section)['panes']
         self.assertEqual([key for key,pane in panes.items() if pane.visible],['about'])
         for key,url in {'website':'https://www.ylet.online/',
-                        'source':'https://github.com/cubeon-dev/cubeon_launcher',
-                        'releases':'https://github.com/cubeon-dev/cubeon_launcher/releases',
-                        'license':'https://github.com/cubeon-dev/cubeon_launcher/blob/main/LICENSE',
+                        'source':'https://github.com/cubeon-mc/cubeon_launcher',
+                        'releases':'https://github.com/cubeon-mc/cubeon_launcher/releases',
+                        'license':'https://github.com/cubeon-mc/cubeon_launcher/blob/main/LICENSE',
                         'horizon':'https://github.com/horizon-rust/horizon',
                         'minekube':'https://github.com/minekube/connect-java'}.items():
             control=self.control(data='about-link-'+key)

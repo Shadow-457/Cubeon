@@ -3,7 +3,7 @@
 <p align="center">A free & trusted Minecraft Java Edition launcher.</p>
 
 <p align="center">
-  <a href="https://github.com/cubeon-dev/cubeon_launcher/releases"><img src="https://img.shields.io/github/v/release/cubeon-dev/cubeon_launcher?include_prereleases&amp;style=flat-square&amp;label=VERSION&amp;color=8a2be2&amp;labelColor=555555" alt="Latest Cubeon release" height="28"></a>
+  <a href="https://github.com/cubeon-mc/cubeon_launcher/releases"><img src="https://img.shields.io/github/v/release/cubeon-mc/cubeon_launcher?include_prereleases&amp;style=flat-square&amp;label=VERSION&amp;color=8a2be2&amp;labelColor=555555" alt="Latest Cubeon release" height="28"></a>
   <img src="https://img.shields.io/badge/MINECRAFT-Java_Edition-64a900?style=flat-square&amp;labelColor=555555" alt="Minecraft Java Edition" height="28">
   <img src="https://img.shields.io/badge/PLATFORM-Windows_%7C_Linux-909090?style=flat-square&amp;labelColor=555555" alt="Windows and Linux" height="28">
 </p>
@@ -65,7 +65,7 @@ troubleshooting. Python is not required for packaged builds.
 Use Python 3.11, the version used by CI, and a desktop session.
 
 ```bash
-git clone https://github.com/cubeon-dev/cubeon_launcher.git
+git clone https://github.com/cubeon-mc/cubeon_launcher.git
 cd cubeon_launcher
 python3 -m venv .venv
 source .venv/bin/activate
@@ -99,7 +99,7 @@ needed for the optional in-game integration checks.
 
 ## Support and security
 
-Report reproducible bugs through [GitHub Issues](https://github.com/cubeon-dev/cubeon_launcher/issues).
+Report reproducible bugs through [GitHub Issues](https://github.com/cubeon-mc/cubeon_launcher/issues).
 Include your Cubeon version, operating system, and steps to reproduce.
 Use the [contribution guide](CONTRIBUTING.md) for feature proposals and pull requests.
 
@@ -109,11 +109,11 @@ See the [security policy](SECURITY.md) for the reporting channel and required de
 ## Related repositories
 
 Cubeon is split into focused repositories under the
-[cubeon-dev](https://github.com/cubeon-dev) organization:
-[launcher](https://github.com/cubeon-dev/cubeon_launcher) (this repository),
-[client](https://github.com/cubeon-dev/cubeon_client),
-[website and backend](https://github.com/cubeon-dev/cubeon_web), and
-[Bench](https://github.com/cubeon-dev/cubeon_bench).
+[cubeon-mc](https://github.com/cubeon-mc) organization:
+[launcher](https://github.com/cubeon-mc/cubeon_launcher) (this repository),
+[client](https://github.com/cubeon-mc/cubeon_client),
+[website and backend](https://github.com/cubeon-mc/cubeon_web), and
+[Bench](https://github.com/cubeon-mc/cubeon_bench).
 
 ## License
 

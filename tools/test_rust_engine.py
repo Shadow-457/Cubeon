@@ -293,7 +293,7 @@ class RustEngineTests(unittest.TestCase):
         self.assertFalse(rust._download_url("https://github.com/horizon-rust/horizon/releases/download/v/test"))
         self.assertTrue(rust._download_url(rust.RELEASE_BASE + "/runtime.zip"))
         self.assertFalse(rust._download_url('https://release-assets.githubusercontent.com/file'))
-        self.assertFalse(rust._download_url('https://github.com/cubeon-dev/cubeon_launcher/releases/download/rust-26.3-beta.2/runtime.zip'))
+        self.assertFalse(rust._download_url('https://github.com/cubeon-mc/cubeon_launcher/releases/download/rust-26.3-beta.2/runtime.zip'))
         self.assertFalse(rust._download_url(rust.RELEASE_BASE.replace('beta.3', 'beta.99') + '/runtime.zip'))
         self.assertFalse(rust._download_url(rust.RELEASE_BASE.replace('workers.dev', 'workers.dev.attacker.invalid') + '/runtime.zip'))
         with patch.dict(os.environ, {"HORIZON_SESSION": "secret", "LIBGL_ALWAYS_SOFTWARE": "1"}):

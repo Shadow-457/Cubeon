@@ -4,5 +4,5 @@ contact_links:
     url: mailto:hamza.457.shahbaz@gmail.com
     about: Report vulnerabilities privately; do not post exploit details in public issues.
   - name: Documentation
-    url: https://github.com/cubeon-dev/cubeon_launcher/blob/main/docs/README.md
+    url: https://github.com/cubeon-mc/cubeon_launcher/blob/main/docs/README.md
     about: Installation, development, testing, and release guides.

@@ -54,7 +54,7 @@ python tools/test_mega_smoke.py
 
 Use `--suites` for the registered extended regression run. Changes to the
 in-game client or hosted services belong in their separate repositories under
-the [cubeon-dev](https://github.com/cubeon-dev) organization. See
+the [cubeon-mc](https://github.com/cubeon-mc) organization. See
 [Testing](docs/development/testing.md) for prerequisites and test isolation.
 
 List the commands and results in the pull request. Record failures and

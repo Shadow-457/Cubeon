@@ -9,7 +9,7 @@ from cubeon import i18n, thread_safe_ui
 from cubeon.theme import RADIUS_LG, ROW_HOVER, attach_hover, keyboard_target, hover_hint
 from cubeon.updater import APP_VERSION
 
-PROJECT_URL = "https://github.com/cubeon-dev/cubeon_launcher"
+PROJECT_URL = "https://github.com/cubeon-mc/cubeon_launcher"
 
 
 def build_about_section(*, SURFACE_HI, BORDER, ACCENT, TEXT, TEXT_DIM,

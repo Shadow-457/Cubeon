@@ -28,7 +28,7 @@ provide the implementation details.
 ## Related repositories
 
 Hosted services, the website, the in-game client, and Cubeon Bench live in
-their own repositories under the [cubeon-dev](https://github.com/cubeon-dev)
+their own repositories under the [cubeon-mc](https://github.com/cubeon-mc)
 organization. The launcher still talks to those services; protocol and
 deployment documentation lives alongside the code that implements them.
 
