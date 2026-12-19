@@ -80,6 +80,12 @@ class ChatUXTests(unittest.TestCase):
         self.composer.value = text
         self.composer.on_change(None)
 
+    def test_chat_sits_flush_on_the_shared_backdrop_without_a_nested_window(self):
+        self.assertIsNone(self.root.blur)
+        self.assertIsNone(self.root.gradient)
+        self.assertIsNone(self.root.bgcolor)
+        self.assertEqual(self.root.border, None)
+
     def test_typing_and_seen_follow_the_active_conversation(self):
         self.service.send_chat_typing = Mock(return_value=True)
         payload = self.service.chat_payload

@@ -54,14 +54,14 @@ def _folders():
     return result
 
 
-def _safe_path(filename: str) -> str:
+def _safe_path(filename: str, *, folders: dict[str, str] | None = None) -> str:
     """Resolve a screenshot filename without allowing path traversal."""
     if not isinstance(filename, str) or not filename or os.path.basename(filename) != filename or "\\" in filename:
         raise ValueError("Invalid screenshot name")
     directory = SCREENSHOTS_DIR
     if filename.startswith("@") and filename.count("@") >= 2:
         _, ident, filename = filename.split("@", 2)
-        directory = _folders().get(ident)
+        directory = (_folders() if folders is None else folders).get(ident)
         if not directory or not filename or filename in (".", ".."):
             raise ValueError("Invalid screenshot instance")
     path = os.path.realpath(os.path.join(directory, filename))
@@ -80,10 +80,10 @@ def _safe_path(filename: str) -> str:
 _LIST_CACHE = {"signature": None, "items": None}
 
 
-def _dir_signature() -> tuple | None:
+def _dir_signature(folders: dict[str, str] | None = None) -> tuple | None:
     """(mtime_ns, inode) of the screenshots dir; None when it doesn't exist."""
     result = []
-    for key, folder in _folders().items():
+    for key, folder in (_folders() if folders is None else folders).items():
         try:
             st = os.stat(folder)
             result.append((key, folder, st.st_mtime_ns, st.st_ino))
@@ -104,11 +104,12 @@ def list_screenshots() -> list[dict]:
     PNG on the UI thread. A new capture, a delete, or a folder change in
     any other way bumps the signature and triggers one real scan.
     """
-    signature = _dir_signature()
+    folders = _folders()
+    signature = _dir_signature(folders)
     if _LIST_CACHE["signature"] == signature and _LIST_CACHE["items"] is not None:
         return list(_LIST_CACHE["items"])
     names = []
-    for key, folder in _folders().items():
+    for key, folder in folders.items():
         try:
             names.extend(f"@{key}@{name}" if key else name for name in os.listdir(folder))
         except OSError:
@@ -118,14 +119,14 @@ def list_screenshots() -> list[dict]:
         if os.path.splitext(filename)[1].lower() not in _EXTENSIONS:
             continue
         try:
-            path = _safe_path(filename)
-            size = os.path.getsize(path)
+            path = _safe_path(filename, folders=folders)
+            st = os.stat(path)
+            size = st.st_size
             if size <= 0 or size > _MAX_IMAGE_BYTES:
                 continue
             with Image.open(path) as image:
-                image.verify()
                 width, height = image.size
-            mtime = os.path.getmtime(path)
+            mtime = st.st_mtime
         except (OSError, ValueError, SyntaxError):
             continue
         except Exception:
@@ -204,7 +205,7 @@ def image_bytes(filename: str, *, max_size=(960, 640)) -> bytes:
         if opaque_rgb:
             image = image.convert("RGBA")
         out = io.BytesIO()
-        image.save(out, format="PNG", optimize=True)
+        image.save(out, format="PNG")
         out_bytes = out.getvalue()
     _write_cache(cache_path, out_bytes)
     return out_bytes

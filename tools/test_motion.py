@@ -171,9 +171,15 @@ check("a control that owns its own scale is left alone",
 
 _lifted = motion.polish(ft.Container(), lift=1.02)
 hover(_lifted)
-check("explicit lift keeps both transform axes finite",
-      _lifted.scale.scale_x == 1.02 and _lifted.scale.scale_y == 1.02
+check("explicit lift uses the uniform factor Flet animates",
+      _lifted.scale.scale == 1.02
+      and _lifted.scale.scale_x is None and _lifted.scale.scale_y is None
       and _lifted.animate_scale == motion.FAST)
+hover(_lifted, False)
+check("explicit lift settles the same native scale tween", _lifted.scale.scale == 1)
+_pressed = motion.polish(ft.Container(), press=.97)
+tap_down(_pressed)
+check("explicit press uses the same native scale tween", _pressed.scale.scale == .97)
 
 _filled = []
 _f = theme.attach_hover(ft.Container(bgcolor="#101010"), "#101010", "#202020")

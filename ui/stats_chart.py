@@ -23,21 +23,26 @@ class PlaytimeChart:
         self.control = ft.Container(content=self.canvas, height=self.height,
                                     on_tap_down=self._select_point)
 
-    def set_height(self, height):
+    def set_height(self, height, *, repaint=True):
         with thread_safe_ui.TREE_LOCK:
             height = max(170, float(height))
             if height == self.height:
                 return
             self.height = height
             self.control.height = self.canvas.height = self.canvas.content.height = height
-            self._draw()
-            thread_safe_ui.refresh(self.control)
+            self._draw(repaint=False)
+            if repaint:
+                thread_safe_ui.refresh(self.control)
 
     def set_values(self, hours, labels):
         with thread_safe_ui.TREE_LOCK:
+            hours = [activity.nonnegative(value) for value in hours]
+            labels = list(labels)
+            if hours == self.hours and labels == self.labels and self.canvas.shapes:
+                return
             if labels != self.labels:
                 self.selected = None
-            self.hours = [activity.nonnegative(value) for value in hours]
+            self.hours = hours
             self.labels = labels
             if not any(self.hours):
                 self.selected = None
@@ -81,7 +86,7 @@ class PlaytimeChart:
             self.readout.value = value
             thread_safe_ui.refresh(self.readout)
 
-    def _draw(self):
+    def _draw(self, *, repaint=True):
         left, right = self.LEFT, self.width - self.RIGHT
         top, bottom = self.TOP, self.height - self.BOTTOM
         peak = max(self.hours, default=0) or 4
@@ -109,9 +114,14 @@ class PlaytimeChart:
             path.extend(canvas.Path.LineTo(x, y) for x, y in points)
             path.extend([canvas.Path.LineTo(points[-1][0], bottom), canvas.Path.Close()])
             shapes.append(canvas.Path(path, paint=ft.Paint(color=ft.Colors.with_opacity(.08, self.accent))))
-            shapes.extend(canvas.Line(x, y, next_x, next_y,
-                                      paint=ft.Paint(color=self.accent, stroke_width=2), data="Hours played")
-                          for (x, y), (next_x, next_y) in zip(points, points[1:]))
+            if count > 1:
+                # One native stroke avoids a draw/paint object per day while
+                # the reveal mask repaints the stationary timeline.
+                shapes.append(canvas.Path(
+                    [canvas.Path.MoveTo(*points[0]),
+                     *(canvas.Path.LineTo(x, y) for x, y in points[1:])],
+                    paint=ft.Paint(color=self.accent, stroke_width=2, style=ft.PaintingStyle.STROKE),
+                    data="Hours played"))
             if count == 1:
                 shapes.append(canvas.Circle(points[0][0], points[0][1], 3, paint=ft.Paint(color=self.accent)))
         if self.selected is not None:
@@ -130,4 +140,5 @@ class PlaytimeChart:
             shapes.append(canvas.Text(x, self.height - 9, self.labels[index],
                                       style=ft.TextStyle(size=10, color=self.muted), alignment=alignment))
         self.canvas.shapes[:] = shapes
-        thread_safe_ui.refresh(self.canvas)
+        if repaint:
+            thread_safe_ui.refresh(self.canvas)

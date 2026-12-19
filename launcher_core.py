@@ -1,223 +1,293 @@
+"""Backward-compatible lazy facade for Cubeon backend modules.
+
+The launcher imports this module as ``core`` from its main UI module. The
+old facade imported every backend feature at startup, so opening the launcher
+also loaded server hosting, modpacks, gallery, skin processing, and other
+features that may never be visited in that session. Keep the same public names
+but resolve each one on first access. This reduces idle memory and startup
+latency without changing the feature modules or their call sites.
 """
-launcher_core - backward-compatible facade.
+from __future__ import annotations
 
-All real logic now lives in the cubeon/ package, split by concern
-(paths, config, versions, mod_loaders, mods, launch, skins, server,
-profile) instead of one 1400+ line file. This module just re-exports
-everything under the old names so main.py / mods_tab.py / server_tab.py /
-skin_tab.py can keep doing `import launcher_core as core` unchanged.
-
-See cubeon/mods.py and cubeon/launch.py docstrings for what was actually
-wrong with mods/Fabric/Forge before and how it's fixed now.
-"""
-
-# --- paths ---
-from cubeon.paths import (
-    APP_NAME, MINECRAFT_DIR, MODS_DIR, CONFIG_PATH,
-    SKINS_DIR, SKINS_META_PATH, PFP_DIR, SERVERS_DIR,
-    CAPES_DIR,
-    PROFILES_DIR,
-    MOD_META_SUFFIX, PROFILE_META_FILENAME,
-    CSL_DIR, CSL_CONFIG_PATH, CSL_LOCAL_SKINS_DIR, CSL_EXTRALIST_DIR,
-    RESOURCEPACKS_DIR, SHADERPACKS_DIR,
-)
-
-# --- config / auth / file picker ---
-from cubeon.config import (
-    DEFAULT_CONFIG, load_config, save_config,
-    load_window_geometry, save_window_geometry,
-    offline_uuid, validate_username, run_file_picker, run_dir_picker,
-    get_system_ram_mb, recommended_max_ram_mb,
-    ensure_auth_key, stable_uuid, stable_secret, AUTH_KEY_PATH,
-)
-
-# --- backup system ---
-from cubeon import backup as backup_module
-
-# --- versions ---
-from cubeon.versions import (
-    get_installed_versions, suggest_friendly_name, extract_mc_version,
-    resolve_mc_version,
-    get_available_versions, get_latest_release, install_version,
-    delete_version, dependents_of, find_unfinished_installs, cleanup_unfinished_installs,
-)
-
-# --- mod loaders ---
-from cubeon.mod_loaders import (
-    SUPPORTED_LOADERS, MOD_CAPABLE_LOADERS,
-    is_loader_supported, is_fabric_supported, get_loader_minecraft_versions,
-    find_installed_loader_version, install_mod_loader, install_fabric,
-)
-
-# --- launch ---
-from cubeon.launch import (
-    find_java,
-    find_java_for_version,
-    java_major_version,
-    required_java_major,
-    build_launch_command,
-    launch_game,
-)
-
-# --- managed Java runtimes (downloaded on the user's say-so) ---
-from cubeon import jre
-
-# --- mods ---
-from cubeon.mods import (
-    MODRINTH_API, RECOMMENDED_MOD_SLUGS, MOD_CATEGORIES,
-    profile_key, get_profile_dir, list_profiles,
-    list_mods, toggle_mod, delete_mod, add_mod_file, open_mods_folder,
-    install_local_mod, sync_mods_to_game, copy_mods_between_profiles,
-    get_recommended_mods, search_mods, get_mod_download, download_mod,
-    installed_project_ids, required_dependencies, install_mod_with_dependencies,
-    get_mod_icons, get_mod_details, get_mod_versions, mod_doctor,
-    private_profile_for_deletion, delete_instance_profile,
-)
-
-# --- modpacks (Modrinth .mrpack: install a whole version+loader+mods bundle) ---
-from cubeon.modpacks import (
-    ModpackError, summarize as summarize_modpack,
-    install_modpack_from_file, install_modpack_from_url,
-    install_modpack_from_cf, curseforge_enabled, set_curseforge_api_key,
-    check_curseforge_api_key,
-    search_modpacks, get_popular_modpacks, get_modpack_file,
-    # split search phases the Modpacks tab renders incrementally (Modrinth
-    # first, CurseForge merged in when its slower fetch lands)
-    search_modpacks_modrinth, search_modpacks_curseforge, merge_modpack_hits,
-    list_installed_modpacks, export_mrpack, forget_modpack_for_version,
-    # in-flight pack installs: the Play button must not offer PLAY for an
-    # instance a pack installer is still writing (see modpacks' registry)
-    active_pack_installs, pack_install_for, pack_install_for_instance,
-    add_pack_install_listener,
-)
-
-# --- resource packs & shaders (PER INSTANCE: store + profile links, staged
-# into the game folders at launch - exactly like mods) ---
-from cubeon.content import (
-    CONTENT_TYPES, content_dir, store_dir, profile_dir, category_choices,
-    list_content, toggle_content, delete_content, install_local_content, open_content_folder,
-    is_installed as content_installed, content_compat, sync_content_to_game,
-    search_content, get_recommended_content, get_content_download, download_content,
-)
-
-# The doctor: mods (cubeon/mods.py) PLUS resource packs, shaders, modpacks and
-# server plugins (cubeon/doctor.py). One call covers every content type, which
-# is what the "Fix problems" action and the pre-launch pass use.
-from cubeon.doctor import run_doctor
-
-# --- emoji (Discord-style :shortcode: expansion for chat) ---
-from cubeon.emoji import expand_emoji, all_shortcodes, SHORTCODES
-
-# --- skins ---
-from cubeon.skins import (
-    validate_skin_file, list_custom_skins, add_custom_skin, delete_custom_skin,
-    get_custom_skin_path, set_active_skin, set_skin_model, skin_mod_installed,
-    sync_local_skin_to_csl,
-    render_local_skin_preview, get_skin_face_url, get_discord_face_url,
-    name_contested,
-)
-
-# --- faces (Cubeon player head crops) ---
-from cubeon.faces import get_face_b64
-
-# --- custom capes (upload/store/preview + LocalSkin sync, mirrors skins) ---
-from cubeon.capes import (
-    validate_cape_file, list_custom_capes, add_custom_cape, delete_custom_cape,
-    list_builtin_capes, list_capes, get_cape_path,
-    get_custom_cape_path, set_active_cape, sync_local_cape_to_csl,
-    set_hide_cubeon_cape,
-    render_cape_preview,
-)
-
-# --- original shoulder/back cosmetics (catalogue + <game>/config sync) ---
-from cubeon.cosmetics import (
-    SLOTS as COSMETIC_SLOTS,
-    items as cosmetic_items,
-    get as get_cosmetic,
-    set_active as set_active_cosmetic,
-    delete_downloaded as delete_downloaded_cosmetic,
-    sync_to_game as sync_cosmetics_to_game,
-)
-
-# --- gallery (LOCAL skins/capes library; see cubeon/gallery.py) ---
-from cubeon.gallery import (
-    list_gallery_skins, list_gallery_capes,
-    install_gallery_skin, install_gallery_cape,
-    load_player, gallery_id_for_file, forget_file, ensure_gallery,
-    featured_cached_count, prefetch_featured, suggest_player,
-    featured_count, all_gallery_items, matches_query,
-    SKIN_LIBRARY_DIR, CAPE_LIBRARY_DIR,
-)
+import importlib
 
 
-# --- activity stats (playtime/hosted-sessions/friends counters feeding the
-# Stats tab; stored in milestones.json - see cubeon/milestones.py) ---
-from cubeon.milestones import (
-    add_play_seconds as milestones_add_play_seconds,
-    add_hosted_session as milestones_add_hosted,
-    note_friends_count as milestones_note_friends,
-    begin_play_session as milestones_begin_play_session,
-    end_play_session as milestones_end_play_session,
-    reconcile_play_session as milestones_reconcile_play_session,
-)
+_ATTRS = {
+    'APP_NAME': ('cubeon.paths', 'APP_NAME'),
+    'AUTH_KEY_PATH': ('cubeon.config', 'AUTH_KEY_PATH'),
+    'CAPES_DIR': ('cubeon.paths', 'CAPES_DIR'),
+    'CAPE_LIBRARY_DIR': ('cubeon.gallery', 'CAPE_LIBRARY_DIR'),
+    'CONFIG_PATH': ('cubeon.paths', 'CONFIG_PATH'),
+    'CONTENT_TYPES': ('cubeon.content', 'CONTENT_TYPES'),
+    'COSMETIC_SLOTS': ('cubeon.cosmetics', 'SLOTS'),
+    'CSL_CONFIG_PATH': ('cubeon.paths', 'CSL_CONFIG_PATH'),
+    'CSL_DIR': ('cubeon.paths', 'CSL_DIR'),
+    'CSL_EXTRALIST_DIR': ('cubeon.paths', 'CSL_EXTRALIST_DIR'),
+    'CSL_LOCAL_SKINS_DIR': ('cubeon.paths', 'CSL_LOCAL_SKINS_DIR'),
+    'CSL_MODRINTH_SLUG': ('cubeon.csl', 'CSL_MODRINTH_SLUG'),
+    'CUBEON_SKIN_API_ROOT': ('cubeon.csl', 'CUBEON_SKIN_API_ROOT'),
+    'DEFAULT_CONFIG': ('cubeon.config', 'DEFAULT_CONFIG'),
+    'DEFAULT_SERVER_PROPERTIES': ('cubeon.server', 'DEFAULT_SERVER_PROPERTIES'),
+    'EXTRALIST_ENTRIES': ('cubeon.csl', 'EXTRALIST_ENTRIES'),
+    'MINECRAFT_DIR': ('cubeon.paths', 'MINECRAFT_DIR'),
+    'MODRINTH_API': ('cubeon.mods', 'MODRINTH_API'),
+    'MODS_DIR': ('cubeon.paths', 'MODS_DIR'),
+    'MOD_CAPABLE_LOADERS': ('cubeon.mod_loaders', 'MOD_CAPABLE_LOADERS'),
+    'MOD_CATEGORIES': ('cubeon.mods', 'MOD_CATEGORIES'),
+    'MOD_META_SUFFIX': ('cubeon.paths', 'MOD_META_SUFFIX'),
+    'ModpackError': ('cubeon.modpacks', 'ModpackError'),
+    'PFP_DIR': ('cubeon.paths', 'PFP_DIR'),
+    'PROFILES_DIR': ('cubeon.paths', 'PROFILES_DIR'),
+    'PROFILE_META_FILENAME': ('cubeon.paths', 'PROFILE_META_FILENAME'),
+    'RECOMMENDED_MOD_SLUGS': ('cubeon.mods', 'RECOMMENDED_MOD_SLUGS'),
+    'RESOURCEPACKS_DIR': ('cubeon.paths', 'RESOURCEPACKS_DIR'),
+    'SERVERS_DIR': ('cubeon.paths', 'SERVERS_DIR'),
+    'SERVER_TYPES': ('cubeon.server', 'SERVER_TYPES'),
+    'SERVER_TYPE_PAPER': ('cubeon.server', 'SERVER_TYPE_PAPER'),
+    'SHADERPACKS_DIR': ('cubeon.paths', 'SHADERPACKS_DIR'),
+    'SHORTCODES': ('cubeon.emoji', 'SHORTCODES'),
+    'SIMULATION_DISTANCE_RANGE': ('cubeon.server', 'SIMULATION_DISTANCE_RANGE'),
+    'SKINS_DIR': ('cubeon.paths', 'SKINS_DIR'),
+    'SKINS_META_PATH': ('cubeon.paths', 'SKINS_META_PATH'),
+    'SKIN_LIBRARY_DIR': ('cubeon.gallery', 'SKIN_LIBRARY_DIR'),
+    'SUPPORTED_LOADERS': ('cubeon.mod_loaders', 'SUPPORTED_LOADERS'),
+    'VIEW_DISTANCE_RANGE': ('cubeon.server', 'VIEW_DISTANCE_RANGE'),
+    'active_pack_installs': ('cubeon.modpacks', 'active_pack_installs'),
+    'add_custom_cape': ('cubeon.capes', 'add_custom_cape'),
+    'add_custom_skin': ('cubeon.skins', 'add_custom_skin'),
+    'add_mod_file': ('cubeon.mods', 'add_mod_file'),
+    'add_pack_install_listener': ('cubeon.modpacks', 'add_pack_install_listener'),
+    'add_to_whitelist': ('cubeon.server', 'add_to_whitelist'),
+    'all_gallery_items': ('cubeon.gallery', 'all_gallery_items'),
+    'all_shortcodes': ('cubeon.emoji', 'all_shortcodes'),
+    'build_launch_command': ('cubeon.launch', 'build_launch_command'),
+    'category_choices': ('cubeon.content', 'category_choices'),
+    'check_curseforge_api_key': ('cubeon.modpacks', 'check_curseforge_api_key'),
+    'clamp_distance': ('cubeon.server', 'clamp_distance'),
+    'cleanup_unfinished_installs': ('cubeon.versions', 'cleanup_unfinished_installs'),
+    'clear_profile_picture': ('cubeon.profile', 'clear_profile_picture'),
+    'content_compat': ('cubeon.content', 'content_compat'),
+    'content_dir': ('cubeon.content', 'content_dir'),
+    'content_installed': ('cubeon.content', 'is_installed'),
+    'copy_mods_between_profiles': ('cubeon.mods', 'copy_mods_between_profiles'),
+    'cosmetic_items': ('cubeon.cosmetics', 'items'),
+    'csl_ensure_ready': ('cubeon.csl', 'ensure_ready'),
+    'csl_installed': ('cubeon.csl', 'is_installed'),
+    'curseforge_enabled': ('cubeon.modpacks', 'curseforge_enabled'),
+    'delete_content': ('cubeon.content', 'delete_content'),
+    'delete_custom_cape': ('cubeon.capes', 'delete_custom_cape'),
+    'delete_custom_skin': ('cubeon.skins', 'delete_custom_skin'),
+    'delete_downloaded_cosmetic': ('cubeon.cosmetics', 'delete_downloaded'),
+    'delete_instance_profile': ('cubeon.mods', 'delete_instance_profile'),
+    'delete_mod': ('cubeon.mods', 'delete_mod'),
+    'delete_plugin': ('cubeon.server', 'delete_plugin'),
+    'delete_server': ('cubeon.server', 'delete_server'),
+    'delete_version': ('cubeon.versions', 'delete_version'),
+    'dependents_of': ('cubeon.versions', 'dependents_of'),
+    'download_content': ('cubeon.content', 'download_content'),
+    'download_mod': ('cubeon.mods', 'download_mod'),
+    'download_plugin': ('cubeon.server', 'download_plugin'),
+    'ensure_auth_key': ('cubeon.config', 'ensure_auth_key'),
+    'ensure_default_plugins': ('cubeon.server', 'ensure_default_plugins'),
+    'ensure_gallery': ('cubeon.gallery', 'ensure_gallery'),
+    'ensure_smooth_mode_plugins': ('cubeon.server', 'ensure_smooth_mode_plugins'),
+    'eula_accepted': ('cubeon.server', 'eula_accepted'),
+    'expand_emoji': ('cubeon.emoji', 'expand_emoji'),
+    'export_mrpack': ('cubeon.modpacks', 'export_mrpack'),
+    'extract_mc_version': ('cubeon.versions', 'extract_mc_version'),
+    'featured_cached_count': ('cubeon.gallery', 'featured_cached_count'),
+    'featured_count': ('cubeon.gallery', 'featured_count'),
+    'find_installed_loader_version': ('cubeon.mod_loaders', 'find_installed_loader_version'),
+    'find_java': ('cubeon.launch', 'find_java'),
+    'find_java_for_version': ('cubeon.launch', 'find_java_for_version'),
+    'find_local_paper_jar': ('cubeon.server', 'find_local_paper_jar'),
+    'find_unfinished_installs': ('cubeon.versions', 'find_unfinished_installs'),
+    'forget_file': ('cubeon.gallery', 'forget_file'),
+    'forget_modpack_for_version': ('cubeon.modpacks', 'forget_modpack_for_version'),
+    'gallery_id_for_file': ('cubeon.gallery', 'gallery_id_for_file'),
+    'get_available_versions': ('cubeon.versions', 'get_available_versions'),
+    'get_cape_path': ('cubeon.capes', 'get_cape_path'),
+    'get_content_download': ('cubeon.content', 'get_content_download'),
+    'get_cosmetic': ('cubeon.cosmetics', 'get'),
+    'get_custom_cape_path': ('cubeon.capes', 'get_custom_cape_path'),
+    'get_custom_skin_path': ('cubeon.skins', 'get_custom_skin_path'),
+    'get_discord_face_url': ('cubeon.skins', 'get_discord_face_url'),
+    'get_face_b64': ('cubeon.faces', 'get_face_b64'),
+    'get_installed_server_types': ('cubeon.server', 'get_installed_server_types'),
+    'get_installed_versions': ('cubeon.versions', 'get_installed_versions'),
+    'get_latest_release': ('cubeon.versions', 'get_latest_release'),
+    'get_loader_minecraft_versions': ('cubeon.mod_loaders', 'get_loader_minecraft_versions'),
+    'get_local_lan_address': ('cubeon.server', 'get_local_lan_address'),
+    'get_low_ping_plugins': ('cubeon.server', 'get_low_ping_plugins'),
+    'get_mod_details': ('cubeon.mods', 'get_mod_details'),
+    'get_mod_download': ('cubeon.mods', 'get_mod_download'),
+    'get_mod_icons': ('cubeon.mods', 'get_mod_icons'),
+    'get_mod_versions': ('cubeon.mods', 'get_mod_versions'),
+    'get_modpack_file': ('cubeon.modpacks', 'get_modpack_file'),
+    'get_plugin_details': ('cubeon.server', 'get_plugin_details'),
+    'get_plugin_download': ('cubeon.server', 'get_plugin_download'),
+    'get_plugin_versions': ('cubeon.server', 'get_plugin_versions'),
+    'get_popular_modpacks': ('cubeon.modpacks', 'get_popular_modpacks'),
+    'get_profile_dir': ('cubeon.mods', 'get_profile_dir'),
+    'get_profile_picture_path': ('cubeon.profile', 'get_profile_picture_path'),
+    'get_recommended_content': ('cubeon.content', 'get_recommended_content'),
+    'get_recommended_mods': ('cubeon.mods', 'get_recommended_mods'),
+    'get_recommended_plugins': ('cubeon.server', 'get_recommended_plugins'),
+    'get_server_dir': ('cubeon.server', 'get_server_dir'),
+    'get_server_properties': ('cubeon.server', 'get_server_properties'),
+    'get_server_type': ('cubeon.server', 'get_server_type'),
+    'get_skin_face_url': ('cubeon.skins', 'get_skin_face_url'),
+    'get_system_ram_mb': ('cubeon.config', 'get_system_ram_mb'),
+    'get_whitelist': ('cubeon.server', 'get_whitelist'),
+    'high_ping_optimization_enabled': ('cubeon.server', 'high_ping_optimization_enabled'),
+    'install_fabric': ('cubeon.mod_loaders', 'install_fabric'),
+    'install_gallery_cape': ('cubeon.gallery', 'install_gallery_cape'),
+    'install_gallery_skin': ('cubeon.gallery', 'install_gallery_skin'),
+    'install_local_content': ('cubeon.content', 'install_local_content'),
+    'install_local_mod': ('cubeon.mods', 'install_local_mod'),
+    'install_local_plugin': ('cubeon.server', 'install_local_plugin'),
+    'install_mod_loader': ('cubeon.mod_loaders', 'install_mod_loader'),
+    'install_mod_with_dependencies': ('cubeon.mods', 'install_mod_with_dependencies'),
+    'install_modpack_from_cf': ('cubeon.modpacks', 'install_modpack_from_cf'),
+    'install_modpack_from_file': ('cubeon.modpacks', 'install_modpack_from_file'),
+    'install_modpack_from_url': ('cubeon.modpacks', 'install_modpack_from_url'),
+    'install_server': ('cubeon.server', 'install_server'),
+    'install_skin_mod': ('cubeon.csl', 'install'),
+    'install_version': ('cubeon.versions', 'install_version'),
+    'installed_project_ids': ('cubeon.mods', 'installed_project_ids'),
+    'is_fabric_supported': ('cubeon.mod_loaders', 'is_fabric_supported'),
+    'is_loader_supported': ('cubeon.mod_loaders', 'is_loader_supported'),
+    'is_protected_plugin_stem': ('cubeon.server', 'is_protected_plugin_stem'),
+    'is_registered': ('cubeon.csl', 'is_registered'),
+    'is_server_installed': ('cubeon.server', 'is_server_installed'),
+    'is_server_orphaned': ('cubeon.server', 'is_server_orphaned'),
+    'is_server_running': ('cubeon.server', 'is_server_running'),
+    'is_whitelisted': ('cubeon.server', 'is_whitelisted'),
+    'java_major_version': ('cubeon.launch', 'java_major_version'),
+    'launch_game': ('cubeon.launch', 'launch_game'),
+    'list_builtin_capes': ('cubeon.capes', 'list_builtin_capes'),
+    'list_capes': ('cubeon.capes', 'list_capes'),
+    'list_content': ('cubeon.content', 'list_content'),
+    'list_custom_capes': ('cubeon.capes', 'list_custom_capes'),
+    'list_custom_skins': ('cubeon.skins', 'list_custom_skins'),
+    'list_gallery_capes': ('cubeon.gallery', 'list_gallery_capes'),
+    'list_gallery_skins': ('cubeon.gallery', 'list_gallery_skins'),
+    'list_installed_modpacks': ('cubeon.modpacks', 'list_installed_modpacks'),
+    'list_mods': ('cubeon.mods', 'list_mods'),
+    'list_plugins': ('cubeon.server', 'list_plugins'),
+    'list_profiles': ('cubeon.mods', 'list_profiles'),
+    'load_config': ('cubeon.config', 'load_config'),
+    'load_player': ('cubeon.gallery', 'load_player'),
+    'load_window_geometry': ('cubeon.config', 'load_window_geometry'),
+    'matches_query': ('cubeon.gallery', 'matches_query'),
+    'merge_modpack_hits': ('cubeon.modpacks', 'merge_modpack_hits'),
+    'milestones_add_hosted': ('cubeon.milestones', 'add_hosted_session'),
+    'milestones_add_play_seconds': ('cubeon.milestones', 'add_play_seconds'),
+    'milestones_begin_play_session': ('cubeon.milestones', 'begin_play_session'),
+    'milestones_end_play_session': ('cubeon.milestones', 'end_play_session'),
+    'milestones_note_friends': ('cubeon.milestones', 'note_friends_count'),
+    'milestones_reconcile_play_session': ('cubeon.milestones', 'reconcile_play_session'),
+    'minecraft_version': ('cubeon.server', 'minecraft_version'),
+    'mod_doctor': ('cubeon.mods', 'mod_doctor'),
+    'name_contested': ('cubeon.skins', 'name_contested'),
+    'offline_uuid': ('cubeon.config', 'offline_uuid'),
+    'open_content_folder': ('cubeon.content', 'open_content_folder'),
+    'open_mods_folder': ('cubeon.mods', 'open_mods_folder'),
+    'open_server_folder': ('cubeon.server', 'open_server_folder'),
+    'pack_install_for': ('cubeon.modpacks', 'pack_install_for'),
+    'pack_install_for_instance': ('cubeon.modpacks', 'pack_install_for_instance'),
+    'pending_names': ('cubeon.csl', 'pending_names'),
+    'prefetch_featured': ('cubeon.gallery', 'prefetch_featured'),
+    'private_profile_for_deletion': ('cubeon.mods', 'private_profile_for_deletion'),
+    'profile_dir': ('cubeon.content', 'profile_dir'),
+    'profile_key': ('cubeon.mods', 'profile_key'),
+    'read_csl_config': ('cubeon.csl', 'read_csl_config'),
+    'recommended_max_ram_mb': ('cubeon.config', 'recommended_max_ram_mb'),
+    'registered_names': ('cubeon.csl', 'registered_names'),
+    'remove_from_whitelist': ('cubeon.server', 'remove_from_whitelist'),
+    'remove_pending_entries': ('cubeon.csl', 'remove_pending_entries'),
+    'render_cape_preview': ('cubeon.capes', 'render_cape_preview'),
+    'render_local_skin_preview': ('cubeon.skins', 'render_local_skin_preview'),
+    'required_dependencies': ('cubeon.mods', 'required_dependencies'),
+    'required_java_major': ('cubeon.launch', 'required_java_major'),
+    'resolve_mc_version': ('cubeon.versions', 'resolve_mc_version'),
+    'run_dir_picker': ('cubeon.config', 'run_dir_picker'),
+    'run_doctor': ('cubeon.doctor', 'run_doctor'),
+    'run_file_picker': ('cubeon.config', 'run_file_picker'),
+    'save_config': ('cubeon.config', 'save_config'),
+    'save_server_properties': ('cubeon.server', 'save_server_properties'),
+    'save_window_geometry': ('cubeon.config', 'save_window_geometry'),
+    'search_content': ('cubeon.content', 'search_content'),
+    'search_modpacks': ('cubeon.modpacks', 'search_modpacks'),
+    'search_modpacks_curseforge': ('cubeon.modpacks', 'search_modpacks_curseforge'),
+    'search_modpacks_modrinth': ('cubeon.modpacks', 'search_modpacks_modrinth'),
+    'search_mods': ('cubeon.mods', 'search_mods'),
+    'search_plugins': ('cubeon.server', 'search_plugins'),
+    'send_server_command': ('cubeon.server', 'send_server_command'),
+    'server_player_count': ('cubeon.server', 'server_player_count'),
+    'server_process_usage': ('cubeon.server', 'server_process_usage'),
+    'set_active_cape': ('cubeon.capes', 'set_active_cape'),
+    'set_active_cosmetic': ('cubeon.cosmetics', 'set_active'),
+    'set_active_skin': ('cubeon.skins', 'set_active_skin'),
+    'set_curseforge_api_key': ('cubeon.modpacks', 'set_curseforge_api_key'),
+    'set_eula_accepted': ('cubeon.server', 'set_eula_accepted'),
+    'set_hide_cubeon_cape': ('cubeon.capes', 'set_hide_cubeon_cape'),
+    'set_high_ping_optimization': ('cubeon.server', 'set_high_ping_optimization'),
+    'set_profile_picture': ('cubeon.profile', 'set_profile_picture'),
+    'set_server_type': ('cubeon.server', 'set_server_type'),
+    'set_skin_model': ('cubeon.skins', 'set_skin_model'),
+    'skin_mod_installed': ('cubeon.skins', 'skin_mod_installed'),
+    'stable_secret': ('cubeon.config', 'stable_secret'),
+    'stable_uuid': ('cubeon.config', 'stable_uuid'),
+    'start_server': ('cubeon.server', 'start_server'),
+    'stop_orphaned_server': ('cubeon.server', 'stop_orphaned_server'),
+    'stop_server': ('cubeon.server', 'stop_server'),
+    'store_dir': ('cubeon.content', 'store_dir'),
+    'suggest_friendly_name': ('cubeon.versions', 'suggest_friendly_name'),
+    'suggest_player': ('cubeon.gallery', 'suggest_player'),
+    'summarize_modpack': ('cubeon.modpacks', 'summarize'),
+    'switch_server_type': ('cubeon.server', 'switch_server_type'),
+    'sync_content_to_game': ('cubeon.content', 'sync_content_to_game'),
+    'sync_cosmetics_to_game': ('cubeon.cosmetics', 'sync_to_game'),
+    'sync_local_cape_to_csl': ('cubeon.capes', 'sync_local_cape_to_csl'),
+    'sync_local_skin_to_csl': ('cubeon.skins', 'sync_local_skin_to_csl'),
+    'sync_mods_to_game': ('cubeon.mods', 'sync_mods_to_game'),
+    'toggle_content': ('cubeon.content', 'toggle_content'),
+    'toggle_mod': ('cubeon.mods', 'toggle_mod'),
+    'toggle_plugin': ('cubeon.server', 'toggle_plugin'),
+    'validate_cape_file': ('cubeon.capes', 'validate_cape_file'),
+    'validate_pfp_file': ('cubeon.profile', 'validate_pfp_file'),
+    'validate_skin_file': ('cubeon.skins', 'validate_skin_file'),
+    'validate_username': ('cubeon.config', 'validate_username'),
+    'world_lock_holder': ('cubeon.server', 'world_lock_holder'),
+    'write_extralist_entries': ('cubeon.csl', 'write_extralist_entries'),
+}
 
-# --- CustomSkinLoader setup (auto-install + registering Cubeon's sources) ---
-from cubeon.csl import (
-    CUBEON_SKIN_API_ROOT, CSL_MODRINTH_SLUG, EXTRALIST_ENTRIES,
-    read_csl_config, registered_names, pending_names, is_registered,
-    is_installed as csl_installed,
-    write_extralist_entries, remove_pending_entries,
-    install as install_skin_mod, ensure_ready as csl_ensure_ready,
-)
+_MODULES = {
+    'backup_module': 'cubeon.backup',
+    'gate': 'cubeon.gate',
+    'invites': 'cubeon.invites',
+    'jre': 'cubeon.jre',
+    'minekube': 'cubeon.minekube',
+}
 
-# --- server ---
-from cubeon.server import (
-    DEFAULT_SERVER_PROPERTIES, get_server_dir, is_server_installed,
-    eula_accepted, set_eula_accepted, install_server, find_local_paper_jar,
-    get_server_properties, save_server_properties, is_server_running, server_process_usage, server_player_count,
-    # remove a version's whole server folder (jars, world, properties, plugins)
-    delete_server,
-    # a server left running by a previous Cubeon process (detached, so it
-    # survives a launcher restart and keeps the world's session.lock held)
-    is_server_orphaned, stop_orphaned_server, world_lock_holder,
-    start_server, send_server_command, stop_server, get_local_lan_address,
-    # real whitelist management (whitelist.json + live console commands)
-    get_whitelist, add_to_whitelist, remove_from_whitelist, is_whitelisted,
-    # server type (Paper only - vanilla hosting was removed 2026-08-26)
-    SERVER_TYPE_PAPER, SERVER_TYPES,
-    get_server_type, set_server_type, switch_server_type, get_installed_server_types,
-    # high-ping / low-latency optimization preset
-    high_ping_optimization_enabled, set_high_ping_optimization,
-    # per-player distance caps (server.properties view/simulation distance)
-    VIEW_DISTANCE_RANGE, SIMULATION_DISTANCE_RANGE, clamp_distance,
-    # open the server's folder on disk
-    open_server_folder,
-    # plugins (Paper only)
-    list_plugins, toggle_plugin, delete_plugin, install_local_plugin,
-    get_recommended_plugins, get_low_ping_plugins, search_plugins,
-    get_plugin_download, download_plugin, get_plugin_details, get_plugin_versions,
-    # the Minecraft version behind a launch id - what Paper and Modrinth
-    # both need instead of the loader-tagged profile id
-    minecraft_version,
-    # Smooth mode auto-installs the curated low-ping stack
-    ensure_smooth_mode_plugins,
-    # managed defaults (AuthMe login security) - auto-installed at start,
-    # protected from deletion
-    ensure_default_plugins, is_protected_plugin_stem,
-)
+__all__ = tuple(sorted((*_ATTRS, *_MODULES)))
 
-# --- profile picture ---
-from cubeon.profile import (
-    validate_pfp_file, set_profile_picture,
-    get_profile_picture_path, clear_profile_picture,
-)
 
-# --- Minekube Connect tunnel: letting friends join over the internet ---
-# Imported as a module rather than flattened names because several of its
-# functions have names far too generic to re-export bare (`status`,
-# `install`, `address`).
-from cubeon import minekube
-from cubeon import invites
+def __getattr__(name: str):
+    """Resolve a re-export once, then cache it in this module."""
+    module_name = _MODULES.get(name)
+    if module_name is not None:
+        value = importlib.import_module(module_name)
+    else:
+        spec = _ATTRS.get(name)
+        if spec is None:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        module = importlib.import_module(spec[0])
+        value = getattr(module, spec[1])
+    globals()[name] = value
+    return value
 
-# --- CubeonGate: the server password gate (per-UUID, enforced pre-spawn) ---
-from cubeon import gate
+
+def __dir__():
+    return sorted(set(globals()) | set(_ATTRS) | set(_MODULES))

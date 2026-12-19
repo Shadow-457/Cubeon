@@ -40,6 +40,7 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
                     initial_background=True):
     layout = {"viewport": None, "overview": None}
     cached_series = None
+    cached_servers = None
 
     def text(value, size=12, muted=False, **kwargs):
         return ft.Text(value, size=size, color=TEXT_DIM if muted else TEXT, font_family=FONT_BODY, **kwargs)
@@ -70,8 +71,10 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
 
     def draw_chart():
         index = grouping.selected_index
-        range_label.value = "Last 12 months" if GROUPINGS[index] == "Month" else "Last 30 days"
-        thread_safe_ui.refresh(range_label)
+        label = "Last 12 months" if GROUPINGS[index] == "Month" else "Last 30 days"
+        if range_label.value != label:
+            range_label.value = label
+            thread_safe_ui.refresh(range_label)
         if cached_series is not None:
             chart.set_values(*cached_series[index])
 
@@ -136,7 +139,7 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         server_panel.width = width if stacked else (width - 14) * .25
         timeline.height = timeline_height
         server_panel.height = 196 if stacked else timeline_height
-        chart.set_height(timeline_height - 32 - toolbar_height - 32)
+        chart.set_height(timeline_height - 32 - toolbar_height - 32, repaint=False)
         chart_host.height = chart.height
         body.opacity = 1
         thread_safe_ui.refresh(body)
@@ -207,20 +210,34 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         chart.control.visible = servers.visible = True
 
     def apply_stats(result):
-        nonlocal cached_series
+        nonlocal cached_series, cached_servers
         cached_series, values, details, counts = result
+        loading = chart_loading.visible
+        overview_changed = False
         for control, value, detail, caption in zip(metric_values, values, metric_details, details):
-            control.value, detail.value = value, caption
-        servers.controls[:] = [text("No servers in this range.", size=11, muted=True)] if not counts else [
-            ft.Row([ft.Container(content=text(server, size=11, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                                 expand=True, tooltip=hover_hint(server)),
-                    text(f"{count} session{'s' if count != 1 else ''}", size=10, muted=True)], spacing=8)
-            for server, count in counts.most_common(5)]
-        finish_loading()
+            if control.value != value or detail.value != caption:
+                control.value, detail.value = value, caption
+                overview_changed = True
+        server_rows = tuple(counts.most_common(5))
+        servers_changed = server_rows != cached_servers
+        if servers_changed:
+            cached_servers = server_rows
+            servers.controls[:] = [text("No servers in this range.", size=11, muted=True)] if not server_rows else [
+                ft.Row([ft.Container(content=text(server, size=11, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                     expand=True, tooltip=hover_hint(server)),
+                        text(f"{count} session{'s' if count != 1 else ''}", size=10, muted=True)], spacing=8)
+                for server, count in server_rows]
+        if loading:
+            finish_loading()
         draw_chart()
-        thread_safe_ui.refresh(overview)
-        thread_safe_ui.refresh(chart_host)
-        thread_safe_ui.refresh(server_host)
+        # Warm visits retain native rows and canvas shapes when the snapshot
+        # is unchanged. Only the first result needs to retire the skeletons.
+        if loading or overview_changed:
+            thread_safe_ui.refresh(overview)
+        if loading:
+            thread_safe_ui.refresh(chart_host)
+        if loading or servers_changed:
+            thread_safe_ui.refresh(server_host)
 
     def failed_stats(error):
         if cached_series is not None:

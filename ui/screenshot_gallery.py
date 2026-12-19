@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import threading
+import time
 
 import flet as ft
 from ui.image_memory import preview_image
@@ -199,6 +200,7 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None, initial_scan=Fa
                     encoded = store.image_bytes(filename, max_size=(180, 112))
             except Exception:
                 continue
+            painted = False
             with thread_safe_ui.TREE_LOCK:
                 if thumb_window.get(filename) is ref:
                     attempted_thumbs.add(filename)
@@ -207,6 +209,11 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None, initial_scan=Fa
                     image.visible = True
                     loading.visible = False
                     thread_safe_ui.refresh(card)
+                    painted = True
+            # Pace 1-by-1 thumbnail paints on live UI loops so Flutter never
+            # receives a burst of PNG decodes right as the tab opens.
+            if painted and thread_safe_ui.has_ui_loop(page):
+                time.sleep(0.035)
 
     def _update_thumb_window():
         """Keep artwork for the measured viewport and the first screen."""
@@ -295,7 +302,8 @@ def build_screenshot_gallery_tab(page: ft.Page, *, on_back=None, initial_scan=Fa
                 continue
             image = preview_image(src=_PLACEHOLDER, width=88, height=52,
                                   fit=ft.BoxFit.COVER, visible=False)
-            loading = ft.Icon(ft.Icons.IMAGE_OUTLINED, size=16, color=TEXT_FAINT)
+            loading = ft.Text("?", size=16, color=TEXT_FAINT,
+                              weight=ft.FontWeight.W_600)
             capture_name = _CAPTURE_NAME.fullmatch(item["name"])
             if capture_name:
                 date, hour, minute = capture_name.groups()

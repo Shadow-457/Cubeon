@@ -209,13 +209,16 @@ class TabEntryQueue:
         with self._lock:
             return generation == self._generation
 
-    def request(self, key):
+    def request(self, key, *, idle_prepare=None):
         deferred = self.deferred
         with self._lock:
+            # Hover must never displace a click or a queued entry refresh.
+            if idle_prepare is not None and (self._running or not deferred):
+                return
             self._generation += 1
             generation = self._generation
             if deferred:
-                self._pending = key, generation
+                self._pending = key, generation, idle_prepare or self.prepare
                 if self._running:
                     return
                 self._running = True
@@ -237,7 +240,8 @@ class TabEntryQueue:
                     self._running = False
                     return
             try:
-                self.prepare(*pending)
+                key, generation, prepare = pending
+                prepare(key, generation)
             except Exception:
                 logging.getLogger(__name__).exception('tab preparation failed: %s', pending[0])
 
@@ -278,7 +282,7 @@ class PaneFade:
 class RevealViewport:
     """Grow a native circular clip around the stationary tab body."""
 
-    ANIMATION = ft.Animation(580, ft.AnimationCurve.EASE_IN_OUT)
+    ANIMATION = ft.Animation(460, ft.AnimationCurve.EASE_IN_OUT)
     CLEAR = ft.Paint(color=ft.Colors.BLACK, blend_mode=ft.BlendMode.CLEAR)
 
     def __init__(self, body, fill):
@@ -305,14 +309,15 @@ class RevealViewport:
         self.canvas = cv.Canvas([], expand=True)
         self.cutout = ft.Container(
             self.canvas, left=0, top=0, width=1, height=1, ignore_interactions=True,
-            scale=ft.Scale(scale_x=0, scale_y=0), animate_scale=SNAP,
+            scale=ft.Scale(scale=0, transform_hit_tests=False), animate_scale=SNAP,
         )
 
     @staticmethod
     def _centered(child):
         return ft.Stack([child], alignment=ft.Alignment.CENTER, clip_behavior=ft.ClipBehavior.NONE)
 
-    def open(self, size, *, origin=None, animate=False):
+    def prepare(self, size, *, origin=None):
+        """Position the viewport for `size` while keeping its clip closed."""
         width, height = size
         x, y = (width / 2, height / 2) if origin is None else origin
         radius = math.hypot(max(x, width - x), max(y, height - y)) + 3
@@ -322,6 +327,16 @@ class RevealViewport:
         self.body.width, self.body.height = size
         self.control.width = self.control.height = diameter
         self.width_slot.width = self.height_slot.height = diameter
+        self.clip.animate = SNAP
+        self.clip.width = self.clip.height = 0
+        return radius
+
+    def open(self, size, *, origin=None, animate=False):
+        radius = self.prepare(size, origin=origin)
+        diameter = 2 * radius
+        # Grow the circle's layout bounds so the stationary tab body is clipped
+        # without being scaled: a native paint scale on this container would
+        # shrink/zoom the whole page along with its mask.
         self.clip.animate = self.ANIMATION if animate else SNAP
         self.clip.width = self.clip.height = diameter
         return radius
@@ -334,14 +349,16 @@ class RevealViewport:
         self.cutout.width = self.cutout.height = 2 * radius
         self.canvas.shapes = [cv.Circle(radius, radius, radius, paint=self.CLEAR)]
         self.cutout.animate_scale = self.ANIMATION
-        self.cutout.scale = ft.Scale(scale_x=1, scale_y=1, transform_hit_tests=False)
+        # Flet 0.86 tweens only Scale.scale; per-axis factors jump to
+        # their endpoint and make backward navigation lose its reveal.
+        self.cutout.scale = ft.Scale(scale=1, transform_hit_tests=False)
 
     def park(self):
         self.clip.animate = SNAP
         self.clip.width = self.clip.height = 0
         self.canvas.shapes = []
         self.cutout.animate_scale = SNAP
-        self.cutout.scale = ft.Scale(scale_x=0, scale_y=0)
+        self.cutout.scale = ft.Scale(scale=0, transform_hit_tests=False)
         self.cutout.left = self.cutout.top = 0
         self.cutout.width = self.cutout.height = 1
 

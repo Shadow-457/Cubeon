@@ -48,14 +48,17 @@ transcripts. Content changes repaint their own controls or hosts. Ordinary
 full-page updates retain normal traversal for existing handlers; the isolation
 scope is applied during the actual diff, including queued worker updates.
 `ui.chrome.TabReveal` keeps the launcher panes in fixed Stack slots. The rail
-icon projects a center onto the adjacent pane edge. One 580 ms native mask
+icon projects a center onto the adjacent pane edge. One 460 ms native mask
 animates the front pane while both pages keep their layout bounds. An incoming
 front pane grows a circular clip. An outgoing front pane opens a circular
 cutout. A scoped shell update starts the transition and a second update settles
 it. Reduced Motion and switches within Servers select immediately. The Server
 chips are part of the shared Server viewport and reveal with its page.
 `ui.chrome.TabEntryQueue` prepares native first visits on one page-context
-worker. The current page stays visible while it prepares the requested pane.
+worker. An idle worker can prepare Mods, Stats or Settings on rail hover and
+attach the pane hidden. Hover never replaces queued navigation or starts Chat,
+Wardrobe or Servers. Direct first visits keep the current page visible during
+construction, then attach and reveal the new pane in one shell update.
 Server forms are ready after the initial snapshot or load error. Same-server
 refreshes preserve drafts and keep forms editable. Stats and Screenshots read
 their initial local data before opening. Settings applies the selected section

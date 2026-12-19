@@ -174,9 +174,8 @@ class ClientDelivery(unittest.TestCase):
             self.assertFalse(self.install(self.root/'pack'))
         self.network.assert_not_called()
 
-    def test_deferred_version_does_not_fetch(self):
-        remote = set(cubeonfriends._matrix().get('client_v2', {}).get('remote_versions', []))
-        deferred = next(b for b in cubeonfriends._matrix()['brackets'] if b['key'] not in remote)
+    def test_unlisted_version_does_not_fetch(self):
+        deferred = dict(self.bracket, key='9.99.9')
         self.assertIsNone(delivery.fetch(deferred))
         self.network.assert_not_called()
 

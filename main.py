@@ -248,7 +248,6 @@ from ui.chrome import (
 from ui.content_states import loading_rows
 from ui.image_memory import cover_cache_width
 from ui.activity_widgets import build_badges
-from cubeon import friends  # Realtime social client (identity, presence, chat, calls)
 from cubeon.features import friends_enabled  # Development vs. public (no-Friends) builds
 from ui.versions import (  # Play tab version management: picker + side panel
     VersionBanner, VersionPicker, ClientSupportBadge,
@@ -1448,6 +1447,7 @@ async def main(page: ft.Page):
 
     active_tab = {"value": "play"}  # We use a dict so we can mutate it inside nested functions
     pending_tab = None
+    pending_tab_animate = True
     # The shared state names the interactive tab during navigation.
     # Chat uses it to decide whether a message should produce a toast.
     state["active_tab"] = active_tab["value"]
@@ -1473,17 +1473,31 @@ async def main(page: ft.Page):
         row.controls[1].color = TEXT if is_active else TEXT_DIM        # label
         row.controls[2].bgcolor = ACCENT if is_active else "transparent"  # indicator bar
 
+    hovered_tab = None
+
     def _on_nav_hover(e):
         """Brighten inactive rail icons; retain the selected icon's accent."""
+        nonlocal hovered_tab
         ft.context.disable_auto_update()
         btn = e.control
         if btn.data:  # active tab - leave it as-is
             return
-        hovering = e.data == "true"
+        hovering = e.data is True or e.data == "true"
         if getattr(btn, "cubeon_top_icon", False):
             btn.bgcolor = "transparent"
             btn.content.color = TEXT if hovering else TEXT_DIM
             btn.update()
+            key = btn.cubeon_tab_key
+            with thread_safe_ui.TREE_LOCK:
+                if hovering:
+                    hovered_tab = key
+                    # Only speculate on local panes. Chat, Wardrobe and Servers
+                    # can start services or fetch data and require a real click.
+                    if (key in {"mods", "settings", "stats"} and key not in _tab_views
+                            and pending_tab is None and tab_reveal.incoming is None):
+                        entry_queue.request(key, idle_prepare=_warm_hovered_tab)
+                elif hovered_tab == key:
+                    hovered_tab = None
             return
         btn.bgcolor = ROW_HOVER if hovering else "transparent"
         btn.content.controls[0].color = TEXT if hovering else TEXT_DIM
@@ -1515,6 +1529,7 @@ async def main(page: ft.Page):
             tooltip=theme.hover_hint(label),
         )
         btn.cubeon_top_icon = True
+        btn.cubeon_tab_key = key
         _style_nav_button(btn, is_active)
         nav_buttons[key] = btn
         target = theme.keyboard_target(btn, label)
@@ -4866,6 +4881,17 @@ async def main(page: ft.Page):
           - Launching the game with the chosen version
         It uses callbacks to update the UI (progress, status).
         """
+        # A game also needs the local Friends bridge so the in-game mod can
+        # publish presence and handle invites. Load it on this worker instead
+        # of paying the import/service cost during idle launcher startup. The
+        # optional social layer must never prevent the core game launch.
+        try:
+            _ensure_friends_runtime()
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "Friends runtime unavailable; continuing game launch",
+                exc_info=True)
+
         # Cancellation wiring, set up BEFORE the try so the finally block can
         # always clean it up. Registered on state so on_cancel_install finds
         # the right version even if the user changes the dropdown mid-install.
@@ -6351,7 +6377,6 @@ async def main(page: ft.Page):
             fps_boost_tile.visible = bool(vid) and not rust_engine.is_instance(vid) and not (
                 is_modpack_profile(state.get("selected_mc_version"), loader, vid))
             fps_boost_heading.value = "Performance" if modded_profile else "Graphics"
-            fps_boost_mod_menu.visible = modded_profile
             fps_boost_tile.tooltip = theme.hover_hint(
                 "Adds compatible performance mods and applies video settings."
                 if modded_profile else
@@ -6431,8 +6456,8 @@ async def main(page: ft.Page):
     # MODS TAB - manage installed mods and browse/download new ones (see mods_tab.py)
     # -----------------------------------------------------------------
     # -----------------------------------------------------------------
-    # Tab content is prepared on first visit. Until then, callbacks are
-    # no-ops and the shell holds only the lightweight transition viewports.
+    # Start with lightweight viewports. Local panes can warm on hover;
+    # callbacks stay no-ops until the corresponding builder finishes.
     # -----------------------------------------------------------------
     _tab_cbs: dict = {}   # tab key -> the builder's callbacks, once built
     server_views_ready = False
@@ -6544,6 +6569,14 @@ async def main(page: ft.Page):
             stats_tab_host.content = content
             _tab_cbs["stats"] = {"refresh": refresh}
 
+    # Friends is an optional, process-scoped service. Keep its sizeable
+    # websocket/crypto/P2P dependency graph out of the idle launcher, then
+    # initialize the same service on the first feature that needs it.
+    friends_service = None
+    friends_client = None
+    _friends_module = None
+    _friends_runtime_lock = threading.RLock()
+
     # -----------------------------------------------------------------
     # CHAT TAB - the launcher's social surface: automatic Cubeon identity,
     # friend roster + requests, and encrypted DMs. Talks straight to the
@@ -6552,6 +6585,7 @@ async def main(page: ft.Page):
     # thread starts until the user opens the tab.
     # -----------------------------------------------------------------
     def _build_chat_tab():
+        _ensure_friends_runtime()
         from ui.chat_tab import build_chat_tab
 
         content, refresh = build_chat_tab(
@@ -6564,16 +6598,6 @@ async def main(page: ft.Page):
         with thread_safe_ui.TREE_LOCK:
             chat_tab_host.content = content
             _tab_cbs["chat"] = {"refresh": refresh}
-        # Startup owns the connection. connect() is idempotent while it is
-        # connecting/retrying, so opening Chat can also recover a stopped loop.
-        if (friends_client is not None and friends_client.is_available
-                and not friends_client.is_connected):
-            try:
-                friends.ensure_identity()
-                friends_client.connect()
-            except Exception:
-                traceback.print_exc()
-
     # -----------------------------------------------------------------
     # MODPACKS TAB - install a whole Modrinth .mrpack (version + loader +
     # mods + config) in one click (see modpacks_tab.py / cubeon/modpacks.py).
@@ -6638,6 +6662,7 @@ async def main(page: ft.Page):
     # The server panes share the selected instance and its hosting lifecycle.
     # -----------------------------------------------------------------
     def _build_server_tab():
+        _ensure_friends_runtime()
         from ui.server_tab import build_server_tab
 
         overview, console, settings, plugins, refresh = build_server_tab(
@@ -6659,7 +6684,7 @@ async def main(page: ft.Page):
 
         content, refresh = build_screenshot_gallery_tab(
             page, on_back=lambda e: switch_tab(screenshots_return_tab["value"]),
-            initial_scan=True,
+            initial_scan=False,
         )
         with thread_safe_ui.TREE_LOCK:
             screenshots_tab.controls[:] = [content]
@@ -6706,32 +6731,49 @@ async def main(page: ft.Page):
     # first session's instances are kept; only their cfg/state references
     # are re-pointed at the current session's dicts (both are plain dicts
     # the service reads live).
-    if friends_enabled():
-        if _session_runtime["friends_service"] is None:
-            from cubeon.friends_service import FriendsService
+    def _ensure_friends_runtime():
+        """Load and start Friends only when a feature actually needs it."""
+        nonlocal friends_service, friends_client, _friends_module
 
-            _session_runtime["friends_client"] = friends.FriendsClient()
-            _session_runtime["friends_service"] = FriendsService(
-                cfg, state, _session_runtime["friends_client"])
-            _session_runtime["friends_service"].set_notice_handler(
-                lambda text, error=False: _show_snack(text))
-            _session_runtime["friends_service"].start()
-        else:
-            _svc = _session_runtime["friends_service"]
-            _svc.cfg = cfg
-            _svc.state = state
-            _svc._save_config = lambda: core.save_config(cfg)
-            _svc.set_notice_handler(lambda text, error=False: _show_snack(text))
-        friends_client = _session_runtime["friends_client"]
-        friends_service = _session_runtime["friends_service"]
-        if friends_service is not None:
-            try:
-                friends_service.reconcile_username()
-            except Exception:
-                logging.getLogger(__name__).debug("username reconciliation failed", exc_info=True)
-    else:
-        friends_client = None
-        friends_service = None
+        with _friends_runtime_lock:
+            if not friends_enabled():
+                friends_service = None
+                friends_client = None
+                return None, None
+
+            if _friends_module is None:
+                from cubeon import friends as _friends_module
+
+            if _session_runtime["friends_service"] is None:
+                from cubeon.friends_service import FriendsService
+
+                _session_runtime["friends_client"] = _friends_module.FriendsClient()
+                _session_runtime["friends_service"] = FriendsService(
+                    cfg, state, _session_runtime["friends_client"])
+            else:
+                _svc = _session_runtime["friends_service"]
+                _svc.cfg = cfg
+                _svc.state = state
+                _svc._save_config = lambda: core.save_config(cfg)
+
+            friends_service = _session_runtime["friends_service"]
+            friends_client = _session_runtime["friends_client"]
+            friends_service.set_notice_handler(lambda text, error=False: _show_snack(text))
+            if not friends_service._started:
+                friends_service.start()
+            if friends_service is not None:
+                try:
+                    friends_service.reconcile_username()
+                except Exception:
+                    logging.getLogger(__name__).debug(
+                        "username reconciliation failed", exc_info=True)
+            if friends_client is not None and friends_client.is_available:
+                try:
+                    _friends_module.ensure_identity()
+                except Exception:
+                    traceback.print_exc()
+                friends_client.connect()
+            return friends_service, friends_client
 
     # -----------------------------------------------------------------
     # SETTINGS TAB
@@ -7925,12 +7967,30 @@ async def main(page: ft.Page):
             if pending_tab != key or (generation is not None and not entry_queue.is_current(generation)):
                 return
             if _tab_ready(key):
-                switch_tab(key)
+                switch_tab(key, animate=pending_tab_animate)
                 if pending_tab == key:
                     pending_tab = None
             else:
                 pending_tab = None
                 _show_snack(i18n.t("Couldn't open this tab. Try again."))
+
+    def _warm_hovered_tab(key, generation):
+        def still_hovered():
+            return (entry_queue.is_current(generation) and hovered_tab == key
+                    and pending_tab is None and tab_reveal.incoming is None
+                    and key not in _tab_views)
+
+        with thread_safe_ui.TREE_LOCK:
+            if not still_hovered():
+                return
+        _ensure_tab(key)
+        with thread_safe_ui.TREE_LOCK:
+            # If clicked mid-build the real request takes over the same pane.
+            if still_hovered() and _tab_ready(key):
+                _mount_tab(key)
+                layer = _tab_layer(key)
+                layer.select(False, animate=False)
+                thread_safe_ui.refresh(layer.body)
 
     def _prepare_tab_entry(key, generation):
         canonical = 'server' if key in SERVER_GROUP_KEYS else key
@@ -8008,9 +8068,30 @@ async def main(page: ft.Page):
         if pending_tab is None:
             entry_queue.request(active_tab['value'])
 
-    def switch_tab(key, *, settings_section=None):
-        """Reveal the selected tab from the rail and prepare its content off the UI loop."""
-        nonlocal pending_tab, requested_settings_section, requested_modpacks
+    def _mount_tab(key):
+        top = SPACE_XL + SERVER_SUBNAV_HEIGHT if key in SERVER_GROUP_KEYS else SPACE_XL
+        pad = ft.Padding(TAB_SIDE_PADDING, top, TAB_SIDE_PADDING, SPACE_XL)
+        # Keep feature artwork full-bleed, behind the content padding.
+        if key == "mods":
+            pane_child = tabs[key]
+            pane_pad = 0
+        elif key in ({"chat", "profile", "stats", "screenshots"} | SERVER_GROUP_KEYS):
+            pane_child = _content_backdrop(ft.Container(tabs[key], padding=pad, expand=True))
+            pane_pad = 0
+        else:
+            pane_child = tabs[key]
+            pane_pad = pad
+        view = TabPane(pane_child, expand=True, padding=pane_pad)
+        _tab_views[key] = view
+        if key not in SERVER_GROUP_KEYS:
+            tab_layers[key].mount(view)
+            if key == "profile":
+                skin_section_container._pending_mount = False
+        return view
+
+    def switch_tab(key, *, settings_section=None, animate=True):
+        """Select a tab, preparing lazy content before an optional rail reveal."""
+        nonlocal pending_tab, pending_tab_animate, requested_settings_section, requested_modpacks
         ft.context.disable_auto_update()
         if instance_storage.blocked():
             return
@@ -8038,6 +8119,7 @@ async def main(page: ft.Page):
                 requested_settings_section = settings_section
             requested_modpacks = requested_modpacks or open_modpacks
             if entry_queue.deferred and not _tab_ready(key):
+                pending_tab_animate = animate
                 if pending_tab != key:
                     pending_tab = key
                     entry_queue.request(key)
@@ -8072,33 +8154,16 @@ async def main(page: ft.Page):
                 is_active = k == key or (k == SERVER_TOP_KEY and key in SERVER_GROUP_KEYS)
                 if btn.data != is_active:
                     _style_nav_button(btn, is_active)
-            nav_slider.select(SERVER_TOP_KEY if key in SERVER_GROUP_KEYS else key)
+            nav_slider.select(SERVER_TOP_KEY if key in SERVER_GROUP_KEYS else key, animate=animate)
             if key not in _tab_views:
-                top = SPACE_XL + SERVER_SUBNAV_HEIGHT if key in SERVER_GROUP_KEYS else SPACE_XL
-                pad = ft.Padding(TAB_SIDE_PADDING, top, TAB_SIDE_PADDING, SPACE_XL)
-                # Keep feature artwork full-bleed, behind the content padding.
-                if key == "mods":
-                    pane_child = tabs[key]
-                    pane_pad = 0
-                elif key in ({"chat", "profile", "stats", "screenshots"} | SERVER_GROUP_KEYS):
-                    pane_child = _content_backdrop(ft.Container(tabs[key], padding=pad, expand=True))
-                    pane_pad = 0
-                else:
-                    pane_child = tabs[key]
-                    pane_pad = pad
-                view = TabPane(pane_child, expand=True, padding=pane_pad)
-                _tab_views[key] = view
+                view = _mount_tab(key)
                 if key in SERVER_GROUP_KEYS:
                     if server_layer.pane is None:
                         server_layer.mount(ft.Stack([server_panes, server_header.control], fit=ft.StackFit.EXPAND))
                     server_panes.controls.append(view)
-                else:
-                    tab_layers[key].mount(view)
-                    if key == "profile":
-                        skin_section_container._pending_mount = False
             origin = nav_slider.reveal_origin(size) or (size[0] / 2, size[1] / 2)
             outgoing, incoming = _tab_layer(previous_tab), _tab_layer(key)
-            reveal = (thread_safe_ui.has_ui_loop(page) and motion.transforms()
+            reveal = (animate and thread_safe_ui.has_ui_loop(page) and motion.transforms()
                       and key != "server_plugins"
                       and not interrupted and incoming is not outgoing)
             for layer in tab_layers.values():
@@ -8198,6 +8263,7 @@ async def main(page: ft.Page):
     # Finally, populate the version dropdown for the first time (offline mode)
     refresh_version_list(_installed_versions=_initial_versions)
     _startup_mark("UI built and control tree mounted")
+
 
     # Marks the initial synchronous mount as done. Must come after
     # refresh_version_list() (which is itself synchronous and may start
@@ -8389,6 +8455,10 @@ async def main(page: ft.Page):
 
 
 
+    from cubeon import storage_layout as instance_layout
+    _startup_needs_storage_migration = _onboard_overlay is None and (
+        instance_storage.needs_migration() or instance_layout.needed(cfg.get("version_labels")))
+
     # AWAIT the finish reveal (same rationale as the splash above). Awaiting
     # yields to the loop, which flushes the swap patch queued at page.update()
     # just above, applies the real geometry and fades the finished UI in.
@@ -8411,34 +8481,11 @@ async def main(page: ft.Page):
         except Exception:
             pass
 
-    from cubeon import storage_layout as instance_layout
-    if _onboard_overlay is None and (instance_storage.needs_migration() or instance_layout.needed(cfg.get("version_labels"))):
+    if _startup_needs_storage_migration:
         _show_storage_migration()
-    if _onboard_overlay is None and _storage_prompt is None:
-        saved_tab = cfg.get("last_tab")
-        saved_section = cfg.get("last_settings_section")
-        if (isinstance(saved_tab, str) and saved_tab in tabs and saved_tab != "play"
-                and (saved_tab != "chat" or friends_enabled())
-                and (saved_tab not in SERVER_GROUP_KEYS or rust_engine.hosting_available(version_dropdown.value))):
-            switch_tab(saved_tab, settings_section=saved_section if isinstance(saved_section, str) else None)
 
-    # The Cubeon name is automatic now: ensure_identity() mints the
-    # secret-derived handle (no claim prompt) and the server binds it on the
-    # WebSocket hello. Connect as soon as there IS one - whether it predates
-    # this launch or was just minted. Connecting only for a pre-existing
-    # identity meant a first-run player who never opened the launcher's Chat
-    # tab (in-game chat is the other way in) stayed "not connected to Cubeon"
-    # for their whole first session with a perfectly good connection - the
-    # 2026-10-17 report. connect() is safe to call again from the Chat tab:
-    # it reuses a running loop for the same identity. Headless harnesses are not
-    # affected - they stub FriendsClient.connect before building the UI (see
-    # tools/_fuzz_common.py).
-    if friends_client is not None and friends_client.is_available:
-        try:
-            friends.ensure_identity()
-        except Exception:
-            traceback.print_exc()
-        friends_client.connect()
+    # Friends is demand loaded by Chat, Servers, or the game launch worker.
+    # This keeps the idle Play surface free of its websocket/crypto/P2P stack.
 
     # Warm Java resolution after first paint. Play also probes on its worker;
     # successful executable probes are cached by stat fingerprint for 60s.
@@ -8836,20 +8883,6 @@ async def main(page: ft.Page):
             _geometry_timer = None
         _remember_instance_selection(version_dropdown.value)
         _save_geometry_now()
-        if not _geometry_ready:
-            return
-        current = {"last_tab": active_tab["value"]}
-        get_section = _tab_cbs.get("settings", {}).get("get_section")
-        if get_section:
-            current["last_settings_section"] = get_section()
-        previous = {key: cfg.get(key) for key in current}
-        if current != previous:
-            cfg.update(current)
-            try:
-                core.save_config(cfg)
-            except Exception:
-                cfg.update(previous)
-                logging.getLogger(__name__).debug("Could not save launcher state", exc_info=True)
 
     def _park_window():
         state["window_focused"] = False
@@ -8996,10 +9029,11 @@ async def main(page: ft.Page):
         # must stop routing events at it.
         _session_runtime["controller_page"] = None
         _session_runtime["controller_handlers"] = None
-        try:
-            friends_service.stop()
-        except Exception:
-            pass
+        if friends_service is not None:
+            try:
+                friends_service.stop()
+            except Exception:
+                pass
 
     # Module-level _session_end is defined near the top of the file (it
     # must exist when main() runs under any entry point, including the

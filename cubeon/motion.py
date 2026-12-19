@@ -301,11 +301,11 @@ def polish(container, base_bg=None, hover_bg=None, *,
     st = {"hover": False, "down": False, "timer": None}
     # Default hover feedback only changes colours. Avoid installing an
     # AnimatedScale/Transform on scrollable cards when every factor is 1;
-    # explicit lift/press callers still own a complete two-axis transform.
+    # explicit lift/press callers use the uniform factor Flet actually tweens.
     owns_scale = container.scale is None and (scale != 1 or lift != 1 or press != 1)
     if owns_scale:
         try:
-            container.scale = ft.Scale(scale_x=scale, scale_y=scale, alignment=anchor)
+            container.scale = ft.Scale(scale=scale, alignment=anchor)
         except Exception:
             owns_scale = False
     if container.animate is None:
@@ -360,8 +360,7 @@ def polish(container, base_bg=None, hover_bg=None, *,
             elif st["hover"]:
                 target = scale * lift
             try:
-                container.scale = ft.Scale(scale_x=target, scale_y=target,
-                                           alignment=anchor)
+                container.scale = ft.Scale(scale=target, alignment=anchor)
             except Exception:
                 pass
         _refresh(container)

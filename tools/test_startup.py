@@ -323,6 +323,19 @@ for first_failure, expected_calls in ((None, 1), (TimeoutError(), 2)):
     check(f"Windows calls native readiness {expected_calls} time(s)",
           handshake.await_count == expected_calls, handshake.await_count)
 
+import inspect
+_cfg_before = dict(core.load_config())
+_saved_cfg = {**_cfg_before, "onboarded": True, "last_tab": "settings", "last_settings_section": "appearance"}
+with patch.object(core, "load_config", return_value=_saved_cfg):
+    _play_page = app_driver.DriverPage()
+    app.run_sync(_play_page)
+_play_driver = app_driver.Driver(app, core, _play_page, stubs=None)
+_switch_fn = inspect.getclosurevars(_play_driver.tabs()["mods"].on_click).nonlocals["switch_tab"]
+_scope = inspect.getclosurevars(_switch_fn).nonlocals
+check("launcher always opens on the Play tab even when last_tab is saved",
+      _scope["active_tab"]["value"] == "play" and _scope["state"]["active_tab"] == "play",
+      _scope["active_tab"]["value"])
+
 print(f"\n{passed} passed, {failed} failed")
 if failed:
     print("Startup test: FAIL")

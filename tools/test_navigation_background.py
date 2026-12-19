@@ -7,7 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import _sandbox_home
@@ -344,7 +344,6 @@ class NavigationBackground(unittest.TestCase):
         switch = inspect.getclosurevars(driver.tabs()['mods'].on_click).nonlocals['switch_tab']
         scope = inspect.getclosurevars(switch).nonlocals
         queue = scope['entry_queue']
-        queue.deferred = True
         builders = inspect.getclosurevars(scope['_ensure_tab']).nonlocals['_TAB_BUILDERS']
         callbacks = inspect.getclosurevars(scope['_ensure_tab']).nonlocals['_tab_cbs']
         entered, release = threading.Event(), threading.Event()
@@ -360,7 +359,8 @@ class NavigationBackground(unittest.TestCase):
             worker = threading.Thread(target=fn, daemon=True)
             workers.append(worker)
             worker.start()
-        with patch.object(page, 'run_thread', side_effect=run_thread), \
+        with patch.object(type(queue), 'deferred', new_callable=PropertyMock, return_value=True), \
+             patch.object(page, 'run_thread', side_effect=run_thread), \
              patch.dict(builders, {'mods': blocked}):
             try:
                 switch('mods')
@@ -401,7 +401,6 @@ class NavigationBackground(unittest.TestCase):
         screenshots = scope['tabs']['screenshots']
         layout = scope['launcher_layout']
         layout.resize(800, layout.viewport[1])
-        scope['entry_queue'].deferred = True
         jobs = []
 
         def visible_section():
@@ -411,7 +410,8 @@ class NavigationBackground(unittest.TestCase):
 
         self.assertIsNone(settings.content)
         self.assertEqual(screenshots.controls, [])
-        with patch.object(driver.page, 'run_thread', side_effect=jobs.append):
+        with patch.object(type(scope['entry_queue']), 'deferred', new_callable=PropertyMock, return_value=True), \
+             patch.object(driver.page, 'run_thread', side_effect=jobs.append):
             switch('settings', settings_section='account')
             self.assertIsNone(settings.content)
             self.assertNotIn('settings', scope['_tab_views'])

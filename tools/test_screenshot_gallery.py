@@ -308,6 +308,10 @@ class RefreshTests(unittest.TestCase):
             with ui.thread_safe_ui.TREE_LOCK:
                 scans.apply(items)
                 self.assertEqual(readers, [])
+                self.assertTrue(all(
+                    ref[2].value == "?" and ref[2].visible and not ref[1].visible
+                    for ref in refs.values()
+                ))
                 cards = tuple(column.controls)
             column.on_size_change(SimpleNamespace(width=211, height=204))
             self.assertTrue(initial.wait(3))
@@ -324,11 +328,55 @@ class RefreshTests(unittest.TestCase):
                 self.assertEqual({name for name, ref in refs.items() if ref[1].visible},
                                  viewport_rows)
                 self.assertEqual(refs["0.png"][1].src, b"0.png")
+                self.assertFalse(refs["0.png"][2].visible)
                 self.assertEqual(refs["7.png"][1].src, "icon.svg")
+                self.assertTrue(refs["7.png"][2].visible)
+                self.assertEqual(refs["7.png"][2].value, "?")
                 self.assertEqual(refs["42.png"][1].src, "icon.svg")
+                self.assertTrue(refs["42.png"][2].visible)
         self.assertEqual(readers, [f"{index}.png" for index in range(8)] + ["42.png"]
                          + [f"{index}.png" for index in (*range(100, 108), *range(95, 100))])
         self.assertEqual(page.update_calls, 0)
+
+    def test_live_ui_loop_paces_thumbnails_one_by_one_and_tab_defers_scan(self):
+        from _fuzz_common import FakePage
+        from ui import screenshot_gallery as ui
+
+        page = FakePage()
+        _, refresh = ui.build_screenshot_gallery_tab(page)
+        scans = inspect.getclosurevars(refresh).nonlocals["scans"]
+        values = inspect.getclosurevars(scans.apply).nonlocals
+        render = inspect.getclosurevars(values["_render_list"]).nonlocals
+        column, refs = render["thumb_column"], render["thumb_refs"]
+        items = [
+            {"filename": f"{index}.png", "name": str(index), "date": "today",
+             "width": 640, "height": 360, "bytes": 100}
+            for index in range(3)
+        ]
+        done = threading.Event()
+        sleeps = []
+
+        def repaint(control):
+            if all(refs[f"{i}.png"][1].visible for i in range(3)):
+                done.set()
+
+        with patch.object(ui.store, "image_bytes", side_effect=lambda f, **_: f.encode()), \
+             patch.object(ui.thread_safe_ui, "refresh", side_effect=repaint), \
+             patch.object(ui.thread_safe_ui, "has_ui_loop", return_value=True), \
+             patch.object(ui.time, "sleep", side_effect=sleeps.append):
+            with ui.thread_safe_ui.TREE_LOCK:
+                scans.apply(items)
+            column.on_size_change(SimpleNamespace(width=211, height=204))
+            self.assertTrue(done.wait(3))
+        self.assertEqual(len(sleeps), 3)
+
+        main_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py"
+        )
+        with open(main_path, encoding="utf-8") as fh:
+            main_src = fh.read()
+        self.assertIn("initial_scan=False", main_src)
+        self.assertNotIn("initial_scan=True", main_src)
 
 
 class RenderTests(unittest.TestCase):

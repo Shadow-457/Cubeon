@@ -662,6 +662,8 @@ class ThumbnailWorker:
                     )
                     if index is None:
                         self._restore_pending()
+                        # Retire once, under the lock. Cleanup in a finally
+                        # could clear a successor started by the next flush().
                         self._running = False
                         return
                     job = self._pending.pop(index)
@@ -677,12 +679,9 @@ class ThumbnailWorker:
                 if repaint:
                     ui_refresh(job.card.control)
         except Exception:
-            pass
-        finally:
             with tree_lock():
-                if self._running:
-                    self._restore_pending()
-                    self._running = False
+                self._restore_pending()
+                self._running = False
 
 
 # ---------------------------------------------------------------------------

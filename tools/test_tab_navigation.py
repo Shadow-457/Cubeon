@@ -38,7 +38,7 @@ driver = app_driver.build_headless()
 from cubeon.theme import hint_message
 from cubeon import motion, thread_safe_ui
 from cubeon.theme import ACCENT, TEXT_DIM
-from ui.chrome import SIDEBAR_WIDTH
+from ui.chrome import RevealViewport, SIDEBAR_WIDTH
 
 switch = inspect.getclosurevars(driver.tabs()["mods"].on_click).nonlocals["switch_tab"]
 variables = inspect.getclosurevars(switch).nonlocals
@@ -259,16 +259,20 @@ check("concurrent switches still leave exactly one pane visible",
 print("\n2d. the native curve uses one start patch, then settles")
 switch("play")
 with mock_patch.object(thread_safe_ui, 'has_ui_loop', return_value=True), \
-     mock_patch.object(entry_queue, 'deferred', True), \
      mock_patch.object(entry_queue, 'request') as prepare, \
      mock_patch.object(driver.page, 'run_task', create=True) as backstop:
     updates.clear()
     pane_repaints.clear()
     switch('mods')
-    check('Mods opens immediately without a mask or an input delay',
-          reveal.incoming is None and not reveal.input_cover.visible and views['mods'].visible
-          and prepare.call_args.args == ('mods',) and not backstop.called)
+    check('Mods uses the shared native reveal',
+          reveal.incoming is layers['mods'] and reveal.input_cover.visible
+          and not prepare.called and backstop.call_count == 1)
+    reveal.started = time.monotonic() - 1
+    asyncio.run(reveal._on_animation_end(SimpleNamespace(
+        data='container', control=reveal.animation_control)))
+    backstop.reset_mock()
     updates.clear()
+    pane_repaints.clear()
     prepare.reset_mock()
     switch('stats')
     outgoing = layers['mods'].viewport
@@ -284,7 +288,9 @@ with mock_patch.object(thread_safe_ui, 'has_ui_loop', return_value=True), \
     check('the front clip is the only animated mask, centered at the Stats icon',
           abs(incoming.control.left + incoming.clip.width / 2 - origin[0]) < .01
           and abs(incoming.control.top + incoming.clip.height / 2 - origin[1]) < .01
-          and incoming.clip.shape == ft.BoxShape.CIRCLE and incoming.clip.animate.duration == 580
+          and incoming.clip.shape == ft.BoxShape.CIRCLE
+          and incoming.clip.animate == RevealViewport.ANIMATION
+          and incoming.clip.animate_scale is None and incoming.clip.scale is None
           and reveal.animation_control is incoming.clip and not outgoing.canvas.shapes
           and incoming.body.left + incoming.control.left == 0
           and incoming.body.top + incoming.control.top == 0)
@@ -300,7 +306,10 @@ with mock_patch.object(thread_safe_ui, 'has_ui_loop', return_value=True), \
     switch('play')
     check('a pane behind the old page is exposed by a single outgoing mask',
           reveal.animation_control is incoming.cutout and len(incoming.canvas.shapes) == 1
-          and incoming.cutout.animate_scale.duration == 580 and outgoing.clip.animate.duration == 0)
+          and incoming.cutout.animate_scale == RevealViewport.ANIMATION
+          and incoming.cutout.scale.scale == 1
+          and incoming.cutout.scale.scale_x is None and incoming.cutout.scale.scale_y is None
+          and outgoing.clip.animate.duration == 0)
     updates.clear()
     switch('settings')
     asyncio.run(completion(SimpleNamespace(data='container', control=incoming.clip)))
@@ -483,6 +492,87 @@ check("the old collapse affordance stays gone",
       not any((hint_message(getattr(control, "tooltip", "")) or "").lower().startswith(
                   ("collapse sidebar", "expand sidebar", "toggle sidebar"))
               for control in walk(driver.page)))
+
+cold_driver = app_driver.build_headless()
+cold_switch = inspect.getclosurevars(cold_driver.tabs()["mods"].on_click).nonlocals["switch_tab"]
+cold_vars = inspect.getclosurevars(cold_switch).nonlocals
+cold_views = cold_vars["_tab_views"]
+cold_layers = cold_vars["tab_layers"]
+cold_reveal = cold_vars["tab_reveal"]
+cold_events = []
+cold_tasks = []
+
+
+def cold_update(*controls):
+    stats_layer = cold_layers["stats"]
+    cold_events.append((
+        "stats" in cold_views,
+        stats_layer.pane.visible if stats_layer.pane is not None else False,
+        stats_layer.viewport.clip.width,
+        cold_reveal.incoming is stats_layer,
+    ))
+
+
+cold_driver.page.update = cold_update
+with mock_patch.object(thread_safe_ui, "has_ui_loop", return_value=True), \
+     mock_patch.object(cold_driver.page, "run_thread", create=True, side_effect=lambda fn: fn()), \
+     mock_patch.object(cold_driver.page, "run_task", create=True, side_effect=lambda coro, *a: cold_tasks.append(coro(*a))):
+    cold_switch("stats")
+    for task in cold_tasks:
+        asyncio.run(task)
+check("a direct cold visit mounts and starts its reveal in one shell patch",
+      len(cold_events) == 1 and cold_events[0][:2] == (True, True)
+      and cold_events[0][2] > 0 and cold_events[0][3], str(cold_events))
+
+cold_reveal.finish()
+cold_buttons = cold_vars["nav_buttons"]
+jobs = []
+
+
+def hover(key, data=True):
+    btn = cold_buttons[key]
+    with mock_patch.object(btn, "update"):
+        btn.on_hover(SimpleNamespace(control=btn, data=data))
+
+
+with mock_patch.object(thread_safe_ui, "has_ui_loop", return_value=True), \
+     mock_patch.object(cold_driver.page, "run_thread", side_effect=jobs.append), \
+     mock_patch.object(cold_driver.page, "run_task") as run_task, \
+     mock_patch.object(thread_safe_ui, "refresh") as paint:
+    for key in ("server", "profile", "chat"):
+        if key in cold_buttons:
+            hover(key)
+    check("hover does not start services or open Wardrobe", not jobs)
+    hover("profile")
+    cold_switch("profile")
+    cold_switch("stats")
+    jobs.pop()()
+    check("a cancelled click cannot turn into a hover build",
+          "profile" not in cold_views and not run_task.called)
+    hover("mods")
+    hover("mods", False)
+    jobs.pop()()
+    check("leaving before the worker starts skips speculative construction",
+          cold_vars["tabs"]["mods"].content is None)
+    hover("mods", "true")
+    jobs.pop()()
+    prepared = cold_views["mods"]
+    check("hover warms only the hidden local pane without moving selection",
+          not prepared.visible and cold_views["stats"].visible and not run_task.called
+          and cold_layers["mods"].viewport.clip.width == 0
+          and paint.call_args.args == (cold_layers["mods"].body,))
+    cold_switch("mods")
+    check("click reuses the warmed pane without a build job",
+          prepared is cold_views["mods"] and prepared.visible and not jobs
+          and cold_reveal.incoming is cold_layers["mods"])
+    cold_reveal.finish()
+    hover("settings")
+    cold_switch("screenshots")
+    hover("settings", False)
+    jobs.pop()()
+    check("a real click supersedes hover work before it runs",
+          "settings" not in cold_views and cold_vars["tabs"]["settings"].content is None
+          and run_task.call_args.args[1] == "screenshots")
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
