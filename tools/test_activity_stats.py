@@ -90,6 +90,12 @@ check("comparison windows have equal, non-overlapping spans",
 check("period comparisons use daily history, not lifetime totals",
       first["seconds_played"] == 7200 and second["seconds_played"] == 3600)
 check("daily lines use hours with real zero days", first["hours"][-1] == 2 and sum(first["hours"]) == 2)
+longest_day_fixture = {"activity": {}}
+longest_day_start = datetime.combine(today, day_time(8)).timestamp()
+activity.record_playtime(longest_day_fixture, 59 * 60, longest_day_start)
+activity.record_playtime(longest_day_fixture, 2 * 60 * 60 + 35 * 60, longest_day_start + 3 * 60 * 60)
+check("longest play day adds split launches",
+      activity.duration_label(activity.longest_play_day(longest_day_fixture)) == "3h 34m")
 check("active days derive from recorded play", first["active_days"] == 1)
 check("unknown periods fall back safely", activity.period_summary(fixture, "bad", today=today) == first)
 check("30-day comparison is a real 30-day window",

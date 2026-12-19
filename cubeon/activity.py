@@ -62,6 +62,15 @@ def clean_sessions(value):
     return sorted(sessions, key=lambda row: row["started"], reverse=True)[:MAX_SESSIONS]
 
 
+def longest_play_day(state):
+    """Return the largest total recorded for any calendar day."""
+    return max(
+        (nonnegative(row.get("seconds_played"))
+         for row in clean_history(state.get("activity")).values()),
+        default=0,
+    )
+
+
 def streaks(state, *, today=None):
     today = today or date.today()
     played = sorted(date.fromisoformat(key) for key, row in clean_history(state.get("activity")).items()

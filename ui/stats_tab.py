@@ -179,14 +179,7 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         # The chart aggregates every recorded session into a daily total.
         # Use that same source for the headline so a day split across several
         # launches cannot show 59m beside a 3h+ chart point.
-        daily_longest = max(
-            (activity.nonnegative(row.get("seconds_played"))
-             for row in activity.clean_history(stats.get("activity")).values()),
-            default=0,
-        )
-        longest = max(activity.nonnegative(stats.get("longest_session_seconds")),
-                      max((row["seconds"] for row in records), default=0),
-                      daily_longest)
+        longest = activity.longest_play_day(stats)
         values = [activity.duration_label(stats.get("seconds_played")),
                   activity.duration_label(recent["seconds_played"]),
                   activity.duration_label(longest) if longest else "—", f"{current} day{'s' if current != 1 else ''}"]
