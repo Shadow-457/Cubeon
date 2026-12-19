@@ -241,9 +241,8 @@ _jar_info_cache = {}
 
 def _full_v2_version(bracket, spec):
     key = bracket["key"]
-    if key == spec.get("full_bracket"):
-        return spec.get("version")
-    return spec.get("full_ports", {}).get(key)
+    return spec.get("full_ports", {}).get(key) or (
+        spec.get("version") if key == spec.get("full_bracket") else None)
 
 
 def _find_v2_bundle(bracket, *, include_port=True):
