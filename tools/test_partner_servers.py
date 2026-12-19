@@ -7,8 +7,8 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from cubeon import partner_servers as pinned
 
-PARTNER_NAMES = ["FoundryTale (Partner)", "LostSMP (Partner)"]
-PARTNER_ADDRESSES = ["foundrytale.cc.cd", "lostsmps4.playwithbao.com"]
+PARTNER_NAMES = ["FoundryTale (Partner)"]
+PARTNER_ADDRESSES = ["foundrytale.cc.cd"]
 ADDRESS = PARTNER_ADDRESSES[0]
 failures = []
 
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     check(pinned.ensure_game_dir(game) is True, "a fresh instance gets a server list")
     check(names(path) == PARTNER_NAMES and addresses(path) == PARTNER_ADDRESSES,
-          "FoundryTale is first and LostSMP is second in a fresh instance")
+          "FoundryTale is the only partner in a fresh instance")
 
     before = open(path, "rb").read()
     check(pinned.ensure_game_dir(game) is False, "an already-pinned list reports no change")
@@ -78,12 +78,20 @@ with tempfile.TemporaryDirectory() as folder:
           "partners deleted in game return on the next launch")
 
     # Renaming it in game keeps the address, so the pin replaces the copy.
-    write(path, vanilla_dat([(PARTNER_NAMES[1], PARTNER_ADDRESSES[1]),
+    write(path, vanilla_dat([("Foundry on my list", ADDRESS),
                             ("Mine", "mc.example.com"), ("My favourite server", ADDRESS)]))
     pinned.ensure_game_dir(game)
     check(names(path) == [*PARTNER_NAMES, "Mine"],
-          "an existing list moves FoundryTale above LostSMP and replaces the renamed copy")
+          "an existing list moves FoundryTale above and replaces the renamed copy")
     check(addresses(path).count(ADDRESS) == 1, "a partner appears once, never twice")
+
+    # A partner removed from the launcher is removed from existing profiles.
+    write(path, vanilla_dat([("LostSMP (Partner)", "lostsmps4.playwithbao.com"),
+                            ("Mine", "mc.example.com")]))
+    pinned.ensure_game_dir(game)
+    check(names(path) == [*PARTNER_NAMES, "Mine"]
+          and "lostsmps4.playwithbao.com" not in addresses(path),
+          "the removed LostSMP partner is cleaned from existing profiles")
 
     # The game compares addresses case-insensitively, with 25565 defaulted.
     write(path, vanilla_dat([("Copy", ADDRESS.upper() + ":25565")]))
@@ -127,7 +135,7 @@ with tempfile.TemporaryDirectory() as folder:
     # A half-written file (crash mid-save) has nothing the game would keep.
     write(path, b"\x0a\x00\x00\x09\x00\x07servers\x0a\x00\x00\x00\x05")
     check(pinned.ensure_game_dir(game) is True, "a truncated list is rebuilt")
-    check(names(path) == PARTNER_NAMES, "the rebuilt list still holds both partners in order")
+    check(names(path) == PARTNER_NAMES, "the rebuilt list still holds the active partner")
 
     write(path, b"")
     check(pinned.ensure_game_dir(game) is True and names(path) == PARTNER_NAMES,

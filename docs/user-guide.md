@@ -655,11 +655,10 @@ Local server hosting runs on your computer. Built-in public tunnels and
 automatic internet world sharing are no longer supported. Players outside
 your local network need a separately configured, reachable server address.
 
-Cubeon's partner servers lead the in-game multiplayer list in every instance.
-Each Play pins **FoundryTale (Partner)** (`foundrytale.cc.cd`) first, followed by
-**LostSMP (Partner)** (`lostsmps4.playwithbao.com`). If you delete a partner in
-game, it returns the next time you press Play. Your own servers keep their order,
-names, favicons and texture settings.
+Cubeon's partner server leads the in-game multiplayer list in every instance.
+Each Play pins **FoundryTale (Partner)** (`foundrytale.cc.cd`). If you delete the
+partner in game, it returns the next time you press Play. Your own servers keep
+their order, names, favicons and texture settings.
 
 ## Launcher settings
 

@@ -24,8 +24,11 @@ log = logging.getLogger(__name__)
 # address; `address` is the host[:port] the game connects to.
 PARTNERS = (
     {"name": "FoundryTale (Partner)", "address": "foundrytale.cc.cd"},
-    {"name": "LostSMP (Partner)", "address": "lostsmps4.playwithbao.com"},
 )
+
+# Addresses pinned by older launcher versions that should be removed from an
+# existing servers.dat when the file is refreshed.
+REMOVED_PARTNER_ADDRESSES = {"lostsmps4.playwithbao.com"}
 
 DEFAULT_PORT = 25565
 MAX_DEPTH = 32
@@ -226,6 +229,7 @@ def ensure_file(path: str) -> bool:
     """
     partners = [_partner_entry(partner) for partner in PARTNERS]
     pinned = {address_key(partner["address"]) for partner in PARTNERS}
+    removed = {address_key(address) for address in REMOVED_PARTNER_ADDRESSES}
     try:
         with open(path, "rb") as stream:
             data = stream.read()
@@ -243,7 +247,8 @@ def ensure_file(path: str) -> bool:
     # A copy of a partner under any other name (the player renamed it, or an
     # older pin used another name) is replaced, so the pinned entry always
     # leads the list with its partner name.
-    kept = [entry for entry in _entries(root) if _entry_address(entry) not in pinned]
+    kept = [entry for entry in _entries(root)
+            if _entry_address(entry) not in pinned | removed]
     updated = dict(root)
     updated["servers"] = (TAG_LIST, (TAG_COMPOUND, partners + kept))
     payload = encode(updated)
