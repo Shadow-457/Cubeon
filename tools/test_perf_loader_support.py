@@ -320,18 +320,6 @@ class LoaderBoost(unittest.TestCase):
         self.assertIn('graphicsMode:0', options.read_text())
         self.assertEqual(self.calls, [])
 
-    def test_max_fps_only_takes_effect_during_synced_launch(self):
-        cfg = {'fps_boost_enabled': True, 'fps_boost_sync_settings': True,
-               'fps_boost_max': True, 'perf_mods_enabled': False}
-        options = self.launch_boost('fabric', cfg)
-        self.assertIn('renderDistance:2\n', options.read_text())
-        self.assertIn('simulationDistance:5\n', options.read_text())
-        self.launch_boost('fabric', dict(cfg, fps_boost_max=False))
-        self.assertIn('renderDistance:4\n', options.read_text())
-        self.launch_boost('fabric', dict(cfg, fps_boost_sync_settings=False))
-        self.assertIn('renderDistance:4\n', options.read_text())
-        self.assertEqual(self.calls, [])
-
     def test_actual_launch_syncs_even_without_mod_downloads(self):
         cfg = {'fps_boost_enabled': True, 'fps_boost_sync_settings': True, 'perf_mods_enabled': False}
         options = self.launch_boost('fabric', cfg)

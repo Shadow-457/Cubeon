@@ -51,7 +51,7 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
                             border_radius=12, padding=padding, **kwargs)
 
     metric_values, metric_details, metrics, metric_skeletons = [], [], [], []
-    for index, label in enumerate(("Total playtime", "Last 7 days", "Longest session", "Current streak")):
+    for index, label in enumerate(("Total playtime", "Last 7 days", "Longest play day", "Current streak")):
         value = text("—", size=25, weight=ft.FontWeight.W_700, max_lines=1,
                      overflow=ft.TextOverflow.ELLIPSIS, data=f"stats-metric:{index}")
         detail = text("", size=11, muted=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
@@ -176,8 +176,17 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         recent = activity.period_summary(stats, "recent_week", today=today)
         prior = activity.period_summary(stats, "previous_week", today=today)["seconds_played"]
         current, best = activity.streaks(stats, today=today)
+        # The chart aggregates every recorded session into a daily total.
+        # Use that same source for the headline so a day split across several
+        # launches cannot show 59m beside a 3h+ chart point.
+        daily_longest = max(
+            (activity.nonnegative(row.get("seconds_played"))
+             for row in activity.clean_history(stats.get("activity")).values()),
+            default=0,
+        )
         longest = max(activity.nonnegative(stats.get("longest_session_seconds")),
-                      max((row["seconds"] for row in records), default=0))
+                      max((row["seconds"] for row in records), default=0),
+                      daily_longest)
         values = [activity.duration_label(stats.get("seconds_played")),
                   activity.duration_label(recent["seconds_played"]),
                   activity.duration_label(longest) if longest else "—", f"{current} day{'s' if current != 1 else ''}"]
@@ -189,7 +198,7 @@ def build_stats_tab(page: ft.Page, cfg: dict, state: dict, *,
         change = (recent["seconds_played"] - prior) / prior * 100 if prior else None
         comparison = (f"{abs(change):.0f}% {'more' if change >= 0 else 'less'} than the week before" if change else
                       "Same as the week before" if recent["seconds_played"] == prior else "No playtime the week before")
-        details = [since, comparison, "Across recorded sessions", f"Best: {best} day{'s' if best != 1 else ''}"]
+        details = [since, comparison, "Across recorded play days", f"Best: {best} day{'s' if best != 1 else ''}"]
         cutoff = today - timedelta(days=DAYS-1)
         counts = Counter()
         for row in records:

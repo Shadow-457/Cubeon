@@ -46,6 +46,11 @@ python -m PyInstaller --noconfirm --clean --onedir --name Cubeon \
   --collect-binaries minecraft_launcher_lib \
   --collect-submodules flet_desktop \
   --collect-submodules cubeon.lang \
+  --hidden-import cubeon.backup \
+  --hidden-import cubeon.gate \
+  --hidden-import cubeon.invites \
+  --hidden-import cubeon.jre \
+  --hidden-import cubeon.minekube \
   --collect-submodules templates \
   "$PWD/main.py"
 # NOTE: no --add-data for templates/ - the palettes ship as bytecode via

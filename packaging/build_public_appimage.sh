@@ -34,6 +34,11 @@ python -m PyInstaller --noconfirm --clean --onedir --name Cubeon \
   --collect-submodules minecraft_launcher_lib \
   --collect-binaries minecraft_launcher_lib \
   --collect-submodules cubeon.lang \
+  --hidden-import cubeon.backup \
+  --hidden-import cubeon.gate \
+  --hidden-import cubeon.invites \
+  --hidden-import cubeon.jre \
+  --hidden-import cubeon.minekube \
   --collect-submodules templates main.py
 # No templates data copy: bytecode only - no raw .py source ships.
 

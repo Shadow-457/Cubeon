@@ -48,6 +48,13 @@ TEMPLATE_HIDDEN_IMPORTS = (
     "templates",
     "templates.color_green",
 )
+DYNAMIC_HIDDEN_IMPORTS = (
+    "cubeon.backup",
+    "cubeon.gate",
+    "cubeon.invites",
+    "cubeon.jre",
+    "cubeon.minekube",
+)
 
 FLET_VERSION = "0.86.5"  # keep in sync with requirements.txt (flet>=0.86,<0.87)
 FLET_CLIENT_URL = f"https://github.com/flet-dev/flet/releases/download/v{FLET_VERSION}/flet-windows.zip"
@@ -115,7 +122,7 @@ def _build_payload(assets, client):
         "--collect-binaries", "minecraft_launcher_lib",
         "--collect-submodules", "flet_desktop",
         "--paths", ROOT,
-        *[f"--hidden-import={m}" for m in TEMPLATE_HIDDEN_IMPORTS],
+        *[f"--hidden-import={m}" for m in (*TEMPLATE_HIDDEN_IMPORTS, *DYNAMIC_HIDDEN_IMPORTS)],
         "main.py",
     ]
     print("+", " ".join(cmd))

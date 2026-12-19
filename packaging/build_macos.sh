@@ -56,6 +56,11 @@ python -m PyInstaller --noconfirm --onedir --windowed \
   --collect-binaries flet \
   --collect-submodules flet_desktop \
   --collect-submodules cubeon.lang \
+  --hidden-import cubeon.backup \
+  --hidden-import cubeon.gate \
+  --hidden-import cubeon.invites \
+  --hidden-import cubeon.jre \
+  --hidden-import cubeon.minekube \
   --collect-submodules templates \
   main.py
 # brackets.json ships inside assets/; templates ship as bytecode so
